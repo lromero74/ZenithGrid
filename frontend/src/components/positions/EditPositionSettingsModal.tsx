@@ -27,9 +27,12 @@ export function EditPositionSettingsModal({
   const [maxSafetyOrders, setMaxSafetyOrders] = useState<string>(
     String(config.max_safety_orders ?? 5)
   )
-  // Edit Deal: once every max safety order is deployed (slots at/into grace), the
-  // user can add grace orders. Grace orders inherit the latest order's conditions.
-  const [addGraceOrders, setAddGraceOrders] = useState<string>('0')
+  // Edit Deal: grace safety orders beyond max. Shown once every max safety order
+  // is deployed (slots at/into grace), or whenever grace is already set (so test
+  // / extra grace can be trimmed back to zero). The input is the absolute total;
+  // the +1/+5 buttons just bump it. Grace orders inherit the latest order's conditions.
+  const currentGrace = config.grace_safety_orders ?? 0
+  const [graceTotal, setGraceTotal] = useState<string>(String(currentGrace))
   const [trailingTakeProfit, setTrailingTakeProfit] = useState<boolean>(
     config.trailing_take_profit ?? false
   )
@@ -53,8 +56,9 @@ export function EditPositionSettingsModal({
   const parsedTrailingDev = parseFloat(trailingTpDeviation) || 0
   const parsedStopLoss = parseFloat(stopLossPercentage) || 0
   const deployedSafetyOrders = position.safety_orders_deployed ?? 0
-  const showAddGrace = deployedSafetyOrders >= (config.max_safety_orders ?? 5)
-  const parsedAddGrace = showAddGrace ? (parseInt(addGraceOrders) || 0) : 0
+  const showGrace = deployedSafetyOrders >= (config.max_safety_orders ?? 5) || currentGrace > 0
+  const parsedGraceTotal = showGrace ? Math.max(0, parseInt(graceTotal) || 0) : currentGrace
+  const graceCeiling = parsedMaxSafety + parsedGraceTotal
 
   // Track which fields have been modified
   const hasChanges = () => {
@@ -66,7 +70,7 @@ export function EditPositionSettingsModal({
       parsedTrailingDev !== (originalConfig.trailing_tp_deviation ?? 0.5) ||
       stopLossEnabled !== (originalConfig.stop_loss_enabled ?? false) ||
       parsedStopLoss !== (originalConfig.stop_loss_percentage ?? -10) ||
-      parsedAddGrace > 0
+      parsedGraceTotal !== (originalConfig.grace_safety_orders ?? 0)
     )
   }
 
@@ -83,11 +87,13 @@ export function EditPositionSettingsModal({
       if (parsedTakeProfit !== (originalConfig.take_profit_percentage ?? 1.5)) {
         request.take_profit_percentage = parsedTakeProfit
       }
-      // Adding grace orders is its own request: the max field is not sent with it.
-      if (parsedAddGrace > 0) {
-        request.add_grace_orders = parsedAddGrace
-      } else if (parsedMaxSafety !== (originalConfig.max_safety_orders ?? 5)) {
+      // Grace is sent as an absolute total, so it combines freely with a max
+      // change (the backend ceilings max + grace). Never sent with add_grace_orders.
+      if (parsedMaxSafety !== (originalConfig.max_safety_orders ?? 5)) {
         request.max_safety_orders = parsedMaxSafety
+      }
+      if (parsedGraceTotal !== (originalConfig.grace_safety_orders ?? 0)) {
+        request.grace_safety_orders = parsedGraceTotal
       }
       if (trailingTakeProfit !== (originalConfig.trailing_take_profit ?? false)) {
         request.trailing_take_profit = trailingTakeProfit
@@ -250,24 +256,42 @@ export function EditPositionSettingsModal({
               </p>
             </div>
 
-            {showAddGrace && (
-              <div className="space-y-2" data-testid="add-grace-section">
+            {showGrace && (
+              <div className="space-y-2" data-testid="grace-section">
                 <label className="block text-sm font-medium text-slate-300">
-                  Add grace safety orders
+                  Grace safety orders (total)
                 </label>
-                <input
-                  type="number"
-                  value={addGraceOrders}
-                  onChange={(e) => setAddGraceOrders(e.target.value)}
-                  onBlur={() => { if (addGraceOrders === '' || isNaN(parseInt(addGraceOrders))) setAddGraceOrders('0') }}
-                  step="1"
-                  min="0"
-                  max="50"
-                  className="w-full px-4 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    value={graceTotal}
+                    onChange={(e) => setGraceTotal(e.target.value)}
+                    onBlur={() => { if (graceTotal === '' || isNaN(parseInt(graceTotal))) setGraceTotal(String(currentGrace)) }}
+                    step="1"
+                    min="0"
+                    max="50"
+                    className="w-full px-4 py-2 bg-slate-900 border border-slate-700 rounded-lg text-white font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setGraceTotal(String(parsedGraceTotal + 1))}
+                    className="px-3 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-white font-mono transition-colors"
+                    title="Add one grace order"
+                  >
+                    +1
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGraceTotal(String(parsedGraceTotal + 5))}
+                    className="px-3 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg text-white font-mono transition-colors"
+                    title="Add five grace orders"
+                  >
+                    +5
+                  </button>
+                </div>
                 <p className="text-xs text-slate-500">
-                  All {config.max_safety_orders ?? 5} safety orders are deployed ({deployedSafetyOrders}).
-                  New orders inherit the latest order's entry conditions.
+                  Current grace: {currentGrace}. Resulting ceiling: {parsedMaxSafety} max + {parsedGraceTotal} grace = {graceCeiling} safety orders.
+                  Set to 0 to remove all grace. New orders inherit the latest order's entry conditions.
                 </p>
               </div>
             )}

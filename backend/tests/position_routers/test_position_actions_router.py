@@ -1657,6 +1657,139 @@ class TestAddGraceCeilingBoundary:
         assert exc_info.value.status_code == 400
 
 
+class TestSetGraceOrders:
+    """Edit Deal: setting the absolute grace total, up and down to zero."""
+
+    @pytest.mark.asyncio
+    async def test_set_grace_up_then_down_to_zero(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+
+        user, account = await _create_user_with_account(db_session, email="grace_set@example.com")
+        pos = await _create_position(
+            db_session, account, status="open", max_quote_allowed=0.25,
+            strategy_config_snapshot={"max_safety_orders": 4, "grace_safety_orders": 1},
+        )
+        budget_before = pos.max_quote_allowed
+
+        up = await update_position_settings(
+            position_id=pos.id,
+            settings=UpdatePositionSettingsRequest(grace_safety_orders=5),
+            db=db_session,
+            current_user=user,
+        )
+        assert up["new_config"]["grace_safety_orders"] == 5
+        assert up["grace_safety_orders"] == 5
+        assert up["safety_order_ceiling"] == 9
+        assert up["updated_fields"] == ["grace_safety_orders: 1 → 5"]
+        assert "budget_resized" not in up
+
+        down = await update_position_settings(
+            position_id=pos.id,
+            settings=UpdatePositionSettingsRequest(grace_safety_orders=0),
+            db=db_session,
+            current_user=user,
+        )
+        assert down["new_config"]["grace_safety_orders"] == 0
+        assert down["grace_safety_orders"] == 0
+        assert down["safety_order_ceiling"] == 4
+        assert down["updated_fields"] == ["grace_safety_orders: 5 → 0"]
+        assert "budget_resized" not in down
+
+        await db_session.refresh(pos)
+        assert pos.strategy_config_snapshot["grace_safety_orders"] == 0
+        assert pos.max_quote_allowed == budget_before
+
+    @pytest.mark.asyncio
+    async def test_set_grace_keeps_budget_and_trades(self, db_session):
+        """A grace-only edit never resizes the budget and deletes no orders."""
+        from app.models import Trade
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+
+        user, account = await _create_user_with_account(db_session, email="grace_trim@example.com")
+        pos = await _create_position(
+            db_session, account, status="open", max_quote_allowed=0.25,
+            strategy_config_snapshot={"max_safety_orders": 4, "grace_safety_orders": 3},
+        )
+        db_session.add(Trade(
+            position_id=pos.id, side="buy", base_amount=0.1,
+            quote_amount=0.002, price=0.02, trade_type="dca",
+        ))
+        await db_session.flush()
+        trades_before = (await db_session.execute(
+            select(Trade).where(Trade.position_id == pos.id))).scalars().all()
+
+        result = await update_position_settings(
+            position_id=pos.id,
+            settings=UpdatePositionSettingsRequest(grace_safety_orders=0),
+            db=db_session,
+            current_user=user,
+        )
+
+        assert result["new_config"]["grace_safety_orders"] == 0
+        assert "budget_resized" not in result
+        await db_session.refresh(pos)
+        assert pos.max_quote_allowed == 0.25
+        trades_after = (await db_session.execute(
+            select(Trade).where(Trade.position_id == pos.id))).scalars().all()
+        assert [t.id for t in trades_after] == [t.id for t in trades_before]
+
+    @pytest.mark.asyncio
+    async def test_set_and_add_grace_combo_is_ambiguous_400(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from fastapi import HTTPException
+
+        user, account = await _create_user_with_account(db_session, email="grace_both@example.com")
+        pos = await _create_position(
+            db_session, account, status="open",
+            strategy_config_snapshot={"max_safety_orders": 4, "grace_safety_orders": 1},
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await update_position_settings(
+                position_id=pos.id,
+                settings=UpdatePositionSettingsRequest(add_grace_orders=1, grace_safety_orders=2),
+                db=db_session,
+                current_user=user,
+            )
+        assert exc_info.value.status_code == 400
+        assert "ambiguous" in exc_info.value.detail
+
+    @pytest.mark.asyncio
+    async def test_set_grace_over_preview_max_is_400(self, db_session):
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from app.services.bot_validation_service import SO_PREVIEW_MAX_COUNT
+        from fastapi import HTTPException
+
+        user, account = await _create_user_with_account(db_session, email="grace_setcap@example.com")
+        pos = await _create_position(
+            db_session, account, status="open",
+            strategy_config_snapshot={"max_safety_orders": 4, "grace_safety_orders": 1},
+        )
+        with pytest.raises(HTTPException) as exc_info:
+            await update_position_settings(
+                position_id=pos.id,
+                settings=UpdatePositionSettingsRequest(
+                    grace_safety_orders=SO_PREVIEW_MAX_COUNT - 4 + 1),
+                db=db_session,
+                current_user=user,
+            )
+        assert exc_info.value.status_code == 400
+        assert str(SO_PREVIEW_MAX_COUNT + 1) in exc_info.value.detail
+
+    def test_set_grace_rejects_negative_and_non_integer(self):
+        from pydantic import ValidationError
+        from app.schemas.position import UpdatePositionSettingsRequest
+
+        for bad in (-1, 2.5, "x"):
+            with pytest.raises(ValidationError):
+                UpdatePositionSettingsRequest(grace_safety_orders=bad)
+        # Zero is valid: removing all grace.
+        assert UpdatePositionSettingsRequest(grace_safety_orders=0).grace_safety_orders == 0
+
+
 class TestGraceSeedingMatchesEngine:
     """An empty snapshot is seeded with the config the engine itself would use (split-adjusted)."""
 

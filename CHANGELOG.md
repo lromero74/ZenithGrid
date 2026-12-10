@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.69.0] - 2026-12-09
+
+### Added
+- Edit deal can now set grace safety orders to an absolute total — including back down to zero to reel in unused/test grace. The control shows the current count plus the resulting ceiling; adding and setting can't be combined in one request, filled grace orders stay filled, and the ceiling guard still applies.
+
 ## [v3.68.3] - 2026-12-09
 
 ### Fixed

@@ -259,3 +259,7 @@ class UpdatePositionSettingsRequest(BaseModel):
     stop_loss_percentage: Optional[float] = None
     # Edit Deal: append N grace orders (grace_safety_orders += N). Never resizes the budget.
     add_grace_orders: Optional[int] = Field(default=None, ge=1)
+    # Edit Deal: set the absolute grace total (grace_safety_orders = N). Allows
+    # reducing test/extra grace back to zero. Mutually exclusive with add_grace_orders.
+    # Never resizes the budget. Already-filled grace levels stay filled (history).
+    grace_safety_orders: Optional[int] = Field(default=None, ge=0)
