@@ -40,15 +40,45 @@ export function formatPreviewDelta(input: PreviewDeltaInput): string | null {
   return lines.length > 0 ? lines.join('\n') : null
 }
 
-/** First out-of-sync sibling's formatted delta, or null when all are clean. */
-export function firstOutOfSyncDelta<T>(
+/**
+ * Badge-hover rendering of one out-of-sync entry. Field diffs name BOTH
+ * ends (`field — ours: x, theirs: y`, no arrow) so a bare `a → b` line can
+ * never read as the direction of change; added/removed/changed lines match
+ * the modal. Null when the entry is in sync or carries no visible diff.
+ */
+export function formatHoverDelta(
+  input: PreviewDeltaInput,
+  thisAccountName: string,
+  siblingAccountName: string,
+): string | null {
+  if (input.in_sync) return null
+  const lines = input.field_diffs.map(
+    (d) =>
+      `${d.field} — ${thisAccountName}: ${fmtValue(d.source)}, ` +
+      `${siblingAccountName}: ${fmtValue(d.target)}`,
+  )
+  for (const name of input.added) lines.push(`+ ${name} (added)`)
+  for (const name of input.removed) lines.push(`- ${name} (removed)`)
+  for (const change of input.changed) lines.push(`~ ${change}`)
+  return lines.length > 0 ? lines.join('\n') : null
+}
+
+/**
+ * First out-of-sync sibling's hover delta, or null when all are clean.
+ * siblingNameFor maps the preview key + entry to the sibling's label.
+ */
+export function firstOutOfSyncHoverDelta<T>(
   preview: Record<string, T> | null | undefined,
   toDelta: (entry: T) => PreviewDeltaInput,
+  thisAccountName: string,
+  siblingNameFor: (key: string, entry: T) => string,
 ): string | null {
   if (!preview) return null
-  for (const entry of Object.values(preview)) {
+  for (const [key, entry] of Object.entries(preview)) {
     const delta = toDelta(entry)
-    if (!delta.in_sync) return formatPreviewDelta(delta)
+    if (!delta.in_sync) {
+      return formatHoverDelta(delta, thisAccountName, siblingNameFor(key, entry))
+    }
   }
   return null
 }
@@ -61,6 +91,8 @@ export interface GoalPreviewEntryLike {
   added_items: { name?: string }[]
   removed_items: { name?: string }[]
   changed_items: { name: string; changed_fields: string[] }[]
+  sibling_account_id?: number | null
+  sibling_account_name?: string
 }
 
 export interface SchedulePreviewEntryLike {
@@ -68,6 +100,8 @@ export interface SchedulePreviewEntryLike {
   field_diffs: PreviewFieldDiff[]
   added_goal_links: string[]
   removed_goal_links: string[]
+  sibling_account_id?: number | null
+  sibling_account_name?: string
 }
 
 export interface BotPreviewEntryLike {
@@ -75,6 +109,8 @@ export interface BotPreviewEntryLike {
   field_diffs: PreviewFieldDiff[]
   added_pairs: string[]
   removed_pairs: string[]
+  sibling_account_id?: number | null
+  sibling_account_name?: string
 }
 
 const itemName = (item: { name?: string }, fallback: string): string =>

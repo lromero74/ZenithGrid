@@ -42,6 +42,8 @@ const driftedPreview: GoalSyncPreview = {
     added_items: [{ name: 'Coffee' }],
     removed_items: [{ name: 'Rent' }],
     changed_items: [{ name: 'Groceries', changed_fields: ['amount'] }],
+    sibling_account_id: 2,
+    sibling_account_name: 'Coinbase Live',
   },
 }
 
@@ -72,7 +74,7 @@ describe('ReportLinkBadge drift preview', () => {
     const updated = await screen.findByTitle(/target_amount/)
     expect(updated).toHaveAttribute(
       'title',
-      expect.stringContaining('target_amount: 100 → 50'),
+      expect.stringContaining('target_amount — Paper: 100, Coinbase Live: 50'),
     )
     expect(updated).toHaveAttribute('title', expect.stringContaining('+ Coffee (added)'))
     expect(updated).toHaveAttribute('title', expect.stringContaining('- Rent (removed)'))

@@ -37,6 +37,8 @@ const driftedPreview: BotSyncPreview = {
     field_diffs: [{ field: 'budget_percentage', source: 10, target: 5 }],
     added_pairs: ['ETH-USD'],
     removed_pairs: ['BTC-USD'],
+    sibling_account_id: 2,
+    sibling_account_name: 'Coinbase Live',
   },
 }
 
@@ -60,7 +62,7 @@ describe('BotLinkBadge drift preview', () => {
     const updated = await screen.findByTitle(/budget_percentage/)
     expect(updated).toHaveAttribute(
       'title',
-      expect.stringContaining('budget_percentage: 10 → 5'),
+      expect.stringContaining('budget_percentage — Paper: 10, Coinbase Live: 5'),
     )
     expect(updated).toHaveAttribute(
       'title',

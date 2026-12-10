@@ -295,3 +295,101 @@ describe('SyncBotsModal', () => {
     expect(onSubmit).toHaveBeenCalledWith([11], false, 'all')
   })
 })
+
+describe('BotLinkBadge labeled hover', () => {
+  const paperTradingAcc = {
+    id: 1,
+    name: 'Paper Trading',
+    is_active: true,
+    is_paper_trading: true,
+  } as Account
+  const mainAcc = {
+    id: 2,
+    name: 'Main',
+    is_active: true,
+    is_paper_trading: true,
+  } as Account
+  const hoverAccounts = [paperTradingAcc, mainAcc]
+  const driftedBot = {
+    id: 10,
+    name: 'Grid Bot',
+    account_id: 1,
+    link_group_id: 'grp-1',
+    linked_account_ids: [1, 2],
+    in_sync: false,
+  } as Bot
+  const driftEntry = {
+    in_sync: false,
+    field_diffs: [{ field: 'check_interval_seconds', source: 300, target: 600 }],
+    added_pairs: [],
+    removed_pairs: [],
+    sibling_account_id: 2,
+    sibling_account_name: 'Main',
+  }
+  const driftPreview = { 11: driftEntry }
+
+  beforeEach(() => {
+    clearCachedDeltas()
+  })
+
+  it('test_hover_field_diff_labels_both_account_ends', async () => {
+    const fetchPreview = vi.fn().mockResolvedValue(driftPreview)
+    render(
+      <BotLinkBadge
+        bot={driftedBot}
+        fetchPreview={fetchPreview}
+        accounts={hoverAccounts}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByTestId('bot-link-badge'))
+    await waitFor(() => {
+      expect(screen.getByTestId('bot-link-badge')).toHaveAttribute(
+        'title',
+        'check_interval_seconds — Paper Trading: 300, Main: 600',
+      )
+    })
+  })
+
+  it('test_hover_field_diff_omits_direction_arrow', async () => {
+    const fetchPreview = vi.fn().mockResolvedValue(driftPreview)
+    render(
+      <BotLinkBadge
+        bot={driftedBot}
+        fetchPreview={fetchPreview}
+        accounts={hoverAccounts}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByTestId('bot-link-badge'))
+    await waitFor(() => {
+      expect(fetchPreview).toHaveBeenCalledWith(10, 'all')
+    })
+    const title =
+      screen.getByTestId('bot-link-badge').getAttribute('title') ?? ''
+    expect(title).not.toContain('→')
+  })
+
+  it('test_hover_missing_account_falls_back_to_account_label', async () => {
+    const missingPreview = {
+      11: {
+        ...driftEntry,
+        sibling_account_id: 99,
+        sibling_account_name: 'Account 99',
+      },
+    }
+    const fetchPreview = vi.fn().mockResolvedValue(missingPreview)
+    render(
+      <BotLinkBadge
+        bot={driftedBot}
+        fetchPreview={fetchPreview}
+        accounts={hoverAccounts}
+      />,
+    )
+    fireEvent.mouseEnter(screen.getByTestId('bot-link-badge'))
+    await waitFor(() => {
+      expect(screen.getByTestId('bot-link-badge')).toHaveAttribute(
+        'title',
+        'check_interval_seconds — Paper Trading: 300, Account 99: 600',
+      )
+    })
+  })
+})

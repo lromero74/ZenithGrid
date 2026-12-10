@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.5] - 2026-12-10
+
+### Fixed
+- Linked-badge hover diffs now name both ends (`ai_provider — Paper Trading: gemini, Coinbase (Primary): groq`) instead of a bare arrow that read as the direction of change. Sync dialogs keep their existing push-direction format.
+
 ## [v3.70.4] - 2026-12-10
 
 ### Fixed

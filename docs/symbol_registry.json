@@ -5839,6 +5839,7 @@
       "_map_goal_ids_for_target_account",
       "_normalize_recipient_key",
       "_schedule_goal_link_groups",
+      "account_display_name",
       "cleanup_singleton_goal_group",
       "cleanup_singleton_schedule_group",
       "clone_goal_to_account",

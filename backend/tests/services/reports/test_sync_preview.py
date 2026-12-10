@@ -120,7 +120,9 @@ class TestGoalSyncDiffHelper:
             sibling, await _goal_items(db_session, sib["id"]),
         )
         assert diff == {"in_sync": True, "field_diffs": [], "added_items": [],
-                        "removed_items": [], "changed_items": []}
+                        "removed_items": [], "changed_items": [],
+                        "sibling_account_id": sibling.account_id,
+                        "sibling_account_name": f"Account {sibling.account_id}"}
 
     @pytest.mark.asyncio
     async def test_changed_and_removed_items(self, db_session):
@@ -211,14 +213,16 @@ class TestGoalSyncPreviewEndpoint:
     async def test_preview_identical_reports_in_sync(self, db_session):
         from app.reports_routers.goals_router import goal_sync_preview
 
-        user, _, _, src, sib = await _linked_expense_goals(db_session, "gprev_same@example.com")
+        user, _, paper, src, sib = await _linked_expense_goals(db_session, "gprev_same@example.com")
         preview = await goal_sync_preview(
             goal_id=src["id"], target_goal_id=None, scope="all",
             db=db_session, current_user=user,
         )
         assert preview == {sib["id"]: {"in_sync": True, "field_diffs": [],
                                        "added_items": [], "removed_items": [],
-                                       "changed_items": []}}
+                                       "changed_items": [],
+                                       "sibling_account_id": paper.id,
+                                       "sibling_account_name": "Paper Trading"}}
 
     @pytest.mark.asyncio
     async def test_preview_unknown_target_404(self, db_session):
@@ -534,3 +538,76 @@ class TestScheduleSyncPreview:
         assert diff["in_sync"] is False
         assert diff["added_goal_links"] == ["Extra"]
         assert diff["removed_goal_links"] == []
+
+
+class TestSyncPreviewSiblingIdentity:
+    @pytest.mark.asyncio
+    async def test_goal_preview_entry_carries_sibling_identity(self, db_session):
+        from app.reports_routers.goals_router import goal_sync_preview
+
+        user, _, paper, src, sib = await _linked_expense_goals(db_session, "gprev_sib@example.com")
+        preview = await goal_sync_preview(
+            goal_id=src["id"], target_goal_id=sib["id"], scope="all",
+            db=db_session, current_user=user,
+        )
+        entry = preview[sib["id"]]
+        assert entry["sibling_account_id"] == paper.id
+        assert entry["sibling_account_name"] == "Paper Trading"
+
+    @pytest.mark.asyncio
+    async def test_goal_diff_without_name_falls_back_to_account_label(self, db_session):
+        _, _, _, src, sib = await _linked_expense_goals(db_session, "gdiff_sib@example.com")
+        source = await db_session.get(ReportGoal, src["id"])
+        sibling = await db_session.get(ReportGoal, sib["id"])
+        diff = goal_sync_diff(
+            source, await _goal_items(db_session, src["id"]),
+            sibling, await _goal_items(db_session, sib["id"]),
+        )
+        assert diff["sibling_account_id"] == sibling.account_id
+        assert diff["sibling_account_name"] == f"Account {sibling.account_id}"
+
+    @pytest.mark.asyncio
+    async def test_schedule_preview_entry_carries_sibling_identity(self, db_session):
+        from app.reports_routers.schedules_router import schedule_sync_preview
+
+        user, live, paper = await _seed_user_accounts(db_session, "sprev_sib@example.com")
+        goal = await create_goal(
+            body=GoalCreate(name="G", target_type="balance", target_currency="USD",
+                            target_value=5.0, time_horizon_months=12,
+                            account_id=live.id),
+            db=db_session, current_user=user,
+        )
+        sched = await create_schedule(
+            body=ScheduleCreate(name="Weekly", schedule_type="weekly", schedule_days=[0],
+                                period_window="full_prior", account_id=live.id, recipients=[],
+                                goal_ids=[goal["id"]]),
+            db=db_session, current_user=user,
+        )
+        linked = await copy_goal_to_account(
+            goal_id=goal["id"],
+            body=GoalCopyRequest(target_account_ids=[paper.id], link=True,
+                                 schedule_ids=[sched["id"]], link_schedules=True),
+            db=db_session, current_user=user,
+        )
+        paper_sched_id = linked["copied_schedules"][0]["id"]
+        preview = await schedule_sync_preview(
+            schedule_id=sched["id"], target_schedule_id=paper_sched_id, scope="all",
+            db=db_session, current_user=user)
+        entry = preview[paper_sched_id]
+        assert entry["sibling_account_id"] == paper.id
+        assert entry["sibling_account_name"] == "Paper Trading"
+
+    @pytest.mark.asyncio
+    async def test_schedule_diff_without_name_falls_back_to_account_label(self, db_session):
+        from app.models import ReportSchedule
+
+        user, live, _ = await _seed_user_accounts(db_session, "sdiff_sib@example.com")
+        sched = await create_schedule(
+            body=ScheduleCreate(name="A", schedule_type="weekly", schedule_days=[0],
+                                period_window="full_prior", account_id=live.id, recipients=[]),
+            db=db_session, current_user=user,
+        )
+        sched_row = await db_session.get(ReportSchedule, sched["id"])
+        diff = schedule_sync_diff(sched_row, sched_row)
+        assert diff["sibling_account_id"] == live.id
+        assert diff["sibling_account_name"] == f"Account {live.id}"

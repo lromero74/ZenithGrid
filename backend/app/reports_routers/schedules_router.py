@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 from app.auth.dependencies import get_current_user, require_permission, Perm
 from app.database import get_db, get_read_db
 from app.models import (
+    Account,
     ReportGoal,
     ReportSchedule,
     ReportScheduleGoal,
@@ -22,6 +23,7 @@ from app.models import (
 from app.services.account.account_access import accessible_account_ids
 from app.services.reports.report_access import get_writable_schedule
 from app.services.reports.report_link_service import (
+    account_display_name,
     clone_schedule_to_account,
     ensure_live_ack_for_account_ids,
     get_linked_accounts_map,
@@ -237,9 +239,17 @@ async def schedule_sync_preview(
         if grp:
             keys_by_sched.setdefault(sched_id, []).append((grp, name or ""))
     source_keys = keys_by_sched.get(source.id, [])
+    acct_ids = {s.account_id for s in siblings if s.account_id is not None}
+    names: Dict[int, str] = {}
+    if acct_ids:
+        acc_res = await db.execute(
+            select(Account.id, Account.name).where(Account.id.in_(acct_ids))
+        )
+        names = {row[0]: row[1] for row in acc_res.fetchall()}
     return {
         s.id: schedule_sync_diff(
             source, s, source_keys, keys_by_sched.get(s.id, []), scope=scope,
+            sibling_account_name=account_display_name(s.account_id, names),
         )
         for s in siblings
     }
