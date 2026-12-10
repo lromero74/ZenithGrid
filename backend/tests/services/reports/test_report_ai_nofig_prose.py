@@ -238,12 +238,13 @@ class TestProductionSignatures:
 class TestNoFigPrompt:
     """The prompt carries the hard prose-carries-no-numbers rule."""
 
-    def test_prompt_forbids_figures_in_tiers(self, nofig_report_data):
-        """test_prompt_forbids_figures_in_tiers."""
+    def test_prompt_allows_only_token_figures_in_tiers(self, nofig_report_data):
+        """test_prompt_allows_only_token_figures_in_tiers."""
         prompt = _build_summary_prompt(nofig_report_data, "Jan 1 - Jan 7, 2026")
         lowered = prompt.lower()
-        assert "prose carries no numbers" in lowered
-        assert "no $ amounts" in lowered
+        assert "«token»" in lowered
+        assert "never write a" in lowered
+        assert "raw $ amount" in lowered
         assert "the win rate above" in lowered
 
     def test_prompt_keeps_echo_block_machinery(self, nofig_report_data):

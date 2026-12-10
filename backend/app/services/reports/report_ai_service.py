@@ -872,43 +872,46 @@ during this period. Focus on account value changes, capital movements, and goals
 Write TWO versions separated by the exact delimiters below.
 
 {_DELIM_SIMPLE}
-(Summary version: plain language, explain jargon, encouraging tone. Focus on \
-"what does this mean for me?" Use a few approachable symbols at section headers \
-for visual warmth — not childish or overloaded, just welcoming. PROSE CARRIES \
-NO NUMBERS: write no $ amounts, no % figures and no W/L counts — refer to \
-figures by name, pointing at the ECHO block.)
+(Summary version: write like a smart friend explaining it over coffee, not a bank \
+statement. Plain words, zero jargon (explain any term you must use), warm and \
+direct. LEAD WITH THE VERDICT — the reader's real questions are "am I doing well?" \
+and, when a goal exists, "can I retire or take that vacation soon?" — answer those \
+first, then the why. Be concrete and a little punchy; vivid verbs beat abstract \
+nouns. To cite any figure, emit ONLY its «TOKEN» from the list above — never write \
+a raw $ amount, % figure or W/L count. Use a few approachable symbols at section \
+headers for warmth — not childish or overloaded, just welcoming.)
 
 Required sections in order:
 ### Performance Overview, ### Goal Progress (if goal data present), \
 ### Capital Movements, ### Outlook & Action Items.
 Keep each section concise: 2-4 sentences or a short bullet list.
 
-Formatting: ### for headers, **bold** for key terms (never for figures — prose carries no numbers), - for bullet lists.
+Formatting: ### for headers, **bold** for key terms and «TOKEN» figures, - for bullet lists.
 
 {_DELIM_DETAILED}
-(Detailed version: expert-level depth, technical, opinionated. Analyze alpha, \
-risk metrics, win rate trends, period-over-period delta. Skip basic explanations. \
-Professional — refer to figures by name ("the win rate above", "total open loss") \
-and write no $ amounts, no % figures and no W/L counts; minimal decorative symbols. \
-You MAY add extra sections beyond the required ones if the data warrants it — e.g. \
-### Risk Assessment, ### Strategy Notes, ### Optimization Ideas. Offer your \
-analytical opinion and suggest specific, actionable improvements.)
+(Detailed version: same human voice, deeper cut. Expert-level depth with opinions \
+— name what's working, what's fragile, and the one or two moves that matter most \
+next. Analyze alpha, risk metrics, win-rate trends, period-over-period delta, but \
+in sentences a smart non-specialist enjoys reading. To cite any figure, emit ONLY \
+its «TOKEN» from the list above — never a raw $ amount, % figure or W/L count. \
+Minimal decorative symbols. You MAY add extra sections beyond the required ones \
+if the data warrants it — e.g. ### Risk Assessment, ### Strategy Notes, \
+### Optimization Ideas.)
 
 Required sections in order:
 ### Performance Overview, ### Goal Progress (if goal data present), \
 ### Capital Movements, ### Outlook & Action Items.
 Additional sections are encouraged after the required ones.
 
-Formatting: ### for headers, **bold** for key terms (never for figures — prose carries no numbers), - for bullet lists.
+Formatting: ### for headers, **bold** for key terms and «TOKEN» figures, - for bullet lists.
 
 Guidelines for BOTH versions:
-- PROSE CARRIES NO NUMBERS (hard rule, overrides any permission above to write figures): \
-the SIMPLE and DETAILED tiers must contain NO $ amounts and NO % figures and NO W/L \
-counts — not even correct ones; any figure in prose rejects the whole summary. The \
-ECHO block at the top of your response carries every number. Refer to figures \
-qualitatively, pointing at that block ("the win rate above", "total open loss", \
-"the residual", "coverage for the goal above"). Do NOT emit «TOKEN» placeholders in \
-the tiers — every number lives in the ECHO block.
+- FIGURES ONLY AS «TOKEN» PLACEHOLDERS (hard rule): to cite any figure in the \
+SIMPLE or DETAILED tiers, emit ONLY its «TOKEN» from the list above — never write a \
+raw $ amount, % figure or W/L count in prose, not even a correct one; any raw figure \
+rejects the whole summary. The server replaces each token with the exact value \
+before checking, so a token can never be misattributed. You may still refer to \
+figures qualitatively ("the win rate above", "total open loss").
 - Be factual — do not hallucinate data not provided above
 - CRITICAL: NEVER imply that account value change equals trading profit. The \
 account value change includes trading profit, BTC price movement, unrealized \

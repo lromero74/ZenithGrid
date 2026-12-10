@@ -203,16 +203,15 @@ class TestTokenSubstitution:
         tiered = {"simple": TOKEN_ECHO_SIMPLE, "detailed": None}
         assert validate_summary_figures(tiered, prod_9x9_data) is None
 
-    def test_token_using_rewrite_in_prose_fails(self, prod_9x9_data):
-        """test_token_using_rewrite_in_prose_fails.
+    def test_token_using_rewrite_in_prose_passes(self, prod_9x9_data):
+        """test_token_using_rewrite_in_prose_passes.
 
-        Tokens substitute to exact figures before validation, so a
-        token-bearing rewrite lands figures in prose and fails there.
+        «TOKEN» placeholders substitute to exact figures before validation,
+        so token-cited prose passes -- tokens are the only sanctioned way
+        to put a figure in prose. Raw freelanced figures still fail.
         """
-        tiered = {"simple": TOKEN_REWRITE_SIMPLE, "detailed": None}
-        reason = validate_summary_figures(tiered, prod_9x9_data)
-        assert reason is not None
-        assert "prose carries a figure" in reason
+        tiered = {"simple": TOKEN_ECHO_SIMPLE + TOKEN_REWRITE_SIMPLE, "detailed": None}
+        assert validate_summary_figures(tiered, prod_9x9_data) is None
 
     def test_leftover_token_fails_validation(self, prod_9x9_data):
         """test_leftover_token_fails_validation."""

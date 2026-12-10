@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.7] - 2026-12-11
+
+### Fixed
+- AI insights quote figures again — but only as «TOKEN» placeholders the server fills with exact values, so prose stays lively and every number stays traceable. Raw freelanced figures still fail validation.
+
 ## [v3.70.6] - 2026-12-10
 
 ### Fixed
