@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.4] - 2026-12-10
+
+### Fixed
+- Gemini retired `gemini-2.0-flash` (404 on every call); now uses `gemini-3.8-flash` per Google's own replacement notice, in the shared model-ID registry and the client default.
+
 ## [v3.70.3] - 2026-12-10
 
 ### Fixed

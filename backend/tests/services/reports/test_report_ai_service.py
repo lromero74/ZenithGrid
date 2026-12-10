@@ -64,12 +64,12 @@ class TestGeminiClientWrapperKwargs:
 
         with patch("app.utils.gemini_client.GeminiModel") as mock_gen_model:
             wrapper.GenerativeModel(
-                "gemini-2.0-flash",
+                "gemini-3.8-flash",
                 system_instruction="You are a helpful assistant.",
             )
             mock_gen_model.assert_called_once_with(
                 "fake-key",
-                "gemini-2.0-flash",
+                "gemini-3.8-flash",
                 system_instruction="You are a helpful assistant.",
             )
 
@@ -80,8 +80,8 @@ class TestGeminiClientWrapperKwargs:
         wrapper = GeminiClientWrapper(api_key="fake-key")
 
         with patch("app.utils.gemini_client.GeminiModel") as mock_gen_model:
-            wrapper.GenerativeModel("gemini-2.0-flash")
-            mock_gen_model.assert_called_once_with("fake-key", "gemini-2.0-flash")
+            wrapper.GenerativeModel("gemini-3.8-flash")
+            mock_gen_model.assert_called_once_with("fake-key", "gemini-3.8-flash")
 
 
 # ---------------------------------------------------------------------------
