@@ -16,6 +16,7 @@ import {
   getFeeAdjustedProfitMultiplier,
   isExitPending,
   isTakeProfitPrimed,
+  lockedPlanGraceLevels,
   takeProfitFallbackPrice,
   takeProfitNeedsCriteria,
 } from './positionUtils'
@@ -122,11 +123,22 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     // For average_price or if first/last prices not available, use entryPrice (average)
 
     // Locked ATR targets (frozen at base-order fill) win over live deviation math.
+    // Levels added after the lock (e.g. grace orders) derive from the plan's
+    // frozen ATR params — mirroring the engine, ATR is never recomputed.
     const lockedTargets = position.safety_order_plan?.targets
     const allDcaPrices = lockedTargets && lockedTargets.length > 0
-      ? lockedTargets
-        .filter((target) => target.order_number > completedDCAs)
-        .map((target) => ({ level: target.order_number, price: target.price }))
+      ? [
+        ...lockedTargets
+          .filter((target) => target.order_number > completedDCAs)
+          .map((target) => ({ level: target.order_number, price: target.price })),
+        ...lockedPlanGraceLevels(
+          position.safety_order_plan,
+          completedDCAs,
+          maxDCAOrders,
+          referencePrice,
+          position.direction,
+        ),
+      ].sort((a, b) => a.level - b.level)
       : calculateDCAPrices(completedDCAs, maxDCAOrders, priceDeviation, stepScale, referencePrice)
 
     // Page-wide "next N" cap: the array is already ordered nearest-first, so
