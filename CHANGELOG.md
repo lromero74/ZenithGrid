@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.68.3] - 2026-12-09
+
+### Fixed
+- Grace safety-order pips now render on deals with a locked ATR price plan. The charts previously drew only the frozen targets, so grace orders added later (e.g. via Edit deal) were invisible even though the engine prices and trades them. Extra levels are derived from the plan's frozen parameters exactly like the engine does; frozen pips are unchanged.
+
 ## [v3.68.2] - 2026-12-09
 
 ### Fixed

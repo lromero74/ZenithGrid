@@ -1,5 +1,5 @@
 import type { ISeriesApi, SeriesType } from 'lightweight-charts'
-import type { Position, StrategyConfig } from '../../types'
+import type { Position, SafetyOrderPlan, StrategyConfig } from '../../types'
 
 // Fee adjustment for profit targets
 // Default taker fee rate — varies by exchange:
@@ -578,6 +578,51 @@ export function calculateDCAPrices(
     prices.push({ level: dcaNum, price: referencePrice * (1 - totalDeviation / 100) })
   }
   return prices
+}
+
+// Levels added after a locked ATR plan (e.g. later grace orders), derived from
+// the plan's frozen base_deviation_pct / step_scale — ATR is never recomputed.
+// Frontend mirror of the engine's target_price_from_plan
+// (backend/app/strategies/safety_order_spacing.py): stored targets win, so
+// only order numbers missing from the plan derive here. Non-finite or
+// non-positive inputs yield no levels (callers keep stored-targets-only).
+export function lockedPlanGraceLevels(
+  plan: SafetyOrderPlan | null | undefined,
+  completedOrders: number,
+  effectiveMaxOrders: number,
+  fallbackEntryPrice: number,
+  direction?: string | null,
+): { level: number; price: number }[] {
+  if (!plan) return []
+  const seen = new Set<number>()
+  for (const target of plan.targets ?? []) seen.add(target.order_number)
+  const baseDev = Number(plan.base_deviation_pct)
+  if (!Number.isFinite(baseDev)) return []
+  // The engine treats a falsy step_scale as 1.0; other garbage skips derivation.
+  const scaleParsed = Number(plan.step_scale ?? 1.0)
+  if (!Number.isFinite(scaleParsed)) return []
+  const scale = scaleParsed === 0 ? 1.0 : scaleParsed
+  if (scale <= 0) return []
+  const planEntry = Number(plan.entry_price)
+  const ref = Number.isFinite(planEntry) && planEntry > 0
+    ? planEntry
+    : Number(fallbackEntryPrice)
+  if (!Number.isFinite(ref) || ref <= 0) return []
+  const side = direction ?? plan.direction ?? 'long'
+  const levels: { level: number; price: number }[] = []
+  for (let n = completedOrders + 1; n <= effectiveMaxOrders; n++) {
+    if (seen.has(n)) continue
+    const totalDev = scale === 1.0
+      ? baseDev * n
+      : baseDev * (Math.pow(scale, n) - 1) / (scale - 1)
+    if (!Number.isFinite(totalDev)) continue
+    const price = side === 'short'
+      ? ref * (1 + totalDev / 100)
+      : ref * (1 - totalDev / 100)
+    if (!Number.isFinite(price) || price <= 0) continue
+    levels.push({ level: n, price })
+  }
+  return levels
 }
 
 /**
