@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.69.6] - 2026-12-10
+
+### Fixed
+- Removed three dead article voices (Davis, Nancy, Tony) Microsoft pulled from the endpoint — selecting them could only fail.
+
+### Added
+- Article player now shows which engine rendered the audio: a Cloud / On-device badge on the player and mini-player.
+- Six on-device Kokoro voices (Heart, Bella, Sarah, Fenrir, Michael, Puck) are now selectable in the voice picker under a new On-device group — pick one to play fully local, with no cloud round trip.
+
 ## [v3.69.5] - 2026-12-10
 
 ### Fixed

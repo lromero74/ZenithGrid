@@ -28,6 +28,7 @@ interface TTSSyncResponse {
   words: WordTiming[]
   voice: string
   rate: string
+  engine?: string  // "edge" | "local" — absent for old cached responses
 }
 
 interface CachedAudio {
@@ -35,6 +36,7 @@ interface CachedAudio {
   audioUrl: string
   words: WordTiming[]
   duration: number
+  engine: string | null
 }
 
 interface UseTTSSyncOptions {
@@ -56,6 +58,7 @@ export interface UseTTSSyncReturn {
   currentVoice: string
   playbackRate: number
   volume: number
+  engine: string | null  // serving engine of current audio; null when unknown
 
   // Direct audio access (bypasses React state for smooth animations)
   getPlaybackState: () => { currentTime: number; duration: number }
@@ -104,6 +107,7 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [currentVoice, setCurrentVoice] = useState(defaultVoice)
+  const [engine, setEngine] = useState<string | null>(null)
   const [playbackRate, setPlaybackRate] = useState(defaultRate)
   const [volume, setVolumeState] = useState(() => {
     try {
@@ -370,6 +374,7 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
     setCurrentTime(0)
     setDuration(0)
     setWords([])  // Clear words immediately to prevent stale state
+    setEngine(null)  // Unknown until the response (or cache) says otherwise
     wordsRef.current = []
 
     // Generate cache key from text + voice + rate
@@ -381,6 +386,7 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
     if (cacheRef.current && cacheRef.current.cacheKey === cacheKey) {
       // Use cached audio
       setWords(cacheRef.current.words)
+      setEngine(cacheRef.current.engine)
       wordsRef.current = cacheRef.current.words
       setDuration(cacheRef.current.duration)
 
@@ -500,6 +506,7 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
 
         // Set words immediately
         setWords(data.words)
+        setEngine(data.engine ?? null)
         wordsRef.current = data.words
 
         // Set audio source
@@ -536,6 +543,7 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
           audioUrl,
           words: data.words,
           duration: audio.duration,
+          engine: data.engine ?? null,
         }
 
         // Try to play
@@ -771,6 +779,7 @@ export function useTTSSync(options: UseTTSSyncOptions = {}): UseTTSSyncReturn {
     currentVoice,
     playbackRate,
     volume,
+    engine,
     getPlaybackState,
     loadAndPlay,
     play,

@@ -205,7 +205,7 @@ class TestGetOrCreateTTSUsesExecutor:
             loop = asyncio.get_running_loop()
             with patch.object(loop, "run_in_executor", side_effect=fake_run_in_executor) as mock_run:
                 from app.news_routers.news_tts_router import _get_or_create_tts
-                audio, words = await _get_or_create_tts(
+                audio, words, _engine = await _get_or_create_tts(
                     article_id=1, voice="aria", text="hello world",
                     rate="+0%", user_id=1, audio_needed=True,
                 )
@@ -244,7 +244,7 @@ class TestGetOrCreateTTSUsesExecutor:
              patch("app.news_routers.news_tts_router.TTS_CACHE_DIR") as mock_cache_dir:
             mock_sm.return_value.__aenter__ = AsyncMock(return_value=mock_db)
             mock_sm.return_value.__aexit__ = AsyncMock(return_value=None)
-            mock_gen.return_value = (b"generated_audio", [])
+            mock_gen.return_value = (b"generated_audio", [], "edge")
             mock_cache_dir.__truediv__ = MagicMock(side_effect=mock_truediv)
             mock_cache_dir.__str__ = MagicMock(return_value="/fake/tts")
 

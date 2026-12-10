@@ -61,12 +61,13 @@ class TestGenerateTTS:
         mock_edge.Communicate.return_value = mock_communicate
 
         from app.news_routers.news_tts_router import _generate_tts
-        audio, words = await _generate_tts(
+        audio, words, engine = await _generate_tts(
             "Hello world", "en-US-AriaNeural", "+0%",
         )
         assert audio == b"audio1audio2"
         assert len(words) == 1
         assert words[0]["text"] == "Hello"
+        assert engine == "edge"
 
     @pytest.mark.asyncio
     @patch("app.news_routers.news_tts_router.edge_tts")
@@ -119,11 +120,12 @@ class TestGenerateTTS:
         mock_communicate.stream = fake_stream
         mock_edge.Communicate.return_value = mock_communicate
 
-        audio, words = await _generate_tts(
+        audio, words, engine = await _generate_tts(
             "Hello world", "en-US-AriaNeural", "+0%",
         )
         assert audio == b"recovered"
         assert words == []
+        assert engine == "edge"
         assert calls["n"] == 2
         mock_sleep.assert_awaited()
 
@@ -234,6 +236,35 @@ class TestTTSVoices:
             assert TTS_VOICES[voice_id] == engine, f"{voice_id} engine drifted"
 
 
+    def test_dead_edge_voices_are_absent(self):
+        """Edge case: en-US Davis/Nancy/TonyNeural no longer exist — map must not offer them."""
+        from app.news_routers.news_tts_router import TTS_VOICES
+
+        for dead_id in ("davis", "nancy", "tony"):
+            assert dead_id not in TTS_VOICES
+
+    def test_dead_edge_voices_absent_from_male_set(self):
+        """Edge case: removed male voices must not linger in the gender set."""
+        from app.news_routers.news_tts_router import _MALE_VOICE_IDS
+
+        for dead_id in ("davis", "nancy", "tony"):
+            assert dead_id not in _MALE_VOICE_IDS
+
+    def test_dead_edge_voices_absent_from_catalog_and_default_survives(self):
+        """Catalog mirrors the map; the default voice must still resolve."""
+        from app.news_routers.news_tts_router import (
+            DEFAULT_VOICE, TTS_VOICES, build_tts_voice_catalog,
+        )
+
+        catalog_ids = {entry["id"] for entry in build_tts_voice_catalog()}
+        for dead_id in ("davis", "nancy", "tony"):
+            assert dead_id not in catalog_ids
+        assert DEFAULT_VOICE == "aria"
+        assert DEFAULT_VOICE in TTS_VOICES
+        assert DEFAULT_VOICE in catalog_ids
+
+
+
 # =============================================================================
 # text_to_speech_with_sync
 # =============================================================================
@@ -264,7 +295,9 @@ class TestTextToSpeechWithSync:
         self, mock_history, mock_tts, test_user,
     ):
         """Happy path: with article_id returns audio_url instead of base64."""
-        mock_tts.return_value = (None, [{"text": "Hello", "startTime": 0, "endTime": 0.5}])
+        mock_tts.return_value = (
+            None, [{"text": "Hello", "startTime": 0, "endTime": 0.5}], "edge",
+        )
 
         from app.news_routers.news_tts_router import (
             text_to_speech_with_sync, TTSSyncRequest,
@@ -286,7 +319,7 @@ class TestTextToSpeechWithSync:
         self, mock_gen, test_user,
     ):
         """Happy path: without article_id returns base64 audio."""
-        mock_gen.return_value = (b"fake_audio_data", [])
+        mock_gen.return_value = (b"fake_audio_data", [], "edge")
 
         from app.news_routers.news_tts_router import (
             text_to_speech_with_sync, TTSSyncRequest,
@@ -558,8 +591,9 @@ class TestEngineChain:
                 patch.object(r.tts_fallback, "fallback_available", return_value=True), \
                 patch.object(r.tts_fallback, "synthesize_fallback",
                              return_value=(b"mp3", words)) as synth:
-            audio, got = await r._generate_tts("Hi", "en-US-GuyNeural", "+0%", voice_id="guy")
+            audio, got, engine = await r._generate_tts("Hi", "en-US-GuyNeural", "+0%", voice_id="guy")
         assert audio == b"mp3" and got == words
+        assert engine == "local"
         assert synth.call_args.args[2] is True  # guy is male
         assert set(got[0]) == {"text", "startTime", "endTime"}
 
@@ -590,8 +624,9 @@ class TestEngineChain:
         with patch.object(r, "_stream_one_tts",
                           AsyncMock(return_value=(b"edge", [{"text": "a"}]))), \
                 patch.object(r.tts_fallback, "synthesize_fallback") as synth:
-            audio, words = await r._generate_tts("a", "en-US-AriaNeural", "+0%")
+            audio, words, engine = await r._generate_tts("a", "en-US-AriaNeural", "+0%")
         assert audio == b"edge" and words == [{"text": "a"}]
+        assert engine == "edge"
         synth.assert_not_called()
 
     @pytest.mark.asyncio

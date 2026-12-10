@@ -14,6 +14,7 @@ import { useHasPermission } from '../../hooks/usePermission'
 import { articlePickerVoices, TTS_VOICES_BY_ID, VOICE_CYCLE_IDS } from '../../constants/voices'
 import { TTSResumeBanner } from './TTSResumeBanner'
 import { TTSVoiceSpeedSelects } from './TTSVoiceSpeedSelects'
+import { TTSEngineBadge } from './TTSEngineBadge'
 
 // Format seconds to MM:SS
 function formatTime(seconds: number): string {
@@ -126,6 +127,7 @@ export function ArticleReaderMiniPlayer() {
     duration,
     currentVoice,
     playbackRate,
+    engine,
     articleContent,
     articleContentLoading,
     isSummaryOnly,
@@ -591,6 +593,7 @@ export function ArticleReaderMiniPlayer() {
                 <span className="text-sm text-green-400">
                   Voice: {voiceInfo.name} ({voiceInfo.gender})
                 </span>
+                <TTSEngineBadge engine={engine} />
                 <span className="text-sm text-slate-500">
                   Article {currentIndex + 1} of {playlist.length}
                 </span>
@@ -679,6 +682,7 @@ export function ArticleReaderMiniPlayer() {
                 </h4>
                 <div className="flex items-center gap-2 text-xs text-slate-500 flex-shrink-0">
                   <span>{voiceInfo.name}</span>
+                  <TTSEngineBadge engine={engine} />
                   <span>{currentIndex + 1}/{playlist.length}</span>
                 </div>
               </div>

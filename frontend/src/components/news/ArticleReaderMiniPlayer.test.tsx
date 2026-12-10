@@ -77,6 +77,39 @@ export function setReaderOverrides(overrides: Record<string, unknown>) {
   mockReaderOverrides = overrides as Record<string, never>
 }
 
+describe('ArticleReaderMiniPlayer engine badge', () => {
+  beforeEach(() => {
+    setReaderOverrides({})
+  })
+
+  function renderPlayer() {
+    return render(
+      <MemoryRouter>
+        <ArticleReaderMiniPlayer />
+      </MemoryRouter>,
+    )
+  }
+
+  test('shows an On-device badge for the local engine', () => {
+    setReaderOverrides({ engine: 'local' })
+    renderPlayer()
+    expect(screen.getByText('On-device')).toBeTruthy()
+    expect(screen.queryByText('Cloud')).toBeNull()
+  })
+
+  test('shows a Cloud badge for the edge engine', () => {
+    setReaderOverrides({ engine: 'edge' })
+    renderPlayer()
+    expect(screen.getByText('Cloud')).toBeTruthy()
+  })
+
+  test('shows no badge when the engine is absent', () => {
+    renderPlayer()
+    expect(screen.queryByText('Cloud')).toBeNull()
+    expect(screen.queryByText('On-device')).toBeNull()
+  })
+})
+
 describe('ArticleReaderMiniPlayer offline wait', () => {
   beforeEach(() => {
     setReaderOverrides({})

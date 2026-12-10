@@ -1,4 +1,13 @@
 import type { TTSVoice } from '../../constants/voices'
+import { isLocalVoiceId } from '../../constants/voices'
+
+function renderVoiceOptions(voices: TTSVoice[]) {
+  return voices.map((voice) => (
+    <option key={voice.id} value={voice.id}>
+      {voice.name} ({voice.gender}{voice.locale ? `, ${voice.locale}` : ''})
+    </option>
+  ))
+}
 
 interface TTSVoiceSpeedSelectsProps {
   voices: TTSVoice[]
@@ -24,6 +33,8 @@ export function TTSVoiceSpeedSelects({
   voiceHint,
 }: TTSVoiceSpeedSelectsProps) {
   const stacked = layout === 'stacked'
+  const cloudVoices = voices.filter((voice) => !isLocalVoiceId(voice.id))
+  const localVoices = voices.filter((voice) => isLocalVoiceId(voice.id))
   return (
     <div className={stacked ? 'flex flex-col gap-3' : 'flex flex-wrap items-center gap-3'}>
       <div className={stacked ? '' : 'flex items-center space-x-2'}>
@@ -37,11 +48,16 @@ export function TTSVoiceSpeedSelects({
           disabled={voiceDisabled}
           className={`min-h-11 rounded border border-slate-600 bg-slate-800 px-2 py-1.5 text-sm text-white disabled:opacity-50 ${stacked ? 'w-full' : ''}`}
         >
-          {voices.map((voice) => (
-            <option key={voice.id} value={voice.id}>
-              {voice.name} ({voice.gender}{voice.locale ? `, ${voice.locale}` : ''})
-            </option>
-          ))}
+          {cloudVoices.length > 0 && (
+            <optgroup label="Cloud">
+              {renderVoiceOptions(cloudVoices)}
+            </optgroup>
+          )}
+          {localVoices.length > 0 && (
+            <optgroup label="On-device">
+              {renderVoiceOptions(localVoices)}
+            </optgroup>
+          )}
         </select>
         {voiceHint && <p className="mt-1 text-xs text-slate-500">{voiceHint}</p>}
       </div>

@@ -190,11 +190,16 @@ def _get_engine():
 def synthesize_fallback(
     text: str, edge_voice_name: str, male: bool, rate: str,
     cancel: Optional[threading.Event] = None,
+    kokoro_voice: Optional[str] = None,
 ) -> Tuple[bytes, List[Dict]]:
-    """Blocking synthesis (run in the TTS thread pool). Returns (mp3, words)."""
+    """Blocking synthesis (run in the TTS thread pool). Returns (mp3, words).
+
+    kokoro_voice selects an explicit Kokoro voice (selectable ``local:`` IDs);
+    otherwise the voice is mapped from the Edge voice and gender.
+    """
     import numpy as np  # noqa: PLC0415
     engine = _get_engine()
-    voice = fallback_voice(edge_voice_name, male)
+    voice = kokoro_voice or fallback_voice(edge_voice_name, male)
     speed = rate_to_speed(rate)
     pause = np.zeros(int(SAMPLE_RATE * SENTENCE_PAUSE_SEC), dtype=np.float32)
 

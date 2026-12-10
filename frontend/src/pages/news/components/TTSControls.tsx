@@ -6,6 +6,7 @@
 import { Play, Pause, Square, Loader2, Volume2, RotateCcw, SkipBack, SkipForward } from 'lucide-react'
 import { articlePickerVoices } from '../../../constants/voices'
 import { TTSVoiceSpeedSelects } from '../../../components/news/TTSVoiceSpeedSelects'
+import { TTSEngineBadge } from '../../../components/news/TTSEngineBadge'
 
 // Number of words to skip with back/forward buttons
 const SKIP_WORD_COUNT = 10
@@ -22,6 +23,7 @@ interface TTSControlsProps {
   duration: number
   currentVoice: string
   playbackRate: number
+  engine?: string | null
   onLoadAndPlay: () => void
   onPlay: () => void
   onPause: () => void
@@ -43,6 +45,7 @@ export function TTSControls({
   duration,
   currentVoice,
   playbackRate,
+  engine,
   onLoadAndPlay,
   onPlay,
   onPause,
@@ -207,6 +210,8 @@ export function TTSControls({
         onSetVoice={onSetVoice}
         onSetRate={onSetRate}
       />
+
+      <TTSEngineBadge engine={engine} />
 
       {/* Error display */}
       {error && (

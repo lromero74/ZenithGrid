@@ -158,13 +158,10 @@ TTS_VOICES = {
     "ava": "en-US-AvaNeural",
     "ana": "en-US-AnaNeural",   # Child voice — frontend filters adult content before use
     "christopher": "en-US-ChristopherNeural",
-    "davis": "en-US-DavisNeural",
     "eric": "en-US-EricNeural",
     "michelle": "en-US-MichelleNeural",
-    "nancy": "en-US-NancyNeural",
     "roger": "en-US-RogerNeural",
     "steffan": "en-US-SteffanNeural",
-    "tony": "en-US-TonyNeural",
     # US Multilingual Neural — higher-fidelity model tier
     "ava-multi": "en-US-AvaMultilingualNeural",
     "emma-multi": "en-US-EmmaMultilingualNeural",
@@ -241,10 +238,30 @@ TTS_VOICES = {
 
 DEFAULT_VOICE = "aria"
 
+# First-class local (Kokoro ONNX) voices, selectable from the player as an
+# "On-device" group. IDs are namespaced with "local:" so the endpoint can
+# branch: a local ID synthesizes via Kokoro directly, while an Edge ID keeps
+# the edge-first chain with Kokoro fallback. Six American English voices,
+# grade C+ or better upstream (af_heart/af_bella A-range, rest B/C+).
+LOCAL_TTS_VOICES = {
+    "local:af_heart": "af_heart",
+    "local:af_bella": "af_bella",
+    "local:af_sarah": "af_sarah",
+    "local:am_fenrir": "am_fenrir",
+    "local:am_michael": "am_michael",
+    "local:am_puck": "am_puck",
+}
+
+
+def is_local_voice(voice_id: str) -> bool:
+    """True for selectable on-device Kokoro voices (``local:`` namespace)."""
+    return voice_id in LOCAL_TTS_VOICES
+
+
 _CHILD_VOICE_IDS = frozenset({"ana", "maisie"})
 _MALE_VOICE_IDS = frozenset({
-    "guy", "brian", "andrew", "christopher", "davis", "eric", "roger", "steffan",
-    "tony", "ryan", "thomas", "william", "liam", "connor", "prabhat", "mitchell",
+    "guy", "brian", "andrew", "christopher", "eric", "roger", "steffan",
+    "ryan", "thomas", "william", "liam", "connor", "prabhat", "mitchell",
     "luke", "wayne", "sam", "chilemba", "abeo", "james", "elimu", "jorge",
     "alvaro", "remy", "florian", "giuseppe", "madhur", "keita", "hyunsu",
     "hamed", "yunyang",
@@ -383,18 +400,29 @@ async def _generate_tts(
     disconnect_check=None,
     voice_id: Optional[str] = None,
 ) -> tuple:
-    """Engine chain: edge-tts first, local Kokoro fallback. Returns (audio, words).
+    """Engine chain: edge-tts first, local Kokoro fallback.
+
+    Returns (audio, words, engine) where engine is "edge" or "local" so the
+    player UI can badge which engine rendered the playback.
 
     edge-tts being blocked (HTTP 403 handshake) or exhausting its retries
     counts toward a circuit breaker; while it is open edge is skipped so
     requests don't pay the timeout, and one probe per cooldown re-tests it.
     With no fallback model installed, behavior is unchanged (edge only, 503).
     """
+    if voice_id is not None and is_local_voice(voice_id):
+        # Explicit on-device selection: Kokoro directly, edge never touched.
+        audio, words = await _generate_fallback_tts(
+            text, voice_name, rate, voice_id, disconnect_check,
+            kokoro_voice=LOCAL_TTS_VOICES[voice_id],
+        )
+        return audio, words, "local"
     can_fallback = tts_fallback.fallback_available()
     if can_fallback and not tts_fallback.EDGE_BREAKER.allow():
-        return await _generate_fallback_tts(text, voice_name, rate, voice_id, disconnect_check)
+        audio, words = await _generate_fallback_tts(text, voice_name, rate, voice_id, disconnect_check)
+        return audio, words, "local"
     try:
-        result = await _generate_edge_tts(text, voice_name, rate, disconnect_check)
+        audio, words = await _generate_edge_tts(text, voice_name, rate, disconnect_check)
     except Exception as exc:
         blocked = tts_fallback.is_edge_blocked_error(exc)
         if not (blocked or isinstance(exc, TransientTTSError)):
@@ -405,14 +433,15 @@ async def _generate_tts(
             raise
         tts_fallback.EDGE_BREAKER.record_failure()
         logger.warning("edge-tts failed (%s); using local TTS fallback", exc)
-        return await _generate_fallback_tts(text, voice_name, rate, voice_id, disconnect_check)
+        audio, words = await _generate_fallback_tts(text, voice_name, rate, voice_id, disconnect_check)
+        return audio, words, "local"
     tts_fallback.EDGE_BREAKER.record_success()
-    return result
+    return audio, words, "edge"
 
 
 async def _generate_fallback_tts(
     text: str, voice_name: str, rate: str, voice_id: Optional[str],
-    disconnect_check=None,
+    disconnect_check=None, kokoro_voice: Optional[str] = None,
 ) -> tuple:
     """Run the blocking local engine in the TTS thread pool.
 
@@ -420,6 +449,8 @@ async def _generate_fallback_tts(
     a watcher task polls it and trips the worker's cancel event, so a
     mid-synthesis client disconnect aborts at the next sentence boundary
     with asyncio.CancelledError — mirroring the edge-tts path.
+    kokoro_voice selects an explicit Kokoro voice (local: IDs); otherwise
+    the voice is mapped from the Edge voice and gender.
     """
     cancel = threading.Event()
     male = voice_id in _MALE_VOICE_IDS
@@ -446,7 +477,7 @@ async def _generate_fallback_tts(
     try:
         return await loop.run_in_executor(
             _get_tts_executor(), tts_fallback.synthesize_fallback,
-            text, voice_name, male, rate, cancel,
+            text, voice_name, male, rate, cancel, kokoro_voice,
         )
     except BaseException:
         cancel.set()  # stop the worker thread at the next sentence boundary
@@ -511,8 +542,9 @@ async def _get_or_create_tts(
 ) -> tuple:
     """Get cached TTS or generate new one.
 
-    Returns (audio_bytes_or_None, words).
+    Returns (audio_bytes_or_None, words, engine_or_None).
     When audio_needed=False and cache hit, skips reading audio file.
+    Cache hits predate engine tracking, so engine is None for them.
     """
     voice_name = TTS_VOICES.get(voice.lower(), TTS_VOICES[DEFAULT_VOICE])
     text_hash = hashlib.md5(text.encode()).hexdigest()[:8]
@@ -554,16 +586,16 @@ async def _get_or_create_tts(
                 )
                 # M1: Skip file read when caller only needs words
                 if not audio_needed:
-                    return None, words
+                    return None, words, None
                 loop = asyncio.get_running_loop()
                 audio_data = await loop.run_in_executor(
                     _get_tts_executor(), cache_path.read_bytes
                 )
-                return audio_data, words
+                return audio_data, words, None
             # File missing — regenerate below
 
         # Generate new TTS
-        audio_data, words = await _generate_tts(
+        audio_data, words, engine = await _generate_tts(
             text, voice_name, rate,
             disconnect_check=disconnect_check,
             voice_id=voice,
@@ -610,8 +642,8 @@ async def _get_or_create_tts(
 
     # After generation, caller may not need audio bytes
     if not audio_needed:
-        return None, words
-    return audio_data, words
+        return None, words, engine
+    return audio_data, words, engine
 
 
 async def _update_tts_history(
@@ -673,10 +705,10 @@ async def text_to_speech_with_sync(
     rate = body.rate
 
     # S1: Validate voice against known voices to prevent path traversal
-    if voice not in TTS_VOICES:
+    if voice not in TTS_VOICES and not is_local_voice(voice):
         raise HTTPException(status_code=400, detail="Unknown voice")
 
-    voice_name = TTS_VOICES[voice]
+    voice_name = TTS_VOICES.get(voice, voice)
 
     # R2: Strict rate validation — must be +/-NNN%
     if not re.match(r'^[+-]\d{1,3}%$', rate):
@@ -693,7 +725,7 @@ async def text_to_speech_with_sync(
                 async with _tts_semaphore:
                     if body.article_id:
                         # M1: Don't read audio into memory — return URL
-                        _, words = await _get_or_create_tts(
+                        _, words, engine = await _get_or_create_tts(
                             body.article_id, voice, text, rate,
                             current_user.id,
                             audio_needed=False,
@@ -708,7 +740,7 @@ async def text_to_speech_with_sync(
                         text_hash = hashlib.md5(
                             text[:200].encode()
                         ).hexdigest()[:8]
-                        return {
+                        response = {
                             "audio_url": (
                                 f"/api/news/tts/audio/"
                                 f"{body.article_id}/{voice}"
@@ -718,8 +750,13 @@ async def text_to_speech_with_sync(
                             "voice": voice,
                             "rate": rate,
                         }
+                        # Cache hits predate engine tracking — omit it there
+                        # so the UI never guesses.
+                        if engine is not None:
+                            response["engine"] = engine
+                        return response
                     else:
-                        audio_data, words = await _generate_tts(
+                        audio_data, words, engine = await _generate_tts(
                             text, voice_name, rate,
                             disconnect_check=_check_disconnect,
                             voice_id=voice,
@@ -732,6 +769,7 @@ async def text_to_speech_with_sync(
                             "words": words,
                             "voice": voice,
                             "rate": rate,
+                            "engine": engine,
                         }
 
     except asyncio.CancelledError:
@@ -896,7 +934,7 @@ async def prepare_tts(
     voice = body.voice.lower()
     rate = body.rate
 
-    if voice not in TTS_VOICES:
+    if voice not in TTS_VOICES and not is_local_voice(voice):
         raise HTTPException(status_code=400, detail="Unknown voice")
 
     if not re.match(r'^[+-]\d{1,3}%$', rate):

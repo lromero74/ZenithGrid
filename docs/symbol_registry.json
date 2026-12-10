@@ -3458,6 +3458,7 @@
       "get_tts_voices",
       "get_voice_subscriptions",
       "is_english_capable_engine",
+      "is_local_voice",
       "prepare_tts",
       "serve_tts_audio",
       "text_to_speech_with_sync",

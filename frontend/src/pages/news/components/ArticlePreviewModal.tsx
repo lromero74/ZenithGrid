@@ -230,6 +230,7 @@ export function ArticlePreviewModal({
                   duration={tts.duration}
                   currentVoice={tts.currentVoice}
                   playbackRate={tts.playbackRate}
+                  engine={tts.engine}
                   onLoadAndPlay={() => tts.loadAndPlay(articlePlainText)}
                   onPlay={tts.play}
                   onPause={tts.pause}
