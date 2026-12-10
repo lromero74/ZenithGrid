@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.services.ai_model_ids import REPORT_MODEL_IDS  # noqa: F401 -- re-exported canonical IDs
 from app.services.ai_drift_monitor import classify_ai_error
 from app.services.reports.report_figure_validation import (
+    build_facts_block,
     build_verbatim_figures_block,
     validate_figures_echo,
     validate_summary_figures,
@@ -265,12 +266,13 @@ async def generate_report_summary(
             # Hallucinated figures: retry the SAME provider (a bad roll, not a
             # dead key). Deliberately NOT recorded via _record_report_ai_failure
             # -- a wrong number must not pollute the drift-monitor signal.
-            # The failed text is logged (debug, truncated) so the next
-            # production failure is diagnosable without reproducing it: it is
-            # our own report data echoed back, never key material.
-            logger.debug(
-                "AI summary from %s failed text (attempt %d): %.2000s",
-                prov, attempt, raw_text,
+            # The failed text is logged at WARNING (the root INFO level
+            # suppresses debug, which left production failures invisible) so
+            # the next production failure is diagnosable without reproducing
+            # it: it is our own report data echoed back, never key material.
+            logger.warning(
+                "AI summary from %s failed text (attempt %d): %s",
+                prov, attempt, _truncate_detail(raw_text, 2000),
             )
             last_failure = ("validation", crosscheck_failure)
             last_validation_reason = crosscheck_failure
@@ -735,6 +737,12 @@ def _build_strategy_prompt_section(data: Dict[str, Any]) -> str:
         "  STRATEGY NOTES (use these to inform your analysis):"
     )
     strat_lines.append(
+        "  - Config values below (price_deviation, take_profit, base_order_size, "
+        "budget, safety-order scales) are SETTINGS, not results — never cite "
+        "them as performance figures. A price_deviation threshold is NOT a win "
+        "rate, and a budget percentage is NOT a return."
+    )
+    strat_lines.append(
         "  - DCA Mechanics: These bots enter on momentum/indicator signals "
         "and take small profits. Safety orders require BOTH a minimum price "
         "drop from entry (price_deviation, multiplied by "
@@ -834,6 +842,7 @@ def _build_summary_prompt(data: Dict[str, Any], period_label: str) -> str:
         trade_stats = "- Total Trades: 0 (no trades closed in this period)"
 
     verbatim_block = build_verbatim_figures_block(data)
+    facts_block = build_facts_block(data)
 
     return f"""Analyze this trading report for the period: {period_label}.
 
@@ -843,6 +852,7 @@ Report Data:
 - Period Profit: ${data.get('period_profit_usd', 0):,.2f} ({data.get('period_profit_btc', 0):.8f} BTC)
 {trade_stats}
 {verbatim_block}
+{facts_block}
 {goals_section}{capital_section}{prior_section}{strategy_section}
 
 IMPORTANT: If there were zero trades in the period, do NOT mention win rate, \
