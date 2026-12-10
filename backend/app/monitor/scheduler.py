@@ -273,6 +273,20 @@ def _register_tier3_jobs(
         next_run_time=startup_time + timedelta(minutes=5),
     )
 
+    # AI provider drift: dead models / dead keys surfaced as settings-UI dots.
+    # Inference-free (free list-models endpoints + local failure rollup).
+    from app.services.ai_drift_monitor import run_ai_drift_check_once
+    scheduler.add_job(
+        run_ai_drift_check_once,
+        _utc_interval_trigger(hours=24),
+        id="ai_drift_check",
+        max_instances=1,
+        coalesce=True,
+        replace_existing=True,
+        next_run_time=startup_time + timedelta(minutes=50),
+        misfire_grace_time=3600,
+    )
+
 
 def _register_memory_cleanup_job(startup_time: datetime, scheduler: AsyncIOScheduler) -> None:
     """Prune this process's in-memory caches (chat/websocket limiters, game

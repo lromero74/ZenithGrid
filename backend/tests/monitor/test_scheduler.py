@@ -290,7 +290,7 @@ class TestSchedulerTimezone:
         try:
             scheduler_mod.register_jobs(utcnow(), scheduler=sched, process_role="combined")
             triggers = [job.trigger for job in sched.get_jobs()]
-            assert len(triggers) == 25, f"expected all 25 interval jobs, got {len(triggers)}"
+            assert len(triggers) == 26, f"expected all 26 interval jobs, got {len(triggers)}"
             non_utc = [trigger for trigger in triggers if trigger.timezone != timezone.utc]
             assert not non_utc, (
                 "interval triggers must pin their timezone instead of inheriting the host local zone: "

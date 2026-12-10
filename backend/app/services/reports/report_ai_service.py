@@ -13,6 +13,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ai_model_ids import REPORT_MODEL_IDS  # noqa: F401 -- re-exported canonical IDs
+from app.services.reports.report_figure_validation import validate_summary_figures
+
 logger = logging.getLogger(__name__)
 
 REPORT_AI_PROVIDER_OPTIONS = [
@@ -20,7 +23,7 @@ REPORT_AI_PROVIDER_OPTIONS = [
     {"value": "openai", "label": "OpenAI (GPT)", "credential_provider": "openai"},
     {"value": "gemini", "label": "Google Gemini", "credential_provider": "gemini"},
     {"value": "grok", "label": "xAI (Grok)", "credential_provider": "grok"},
-    {"value": "groq", "label": "Groq (Llama 3.3 70B)", "credential_provider": "groq"},
+    {"value": "groq", "label": "Groq (gpt-oss 120B)", "credential_provider": "groq"},
 ]
 
 REPORT_AI_PROVIDER_VALUES = tuple(option["value"] for option in REPORT_AI_PROVIDER_OPTIONS)
@@ -155,6 +158,9 @@ async def generate_report_summary(
             )
         except (ValueError, Exception) as e:
             logger.warning(f"AI provider {prov} not available: {e}")
+            if "No API key" not in str(e):
+                # A missing key is "unconfigured", not a failure -- don't record it.
+                await _record_report_ai_failure(prov, e)
             continue
 
         any_client_obtained = True
@@ -164,9 +170,21 @@ async def generate_report_summary(
             raw_text = await _call_ai(client, prov, prompt)
             if raw_text:
                 tiered = _parse_tiered_summary(raw_text)
+                crosscheck_failure = validate_summary_figures(tiered, report_data)
+                if crosscheck_failure is not None:
+                    # Hallucinated figures: discard like a provider failure and
+                    # try the next provider. Deliberately NOT recorded via
+                    # _record_report_ai_failure -- a wrong number is not a dead
+                    # key, and must not pollute the drift-monitor signal.
+                    logger.warning(
+                        "AI summary from %s failed numeric cross-check: %s",
+                        prov, crosscheck_failure,
+                    )
+                    continue
                 return tiered, prov
         except Exception as e:
             logger.warning(f"AI summary generation failed with {prov}: {e}")
+            await _record_report_ai_failure(prov, e)
             continue
 
     if any_client_obtained:
@@ -765,11 +783,24 @@ estimates based on historical data, and actual results may vary
 - Note goal progress and whether the user is on track"""
 
 
+async def _record_report_ai_failure(provider: str, exc: Exception) -> None:
+    """Log one provider failure for the daily AI drift monitor.
+
+    Fire-and-forget alongside the warning line below: never raises, never
+    touches the caller's session, never logs key material.
+    """
+    try:
+        from app.services.ai_drift_monitor import record_ai_failure
+        await record_ai_failure(provider, exc)
+    except Exception:
+        logger.debug("Drift failure record skipped for %s", provider, exc_info=True)
+
+
 async def _call_ai(client, provider: str, prompt: str) -> Optional[str]:
     """Call the appropriate AI provider and return the response text."""
     if provider in ("claude", "anthropic"):
         response = await client.messages.create(
-            model="claude-sonnet-4-5-20250929",
+            model=REPORT_MODEL_IDS["claude"],
             max_tokens=MAX_SUMMARY_TOKENS,
             system=_SYSTEM_MESSAGE,
             messages=[{"role": "user", "content": prompt}],
@@ -778,7 +809,7 @@ async def _call_ai(client, provider: str, prompt: str) -> Optional[str]:
 
     elif provider == "openai":
         response = await client.chat.completions.create(
-            model="gpt-4o-mini",
+            model=REPORT_MODEL_IDS["openai"],
             max_tokens=MAX_SUMMARY_TOKENS,
             messages=[
                 {"role": "system", "content": _SYSTEM_MESSAGE},
@@ -789,7 +820,7 @@ async def _call_ai(client, provider: str, prompt: str) -> Optional[str]:
 
     elif provider == "gemini":
         model_instance = client.GenerativeModel(
-            "gemini-2.0-flash",
+            REPORT_MODEL_IDS["gemini"],
             system_instruction=_SYSTEM_MESSAGE,
         )
         response = await model_instance.generate_content_async(prompt)
@@ -797,7 +828,7 @@ async def _call_ai(client, provider: str, prompt: str) -> Optional[str]:
 
     elif provider == "grok":
         response = await client.chat.completions.create(
-            model="grok-3",
+            model=REPORT_MODEL_IDS["grok"],
             max_tokens=MAX_SUMMARY_TOKENS,
             messages=[
                 {"role": "system", "content": _SYSTEM_MESSAGE},
@@ -808,7 +839,7 @@ async def _call_ai(client, provider: str, prompt: str) -> Optional[str]:
 
     elif provider == "groq":
         response = await client.chat.completions.create(
-            model="openai/gpt-oss-120b",
+            model=REPORT_MODEL_IDS["groq"],
             max_tokens=MAX_SUMMARY_TOKENS,
             messages=[
                 {"role": "system", "content": _SYSTEM_MESSAGE},

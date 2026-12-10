@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.0] - 2026-12-10
+
+### Added
+- Daily AI-provider drift monitor: a scheduler job checks each provider's free list-models endpoint for our configured model IDs and rolls up recent AI failure classes, so dead models and dead keys surface as status dots (with reason tooltips) in Settings → AI Providers instead of blanking report insights. State changes log one trader line; providers with no key show "unconfigured".
+- Report insights are numeric-cross-checked before storage: any cited figure that doesn't recompute from the report data fails the summary closed instead of landing on your report.
+
 ## [v3.69.9] - 2026-12-10
 
 ### Fixed

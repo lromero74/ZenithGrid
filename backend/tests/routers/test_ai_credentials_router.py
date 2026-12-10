@@ -348,6 +348,48 @@ class TestAIProvidersStatus:
 
     @pytest.mark.asyncio
     @patch("app.config.settings")
+    async def test_providers_status_includes_drift_snapshot(
+        self, mock_settings, db_session, test_user,
+    ):
+        """Happy path: drift fields reflect the persisted monitor snapshot."""
+        import json
+        from app.models import Settings
+
+        mock_settings.anthropic_api_key = None
+        mock_settings.gemini_api_key = None
+        mock_settings.grok_api_key = None
+        mock_settings.groq_api_key = "gsk-system"
+        mock_settings.openai_api_key = None
+        mock_settings.muse_api_key = None
+
+        db_session.add(Settings(
+            key="ai_drift_status",
+            value=json.dumps({"version": 1, "providers": {"groq": {
+                "status": "degraded", "model_live": False,
+                "model_ids": ["openai/gpt-oss-120b"],
+                "last_error_class": "not_found", "error_counts": {"not_found": 2},
+                "since": "2026-12-09T00:00:00+00:00",
+                "checked_at": "2026-12-10T00:00:00+00:00",
+                "reason": "model not in provider list: openai/gpt-oss-120b",
+            }}}),
+        ))
+        await db_session.flush()
+
+        from app.routers.ai_credentials_router import get_ai_providers_status
+        result = await get_ai_providers_status(
+            db=db_session, current_user=test_user,
+        )
+        groq_status = next(s for s in result if s.provider == "groq")
+        assert groq_status.drift_status == "degraded"
+        assert groq_status.drift_model_live is False
+        assert groq_status.drift_error_class == "not_found"
+        assert "openai/gpt-oss-120b" in (groq_status.drift_reason or "")
+
+        muse_status = next(s for s in result if s.provider == "muse")
+        assert muse_status.drift_status is None  # not a monitored provider
+
+    @pytest.mark.asyncio
+    @patch("app.config.settings")
     async def test_providers_status_no_user_keys(
         self, mock_settings, db_session, test_user,
     ):

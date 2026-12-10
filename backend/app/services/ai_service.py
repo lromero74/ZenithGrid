@@ -10,6 +10,8 @@ from typing import Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.ai_model_ids import AI_ANALYSIS_MODEL_IDS  # noqa: F401 -- re-exported canonical IDs
+
 logger = logging.getLogger(__name__)
 
 
@@ -127,7 +129,7 @@ async def get_ai_analysis(
 
     if provider == "anthropic":
         if not model:
-            model = "claude-sonnet-4-5-20250929"
+            model = AI_ANALYSIS_MODEL_IDS["anthropic"]
 
         response = await client.messages.create(
             model=model,
@@ -138,7 +140,7 @@ async def get_ai_analysis(
 
     elif provider == "openai":
         if not model:
-            model = "gpt-4-turbo-preview"
+            model = AI_ANALYSIS_MODEL_IDS["openai"]
 
         response = await client.chat.completions.create(
             model=model,
@@ -149,7 +151,7 @@ async def get_ai_analysis(
 
     elif provider == "gemini":
         if not model:
-            model = "gemini-2.0-flash"
+            model = AI_ANALYSIS_MODEL_IDS["gemini"]
 
         model_instance = client.GenerativeModel(model)
         response = await model_instance.generate_content_async(prompt)
@@ -157,7 +159,7 @@ async def get_ai_analysis(
 
     elif provider == "grok":
         if not model:
-            model = "grok-3"
+            model = AI_ANALYSIS_MODEL_IDS["grok"]
 
         response = await client.chat.completions.create(
             model=model,
@@ -168,7 +170,7 @@ async def get_ai_analysis(
 
     elif provider == "groq":
         if not model:
-            model = "openai/gpt-oss-120b"
+            model = AI_ANALYSIS_MODEL_IDS["groq"]
 
         response = await client.chat.completions.create(
             model=model,

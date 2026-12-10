@@ -4,6 +4,7 @@ Tests for report_ai_service — AI summary generation with provider fallback.
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.services.reports.report_figure_validation import validate_summary_figures
 from app.services.reports.report_ai_service import (
     generate_report_summary,
     _build_summary_prompt,
@@ -257,7 +258,7 @@ class TestReportAIProviderOptions:
             "OpenAI (GPT)",
             "Google Gemini",
             "xAI (Grok)",
-            "Groq (Llama 3.3 70B)",
+            "Groq (gpt-oss 120B)",
         ]
 
     def test_returns_copy(self):
@@ -913,3 +914,192 @@ class TestAbsoluteVsChangeUnrealized:
     def test_absolute_omitted_when_missing(self):
         p = _build_summary_prompt(self._data(unrealized_pnl_usd=None), "Jun 29 - Jun 30")
         assert "Total unrealized P&L on open positions right now" not in p
+
+
+# ---------------------------------------------------------------------------
+# Post-generation numeric cross-check (validate_summary_figures)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def crosscheck_report_data():
+    """Mirror the production incident: change -$4.09 vs total -$83.2.
+
+    Residual is forced to -$1.85 by construction:
+    change(-100) - profit(12.50) - upnl_change(-4.09) - mve(-106.56) = -1.85.
+    """
+    return {
+        "account_value_usd": 5000.00,
+        "account_value_btc": 0.05,
+        "period_start_value_usd": 5100.00,
+        "period_profit_usd": 12.50,
+        "period_profit_btc": 0.0001,
+        "total_trades": 8,
+        "winning_trades": 6,
+        "losing_trades": 2,
+        "win_rate": 75.0,
+        "net_deposits_usd": 0.0,
+        "total_deposits_usd": 0.0,
+        "total_withdrawals_usd": 0.0,
+        "adjusted_account_growth_usd": 12.50,
+        "unrealized_pnl_usd": -83.20,
+        "unrealized_pnl_change_usd": -4.09,
+        "market_value_effect_usd": -106.56,
+        "transfer_records": [],
+        "goals": [
+            {
+                "name": "Cover rent",
+                "target_type": "expenses",
+                "target_currency": "USD",
+                "on_track": False,
+                "expense_coverage": {
+                    "coverage_pct": 1.0,
+                    "total_expenses": 2000.0,
+                    "income_after_tax": 20.0,
+                    "covered_count": 0,
+                    "total_count": 5,
+                },
+                "projected_coverage_pct": 3.0,
+                "time_elapsed_pct": 40.0,
+            }
+        ],
+    }
+
+
+CORRECT_SUMMARY_TEXT = """---SUMMARY---
+### Performance Overview
+Account value ended at $5,000.00, down from $5,100.00 at the start \u2014 a -$100.00 change.
+Trading profit was $12.50 across 8 trades closed (6W/2L, 75.0% win rate).
+### Goal Progress
+Cover rent coverage is 1.0% \u2014 behind schedule. Time elapsed: 40.0% of the timeline.
+### Capital Movements
+Market value effect was -$106.56. Open position value change this period: -$4.09.
+Total unrealized P&L on open positions right now: -$83.20. Unreconciled residual: -$1.85.
+### Outlook & Action Items
+Stay the course.
+---DETAILED---
+### Performance Overview
+Profit $12.50 on 8 trades, 6W/2L.
+### Goal Progress
+Cover rent at 1.0% coverage, behind.
+### Capital Movements
+Residual -$1.85; market effect -$106.56.
+### Outlook & Action Items
+Hold steady."""
+
+
+class TestSummaryCrossCheck:
+    """Post-generation numeric cross-check before storage (fail closed)."""
+
+    def test_change_cited_as_total_fails(self, crosscheck_report_data):
+        """Production case 1: period change (-$4.09) cited as the total open loss."""
+        bad = _parse_tiered_summary(
+            "---SUMMARY---\n### Performance Overview\n"
+            "Account ended at $5,000.00. Total open loss stands at -$4.09, "
+            "and trading profit was $12.50.\n"
+            "---DETAILED---\nTotal open loss: -$4.09."
+        )
+        reason = validate_summary_figures(bad, crosscheck_report_data)
+        assert reason is not None
+        assert "-$4.09" in reason or "4.09" in reason
+
+    def test_sign_flipped_residual_fails(self, crosscheck_report_data):
+        """Production case 2: -$1.85 residual cited as +$1.85."""
+        bad = _parse_tiered_summary(
+            "---SUMMARY---\n### Capital Movements\n"
+            "Account ended at $5,000.00. Unreconciled residual: +$1.85, "
+            "trading profit was $12.50.\n"
+            "---DETAILED---\nResidual +$1.85."
+        )
+        reason = validate_summary_figures(bad, crosscheck_report_data)
+        assert reason is not None
+        assert "residual" in reason.lower()
+        assert "-$1.85" in reason and "+$1.85" in reason
+
+    def test_correct_summary_passes(self, crosscheck_report_data):
+        """A summary with correct figures validates clean (stores byte-identical)."""
+        tiered = _parse_tiered_summary(CORRECT_SUMMARY_TEXT)
+        assert validate_summary_figures(tiered, crosscheck_report_data) is None
+
+    def test_count_rate_mismatch_fails(self, crosscheck_report_data):
+        """Wrong W/L counts and wrong win rate both fail."""
+        bad = _parse_tiered_summary(
+            "---SUMMARY---\n### Performance Overview\n"
+            "Trading profit was $12.50 across 8 trades closed "
+            "(5W/3L, 62.5% win rate).\n"
+            "---DETAILED---\n5W/3L."
+        )
+        reason = validate_summary_figures(bad, crosscheck_report_data)
+        assert reason is not None
+
+    def test_sub_cent_rounding_passes(self, crosscheck_report_data):
+        """A 2dp citation of a 3dp stored value passes (cents-only tolerance)."""
+        data = dict(crosscheck_report_data, unrealized_pnl_usd=-83.199)
+        tiered = _parse_tiered_summary(
+            "---SUMMARY---\nTotal unrealized P&L right now: -$83.20.\n"
+            "---DETAILED---\n-$83.20 total."
+        )
+        assert validate_summary_figures(tiered, data) is None
+
+    def test_on_track_verdict_against_data_fails(self, crosscheck_report_data):
+        """Production case 3: 1% coverage blessed as ON TRACK fails."""
+        bad = _parse_tiered_summary(
+            "---SUMMARY---\n### Goal Progress\n"
+            "Cover rent is at 1.0% coverage and ON TRACK to meet the target.\n"
+            "---DETAILED---\nCover rent ON TRACK."
+        )
+        reason = validate_summary_figures(bad, crosscheck_report_data)
+        assert reason is not None
+        assert "track" in reason.lower()
+
+    @pytest.mark.asyncio
+    async def test_e2e_bad_summary_fails_closed_like_provider_failure(
+        self, mock_db, crosscheck_report_data,
+    ):
+        """A hallucinating provider is retried then yields the error sentinel."""
+        from app.services.reports import report_ai_service as service
+
+        bad_text = (
+            "---SUMMARY---\nAccount ended at $5,000.00. "
+            "Total open loss stands at -$4.09.\n"
+            "---DETAILED---\nTotal open loss: -$4.09."
+        )
+        with patch(
+            "app.services.ai_service.get_ai_client",
+            new_callable=AsyncMock,
+            return_value=MagicMock(),
+        ), patch.object(service, "_call_ai", new_callable=AsyncMock) as mock_call:
+            mock_call.return_value = bad_text
+            result, provider_used = await generate_report_summary(
+                db=mock_db,
+                user_id=1,
+                report_data=crosscheck_report_data,
+                period_label="Jun 29 - Jun 30",
+                provider=None,
+            )
+        assert result == {"_error": "all_providers_failed"}
+        assert provider_used is None
+        assert mock_call.await_count == 5  # every provider tried, none stored
+
+    @pytest.mark.asyncio
+    async def test_e2e_good_summary_stores_byte_identical(
+        self, mock_db, crosscheck_report_data,
+    ):
+        """A correct summary passes through unmutated with the provider name."""
+        from app.services.reports import report_ai_service as service
+
+        with patch(
+            "app.services.ai_service.get_ai_client",
+            new_callable=AsyncMock,
+            return_value=MagicMock(),
+        ), patch.object(service, "_call_ai", new_callable=AsyncMock) as mock_call:
+            mock_call.return_value = CORRECT_SUMMARY_TEXT
+            result, provider_used = await generate_report_summary(
+                db=mock_db,
+                user_id=1,
+                report_data=crosscheck_report_data,
+                period_label="Jun 29 - Jun 30",
+                provider=None,
+            )
+        assert result == _parse_tiered_summary(CORRECT_SUMMARY_TEXT)
+        assert provider_used == "claude"
