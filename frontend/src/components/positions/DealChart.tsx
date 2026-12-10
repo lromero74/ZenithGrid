@@ -28,6 +28,7 @@ import {
   takeProfitFallbackPrice,
   estimateNetClosePreview,
   formatPrice,
+  lockedPlanGraceLevels,
   type IndicatorConfig
 } from './positionUtils'
 import { AddIndicatorModal, IndicatorSettingsModal } from './IndicatorModals'
@@ -680,7 +681,17 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
 
         const lockedTargets = position.safety_order_plan?.targets
         if (lockedTargets && lockedTargets.length > 0) {
-          for (const target of lockedTargets) {
+          // Levels added after the lock (e.g. grace orders) derive from the
+          // plan's frozen ATR params — mirroring the engine, ATR is never
+          // recomputed. They flow through the same amber grace path below.
+          const derivedGrace = lockedPlanGraceLevels(
+            position.safety_order_plan,
+            soTriggered,
+            effectiveMaxSO,
+            position.average_buy_price,
+            position.direction,
+          ).map((d) => ({ order_number: d.level, price: d.price }))
+          for (const target of [...lockedTargets, ...derivedGrace]) {
             if (target.order_number <= soTriggered) continue
             const isGrace = target.order_number > maxSafetyOrders
             const priceLine = mainSeriesRef.current.createPriceLine({
