@@ -14,7 +14,12 @@ import {
   sortSourcesByCategory,
 } from '../../../components/news'
 import { NewsItem, NewsResponse, NEWS_CATEGORIES, CATEGORY_COLORS, SeenFilter } from '../../../types/newsTypes'
-import { cleanupArticleHoverHighlights, highlightArticle, unhighlightArticle } from '../helpers'
+import {
+  cleanupArticleHoverHighlights,
+  filterSourcesByCategories,
+  highlightArticle,
+  unhighlightArticle,
+} from '../helpers'
 
 interface ArticleSectionProps {
   newsData: NewsResponse | undefined
@@ -87,7 +92,12 @@ export function ArticleSection({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [showArticleDropdown])
 
-  const availableSources = newsData?.sources || []
+  // Source pills narrow to the selected categories; a cleared or
+  // select-all category selection restores the full list. Selection and
+  // fetching semantics are untouched — only which pills are displayed.
+  const availableSources = useMemo(() => filterSourcesByCategories(
+    newsData?.sources || [], selectedCategories, allCategoriesSelected,
+  ), [newsData?.sources, selectedCategories, allCategoriesSelected])
 
   /** Convert a NewsItem to ArticleItem for the reader context */
   const toArticleItem = (item: NewsItem): ArticleItem => ({

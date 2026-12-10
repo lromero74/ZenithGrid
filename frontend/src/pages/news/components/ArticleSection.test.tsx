@@ -163,3 +163,81 @@ describe('ArticleSection empty-selection parity', () => {
   })
 })
 
+describe('ArticleSection category narrows source pills', () => {
+  const multiSourceData: NewsResponse = {
+    ...newsData,
+    sources: [
+      { id: 'coindesk', name: 'CoinDesk', website: 'https://coindesk.com',
+        category: 'CryptoCurrency' },
+      { id: 'ft', name: 'FT', website: 'https://ft.com', category: 'Finance' },
+      { id: 'techcrunch', name: 'TechCrunch', website: 'https://techcrunch.com',
+        category: 'Technology' },
+    ],
+  }
+
+  function renderNarrowed(selectedCategories: Set<string>, allSelected: boolean) {
+    return render(
+      <ArticleSection
+        newsData={multiSourceData}
+        paginatedNews={[article]}
+        selectedCategories={selectedCategories}
+        toggleCategory={vi.fn()}
+        toggleAllCategories={vi.fn()}
+        allCategoriesSelected={allSelected}
+        selectedSources={new Set(['coindesk'])}
+        toggleSource={vi.fn()}
+        toggleAllSources={vi.fn()}
+        allSourcesSelected={false}
+        seenFilter="all"
+        currentPage={1}
+        setCurrentPage={vi.fn()}
+        totalPages={1}
+        totalFilteredItems={1}
+        pageSize={50}
+        markSeen={vi.fn()}
+        findArticle={vi.fn()}
+      />,
+    )
+  }
+
+  test('selecting CryptoCurrency narrows sources to crypto sources only', () => {
+    renderNarrowed(new Set(['CryptoCurrency']), false)
+
+    expect(screen.getByRole('button', { name: 'CoinDesk' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'FT' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'TechCrunch' })).not.toBeInTheDocument()
+  })
+
+  test('several selected categories keep each matching source', () => {
+    renderNarrowed(new Set(['CryptoCurrency', 'Finance']), false)
+
+    expect(screen.getByRole('button', { name: 'CoinDesk' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'FT' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'TechCrunch' })).not.toBeInTheDocument()
+  })
+
+  test('clearing the categories restores every source', () => {
+    renderNarrowed(new Set(), false)
+
+    expect(screen.getByRole('button', { name: 'CoinDesk' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'FT' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'TechCrunch' })).toBeInTheDocument()
+  })
+
+  test('all categories selected shows every source', () => {
+    renderNarrowed(new Set(NEWS_CATEGORIES), true)
+
+    expect(screen.getByRole('button', { name: 'CoinDesk' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'FT' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'TechCrunch' })).toBeInTheDocument()
+  })
+
+  test('category pills stay fully visible while sources narrow', () => {
+    renderNarrowed(new Set(['CryptoCurrency']), false)
+
+    NEWS_CATEGORIES.forEach((category) => {
+      expect(screen.getByRole('button', { name: category })).toBeInTheDocument()
+    })
+  })
+})
+

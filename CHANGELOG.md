@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.69.3] - 2026-12-10
+
+### Fixed
+- News sources (and Videos channels) now narrow to the selected categories — with CryptoCurrency selected you only see crypto outlets, greyed when they have no articles under the current filter. Clearing the categories (or selecting all) restores the full list. This also fixes the Videos tab showing no channels at all when the selection was cleared.
+
 ## [v3.69.2] - 2026-12-09
 
 ### Fixed
