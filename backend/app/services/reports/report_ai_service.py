@@ -272,13 +272,15 @@ async def generate_report_summary(
             # Hallucinated figures: retry the SAME provider (a bad roll, not a
             # dead key). Deliberately NOT recorded via _record_report_ai_failure
             # -- a wrong number must not pollute the drift-monitor signal.
-            # The failed text is logged at WARNING (the root INFO level
-            # suppresses debug, which left production failures invisible) so
-            # the next production failure is diagnosable without reproducing
-            # it: it is our own report data echoed back, never key material.
+            # The failed text is logged at WARNING in full (the root INFO level
+            # suppresses debug, which left production failures invisible, and
+            # the old 2000-char truncation hid the evidence) so the next
+            # production failure is diagnosable without reproducing it: it is
+            # our own report data echoed back, never key material. These
+            # responses are rare and small.
             logger.warning(
                 "AI summary from %s failed text (attempt %d): %s",
-                prov, attempt, _truncate_detail(raw_text, 2000),
+                prov, attempt, raw_text,
             )
             last_failure = ("validation", crosscheck_failure)
             last_validation_reason = crosscheck_failure
@@ -872,19 +874,22 @@ Write TWO versions separated by the exact delimiters below.
 {_DELIM_SIMPLE}
 (Summary version: plain language, explain jargon, encouraging tone. Focus on \
 "what does this mean for me?" Use a few approachable symbols at section headers \
-for visual warmth — not childish or overloaded, just welcoming.)
+for visual warmth — not childish or overloaded, just welcoming. PROSE CARRIES \
+NO NUMBERS: write no $ amounts, no % figures and no W/L counts — refer to \
+figures by name, pointing at the ECHO block.)
 
 Required sections in order:
 ### Performance Overview, ### Goal Progress (if goal data present), \
 ### Capital Movements, ### Outlook & Action Items.
 Keep each section concise: 2-4 sentences or a short bullet list.
 
-Formatting: ### for headers, **bold** for key figures, - for bullet lists.
+Formatting: ### for headers, **bold** for key terms (never for figures — prose carries no numbers), - for bullet lists.
 
 {_DELIM_DETAILED}
 (Detailed version: expert-level depth, technical, opinionated. Analyze alpha, \
 risk metrics, win rate trends, period-over-period delta. Skip basic explanations. \
-Professional — use financial symbols (%, +/-, currency) but minimal decorative symbols. \
+Professional — refer to figures by name ("the win rate above", "total open loss") \
+and write no $ amounts, no % figures and no W/L counts; minimal decorative symbols. \
 You MAY add extra sections beyond the required ones if the data warrants it — e.g. \
 ### Risk Assessment, ### Strategy Notes, ### Optimization Ideas. Offer your \
 analytical opinion and suggest specific, actionable improvements.)
@@ -894,9 +899,16 @@ Required sections in order:
 ### Capital Movements, ### Outlook & Action Items.
 Additional sections are encouraged after the required ones.
 
-Formatting: ### for headers, **bold** for key figures, - for bullet lists.
+Formatting: ### for headers, **bold** for key terms (never for figures — prose carries no numbers), - for bullet lists.
 
 Guidelines for BOTH versions:
+- PROSE CARRIES NO NUMBERS (hard rule, overrides any permission above to write figures): \
+the SIMPLE and DETAILED tiers must contain NO $ amounts and NO % figures and NO W/L \
+counts — not even correct ones; any figure in prose rejects the whole summary. The \
+ECHO block at the top of your response carries every number. Refer to figures \
+qualitatively, pointing at that block ("the win rate above", "total open loss", \
+"the residual", "coverage for the goal above"). Do NOT emit «TOKEN» placeholders in \
+the tiers — every number lives in the ECHO block.
 - Be factual — do not hallucinate data not provided above
 - CRITICAL: NEVER imply that account value change equals trading profit. The \
 account value change includes trading profit, BTC price movement, unrealized \

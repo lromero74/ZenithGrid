@@ -1022,24 +1022,37 @@ def crosscheck_report_data():
     }
 
 
-CORRECT_SUMMARY_TEXT = """---SUMMARY---
+CORRECT_SUMMARY_TEXT = """ECHO-BEGIN
+account_start=$5,100.00
+account_end=$5,000.00
+account_change=-$100.00
+period_profit=$12.50
+total_trades=8
+win_rate=75.0%
+unrealized_total=-$83.20
+unrealized_change=-$4.09
+market_effect=-$106.56
+net_deposits=$0.00
+residual=-$1.85
+ECHO-END
+---SUMMARY---
 ### Performance Overview
-Account value ended at $5,000.00, down from $5,100.00 at the start \u2014 a -$100.00 change.
-Trading profit was $12.50 across 8 trades closed (6W/2L, 75.0% win rate).
+Account value moved as shown above; trading profit is in the block across the \
+closed trades, with the win rate above holding firm.
 ### Goal Progress
-Cover rent coverage is 1.0% \u2014 behind schedule. Time elapsed: 40.0% of the timeline.
+Coverage for the goal above remains behind target — see the figures above.
 ### Capital Movements
-Market value effect was -$106.56. Open position value change this period: -$4.09.
-Total unrealized P&L on open positions right now: -$83.20. Unreconciled residual: -$1.85.
+Market effect, open-position change, total open loss and the residual are all \
+in the block above.
 ### Outlook & Action Items
 Stay the course.
 ---DETAILED---
 ### Performance Overview
-Profit $12.50 on 8 trades, 6W/2L.
+Trading profit and the win rate above are in the block.
 ### Goal Progress
-Cover rent at 1.0% coverage, behind.
+Coverage for the goal above is behind target.
 ### Capital Movements
-Residual -$1.85; market effect -$106.56.
+The residual in the block is a small unexplained leftover.
 ### Outlook & Action Items
 Hold steady."""
 
@@ -1051,54 +1064,60 @@ class TestSummaryCrossCheck:
         """Production case 1: period change (-$4.09) cited as the total open loss."""
         bad = _parse_tiered_summary(
             "---SUMMARY---\n### Performance Overview\n"
-            "Account ended at $5,000.00. Total open loss stands at -$4.09, "
-            "and trading profit was $12.50.\n"
-            "---DETAILED---\nTotal open loss: -$4.09."
+            "Total open loss stands at -$4.09.\n"
+            "---DETAILED---\nSee the block."
         )
         reason = validate_summary_figures(bad, crosscheck_report_data)
         assert reason is not None
-        assert "-$4.09" in reason or "4.09" in reason
+        assert "prose carries a figure" in reason
+        assert "-$4.09" in reason
 
     def test_sign_flipped_residual_fails(self, crosscheck_report_data):
         """Production case 2: -$1.85 residual cited as +$1.85."""
         bad = _parse_tiered_summary(
             "---SUMMARY---\n### Capital Movements\n"
-            "Account ended at $5,000.00. Unreconciled residual: +$1.85, "
-            "trading profit was $12.50.\n"
-            "---DETAILED---\nResidual +$1.85."
+            "Unreconciled residual: +$1.85.\n"
+            "---DETAILED---\nSee the block."
         )
         reason = validate_summary_figures(bad, crosscheck_report_data)
         assert reason is not None
-        assert "residual" in reason.lower()
-        assert "-$1.85" in reason and "+$1.85" in reason
+        assert "prose carries a figure" in reason
+        assert "+$1.85" in reason
 
     def test_correct_summary_passes(self, crosscheck_report_data):
-        """A summary with correct figures validates clean (stores byte-identical)."""
-        tiered = _parse_tiered_summary(CORRECT_SUMMARY_TEXT)
+        """An ECHO block plus figure-free prose validates clean (byte-identical)."""
+        tiered = {"simple": CORRECT_SUMMARY_TEXT, "detailed": None}
         assert validate_summary_figures(tiered, crosscheck_report_data) is None
 
     def test_count_rate_mismatch_fails(self, crosscheck_report_data):
-        """Wrong W/L counts and wrong win rate both fail."""
+        """Wrong W/L counts in prose fail."""
         bad = _parse_tiered_summary(
             "---SUMMARY---\n### Performance Overview\n"
-            "Trading profit was $12.50 across 8 trades closed "
-            "(5W/3L, 62.5% win rate).\n"
-            "---DETAILED---\n5W/3L."
+            "Closed trades went 5W/3L — see the block.\n"
+            "---DETAILED---\nSee the block."
         )
         reason = validate_summary_figures(bad, crosscheck_report_data)
         assert reason is not None
+        assert "prose carries a figure" in reason
+        assert "5W/3L" in reason
 
     def test_sub_cent_rounding_passes(self, crosscheck_report_data):
-        """A 2dp citation of a 3dp stored value passes (cents-only tolerance)."""
-        data = dict(crosscheck_report_data, unrealized_pnl_usd=-83.199)
-        tiered = _parse_tiered_summary(
-            "---SUMMARY---\nTotal unrealized P&L right now: -$83.20.\n"
-            "---DETAILED---\n-$83.20 total."
-        )
+        """A 2dp ECHO citation of a 3dp stored value passes (cents-only tolerance)."""
+        data = dict(crosscheck_report_data, period_profit_usd=12.499)
+        tiered = {"simple": CORRECT_SUMMARY_TEXT, "detailed": None}
         assert validate_summary_figures(tiered, data) is None
 
-    def test_on_track_verdict_against_data_fails(self, crosscheck_report_data):
-        """Production case 3: 1% coverage blessed as ON TRACK fails."""
+    def test_on_track_claim_without_figures_passes(self, crosscheck_report_data):
+        """A figure-free verdict claim passes — only figures are policed now."""
+        tiered = _parse_tiered_summary(
+            "---SUMMARY---\n### Goal Progress\n"
+            "Cover rent is ON TRACK to meet the target — see the block.\n"
+            "---DETAILED---\nCover rent ON TRACK."
+        )
+        assert validate_summary_figures(tiered, crosscheck_report_data) is None
+
+    def test_on_track_claim_with_figure_fails(self, crosscheck_report_data):
+        """Production case 3: 1% coverage blessed as ON TRACK fails on the figure."""
         bad = _parse_tiered_summary(
             "---SUMMARY---\n### Goal Progress\n"
             "Cover rent is at 1.0% coverage and ON TRACK to meet the target.\n"
@@ -1106,7 +1125,8 @@ class TestSummaryCrossCheck:
         )
         reason = validate_summary_figures(bad, crosscheck_report_data)
         assert reason is not None
-        assert "track" in reason.lower()
+        assert "prose carries a figure" in reason
+        assert "1.0%" in reason
 
     @pytest.mark.asyncio
     async def test_e2e_bad_summary_fails_closed_like_provider_failure(

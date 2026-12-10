@@ -51,7 +51,10 @@ def sample_report_data():
     }
 
 
-GOOD_TIERED = "---SUMMARY---\nSteady week, profit $500.00 on 42 trades.\n---DETAILED---\nWin rate 71.4% with 30W/12L."
+GOOD_TIERED = (
+    "---SUMMARY---\nSteady week, gains held across the closed trades.\n"
+    "---DETAILED---\nThe win rate above stayed firm; see the block for every figure."
+)
 BAD_TIERED = "---SUMMARY---\nTerrible week, win rate 1.62% and profit $0.99.\n---DETAILED---\nWin rate 1.62%."
 
 
@@ -471,7 +474,18 @@ class TestFiguresEchoValidation:
         )
         assert validate_figures_echo(text, sample_report_data) is None
         tiered = {"simple": text, "detailed": None}
-        assert validate_summary_figures(tiered, sample_report_data) is None
+        # NOTE: the tier prose above still smuggles figures, so the tiered
+        # form must now fail even though the ECHO block itself is correct.
+        assert validate_summary_figures(tiered, sample_report_data) is not None
+        clean = text.replace(
+            "---SUMMARY---\nSteady week, profit $500.00 on 42 trades.\n"
+            "---DETAILED---\nWin rate 71.4% with 30W/12L.",
+            "---SUMMARY---\nSteady week, gains held across the closed trades.\n"
+            "---DETAILED---\nThe win rate above stayed firm.",
+        )
+        assert validate_summary_figures(
+            {"simple": clean, "detailed": None}, sample_report_data
+        ) is None
 
     def test_wrong_echo_value_fails_naming_key(self, sample_report_data):
         """test_wrong_echo_value_fails_naming_key."""
@@ -500,8 +514,8 @@ class TestFiguresEchoValidation:
         """
         block = build_verbatim_figures_block(sample_report_data)
         good_text = (
-            block + "\n---SUMMARY---\nSteady week, profit $500.00 on 42 trades.\n"
-            "---DETAILED---\nWin rate 71.4% with 30W/12L."
+            block + "\n---SUMMARY---\nSteady week, gains held across the closed trades.\n"
+            "---DETAILED---\nThe win rate above stayed firm."
         )
         bad_text = good_text.replace("win_rate=71.4%", "win_rate=1.62%")
         with patch(
@@ -526,25 +540,26 @@ class TestFiguresEchoValidation:
         assert provider_used == "groq"
         assert "Steady week" in result["simple"]
 
-    def test_missing_echo_block_falls_back_to_prose_checks(
+    def test_missing_echo_block_with_clean_prose_passes(
         self, sample_report_data
     ):
-        """test_missing_echo_block_falls_back_to_prose_checks."""
+        """test_missing_echo_block_with_clean_prose_passes."""
         assert validate_figures_echo("no echo here", sample_report_data) is None
         tiered = {"simple": GOOD_TIERED, "detailed": None}
         assert validate_summary_figures(tiered, sample_report_data) is None
         bad = {"simple": BAD_TIERED, "detailed": None}
-        assert validate_summary_figures(bad, sample_report_data) is not None
+        reason = validate_summary_figures(bad, sample_report_data)
+        assert reason is not None
+        assert "prose carries a figure" in reason
 
-    def test_coverage_figure_next_to_win_mention_passes(
+    def test_coverage_mention_without_figures_passes(
         self, sample_report_data
     ):
-        """test_coverage_figure_next_to_win_mention_passes.
+        """test_coverage_mention_without_figures_passes.
 
-        Regression: a coverage figure in a sentence that also mentions the
-        win rate belongs to coverage. The old win-takes-precedence rule
-        misattributed it as a win-rate hallucination — the exact signature
-        of the production 1.62%-vs-100% failure.
+        Qualitative goal/coverage mentions pass; the old cue-based
+        attribution (coverage figure next to a win mention) is gone with
+        the figures themselves.
         """
         sample_report_data["win_rate"] = 100.0
         sample_report_data["goals"] = [
@@ -552,9 +567,9 @@ class TestFiguresEchoValidation:
         ]
         text = (
             "---SUMMARY---\n"
-            "Coverage is only 1.62% of the goal, "
-            "but the win rate held at 100.0%.\n"
-            "---DETAILED---\nProfit $500.00 on 42 trades."
+            "Coverage for the goal above is still thin, "
+            "but the win rate above held firm.\n"
+            "---DETAILED---\nProfit is in the block; see the figures above."
         )
         tiered = {"simple": text, "detailed": None}
         assert validate_summary_figures(tiered, sample_report_data) is None
@@ -567,4 +582,5 @@ class TestFiguresEchoValidation:
         tiered = {"simple": BAD_TIERED, "detailed": None}
         reason = validate_summary_figures(tiered, sample_report_data)
         assert reason is not None
-        assert "win-rate" in reason
+        assert "prose carries a figure" in reason
+        assert "1.62%" in reason
