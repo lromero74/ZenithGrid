@@ -39,9 +39,6 @@ export const TTS_VOICES: TTSVoice[] = [
   { id: 'michelle', name: 'Michelle', gender: 'Female', locale: 'US' },
   { id: 'roger', name: 'Roger', gender: 'Male', locale: 'US' },
   { id: 'steffan', name: 'Steffan', gender: 'Male', locale: 'US' },
-  { id: 'davis', name: 'Davis', gender: 'Male', locale: 'US' },
-  { id: 'nancy', name: 'Nancy', gender: 'Female', locale: 'US' },
-  { id: 'tony', name: 'Tony', gender: 'Male', locale: 'US' },
   // British voices
   { id: 'libby', name: 'Libby', gender: 'Female', locale: 'UK' },
   { id: 'sonia', name: 'Sonia', gender: 'Female', locale: 'UK' },
@@ -119,6 +116,36 @@ export const TTS_VOICES_BY_ID: Record<string, TTSVoice> = Object.fromEntries(
 )
 
 /**
+ * First-class on-device (local Kokoro ONNX) voices, shown in the picker as
+ * an "On-device" group. IDs use the `local:` namespace so the backend can
+ * branch: local IDs synthesize via Kokoro directly, Edge IDs keep the
+ * edge-first chain with Kokoro fallback. Keep in sync with backend
+ * ``app.news_routers.news_tts_router.LOCAL_TTS_VOICES`` — six American
+ * English voices, grade C+ or better upstream.
+ */
+export const LOCAL_TTS_VOICES: TTSVoice[] = [
+  { id: 'local:af_heart', name: 'Heart', gender: 'Female', locale: 'US' },
+  { id: 'local:af_bella', name: 'Bella', gender: 'Female', locale: 'US' },
+  { id: 'local:af_sarah', name: 'Sarah', gender: 'Female', locale: 'US' },
+  { id: 'local:am_fenrir', name: 'Fenrir', gender: 'Male', locale: 'US' },
+  { id: 'local:am_michael', name: 'Michael', gender: 'Male', locale: 'US' },
+  { id: 'local:am_puck', name: 'Puck', gender: 'Male', locale: 'US' },
+]
+
+for (const voice of LOCAL_TTS_VOICES) {
+  TTS_VOICES_BY_ID[voice.id] = voice
+}
+
+export const LOCAL_VOICE_IDS: Set<string> = new Set(
+  LOCAL_TTS_VOICES.map(v => v.id)
+)
+
+/** True for selectable on-device Kokoro voices (`local:` namespace). */
+export function isLocalVoiceId(voiceId: string): boolean {
+  return LOCAL_VOICE_IDS.has(voiceId)
+}
+
+/**
  * Edge TTS engine names. Keep in sync with backend
  * ``app.news_routers.news_tts_router.TTS_VOICES``.
  *
@@ -146,9 +173,6 @@ export const TTS_VOICE_ENGINES: Record<string, string> = {
   michelle: 'en-US-MichelleNeural',
   roger: 'en-US-RogerNeural',
   steffan: 'en-US-SteffanNeural',
-  davis: 'en-US-DavisNeural',
-  nancy: 'en-US-NancyNeural',
-  tony: 'en-US-TonyNeural',
   libby: 'en-GB-LibbyNeural',
   sonia: 'en-GB-SoniaNeural',
   ryan: 'en-GB-RyanNeural',
@@ -225,6 +249,11 @@ export function resolveEnglishArticleVoice(
   cycleEnabled: boolean,
   cycleIds: string[] = VOICE_CYCLE_IDS,
 ): string | undefined {
+  // Explicit on-device selections always win — they read English by design
+  // and never enter the automatic Edge-voice cycle.
+  if (preferred && isLocalVoiceId(preferred)) {
+    return preferred
+  }
   if (preferred && isEnglishCapableVoiceId(preferred)) {
     return preferred
   }
@@ -243,7 +272,7 @@ export function sanitizeVoiceCache(
 ): Record<string, string> {
   const next: Record<string, string> = {}
   for (const [url, voiceId] of Object.entries(cache)) {
-    if (isEnglishCapableVoiceId(voiceId)) {
+    if (isEnglishCapableVoiceId(voiceId) || isLocalVoiceId(voiceId)) {
       next[url] = voiceId
     }
   }
@@ -251,7 +280,10 @@ export function sanitizeVoiceCache(
 }
 
 export function articlePickerVoices(includeChildren: boolean): TTSVoice[] {
-  return ENGLISH_ARTICLE_VOICES.filter((voice) => includeChildren || !voice.child)
+  return [
+    ...ENGLISH_ARTICLE_VOICES.filter((voice) => includeChildren || !voice.child),
+    ...LOCAL_TTS_VOICES,
+  ]
 }
 
 export function cycleIdsForSubscriptions(

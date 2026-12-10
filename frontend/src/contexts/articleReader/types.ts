@@ -40,6 +40,7 @@ export interface ArticleReaderContextType {
   currentVoice: string
   playbackRate: number
   volume: number
+  engine: string | null
 
   // Content state
   articleContent: string | null

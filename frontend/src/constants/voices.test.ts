@@ -11,6 +11,7 @@ import {
   TTS_VOICES,
   TTS_VOICES_BY_ID,
   TTS_VOICE_ENGINES,
+  LOCAL_TTS_VOICES,
   VOICE_CYCLE_IDS,
   CHILD_VOICE_IDS,
   ENGLISH_ARTICLE_VOICES,
@@ -18,6 +19,7 @@ import {
   containsAdultContent,
   isEnglishCapableEngine,
   isEnglishCapableVoiceId,
+  isLocalVoiceId,
   resolveEnglishArticleVoice,
   sanitizeVoiceCache,
   articlePickerVoices,
@@ -72,7 +74,12 @@ describe('TTS_VOICES data integrity', () => {
 
 describe('TTS_VOICES_BY_ID lookup', () => {
   test('maps every voice by its ID', () => {
-    expect(Object.keys(TTS_VOICES_BY_ID).length).toBe(TTS_VOICES.length)
+    expect(Object.keys(TTS_VOICES_BY_ID).length).toBe(
+      TTS_VOICES.length + LOCAL_TTS_VOICES.length,
+    )
+    for (const voice of [...TTS_VOICES, ...LOCAL_TTS_VOICES]) {
+      expect(TTS_VOICES_BY_ID[voice.id]).toBe(voice)
+    }
   })
 
   test('returns correct voice by ID', () => {
@@ -173,6 +180,52 @@ describe('articlePickerVoices', () => {
   })
 })
 
+describe('on-device Kokoro voices', () => {
+  test('curates six American English voices under the local: namespace', () => {
+    expect(LOCAL_TTS_VOICES.map(v => v.id)).toEqual([
+      'local:af_heart',
+      'local:af_bella',
+      'local:af_sarah',
+      'local:am_fenrir',
+      'local:am_michael',
+      'local:am_puck',
+    ])
+    const genders = LOCAL_TTS_VOICES.map(v => v.gender).sort()
+    expect(genders).toEqual(
+      ['Female', 'Female', 'Female', 'Male', 'Male', 'Male'],
+    )
+  })
+
+  test('isLocalVoiceId only matches the curated set', () => {
+    expect(isLocalVoiceId('local:af_heart')).toBe(true)
+    expect(isLocalVoiceId('aria')).toBe(false)
+    expect(isLocalVoiceId('local:nope')).toBe(false)
+  })
+
+  test('picker includes the On-device voices by name lookup', () => {
+    expect(articlePickerVoices(false).some(
+      v => v.id === 'local:af_heart',
+    )).toBe(true)
+    expect(TTS_VOICES_BY_ID['local:af_heart']?.name).toBe('Heart')
+  })
+
+  test('preferred local voices survive resolution and cache sanitize', () => {
+    expect(
+      resolveEnglishArticleVoice('local:af_heart', 0, true),
+    ).toBe('local:af_heart')
+    expect(sanitizeVoiceCache({
+      '/a': 'local:af_heart',
+      '/b': 'nanami',
+    })).toEqual({ '/a': 'local:af_heart' })
+  })
+
+  test('local voices never enter the automatic cycle', () => {
+    for (const id of VOICE_CYCLE_IDS) {
+      expect(isLocalVoiceId(id)).toBe(false)
+    }
+  })
+})
+
 describe('cycleIdsForSubscriptions', () => {
   test('uses the full English cycle when nothing is stored', () => {
     expect(cycleIdsForSubscriptions(null)).toEqual(VOICE_CYCLE_IDS)
@@ -207,9 +260,15 @@ describe('VOICE_CYCLE_IDS', () => {
     expect(VOICE_CYCLE_IDS).toContain('vivienne')
     expect(VOICE_CYCLE_IDS).toContain('seraphina')
     expect(VOICE_CYCLE_IDS).toContain('hyunsu')
-    expect(VOICE_CYCLE_IDS).toContain('davis')
-    expect(VOICE_CYCLE_IDS).toContain('nancy')
-    expect(VOICE_CYCLE_IDS).toContain('tony')
+  })
+
+  test('excludes removed Edge voices davis/nancy/tony from every list', () => {
+    for (const deadId of ['davis', 'nancy', 'tony']) {
+      expect(TTS_VOICES.some(v => v.id === deadId)).toBe(false)
+      expect(TTS_VOICE_ENGINES[deadId]).toBeUndefined()
+      expect(VOICE_CYCLE_IDS).not.toContain(deadId)
+      expect(ENGLISH_ARTICLE_VOICES.some(v => v.id === deadId)).toBe(false)
+    }
   })
 
   test('excludes native-language Neural voices that mangle English', () => {

@@ -16,6 +16,7 @@ import {
   containsAdultContent,
   cycleIdsForSubscriptions,
   isEnglishCapableVoiceId,
+  isLocalVoiceId,
   resolveEnglishArticleVoice,
   sanitizeVoiceCache,
 } from '../constants/voices'
@@ -235,7 +236,9 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   // Get voice for an article (from cache for display purposes)
   const getVoiceForArticle = useCallback((articleUrl: string): string | null => {
     const cached = voiceCache[articleUrl]
-    return cached && isEnglishCapableVoiceId(cached) ? cached : null
+    return cached && (isEnglishCapableVoiceId(cached) || isLocalVoiceId(cached))
+      ? cached
+      : null
   }, [voiceCache])
 
   // Get current article
@@ -1067,6 +1070,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     currentVoice: tts.currentVoice,
     playbackRate: tts.playbackRate,
     volume: tts.volume,
+    engine: tts.engine,
 
     // Content state
     articleContent,
@@ -1133,6 +1137,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     playlist, currentIndex, isPlaying, showMiniPlayer, isExpanded, currentArticle,
     tts.isLoading, tts.isPaused, tts.isReady, tts.error, tts.words,
     tts.currentWordIndex, tts.currentVoice, tts.playbackRate, tts.volume,
+    tts.engine,
     // Note: tts.currentTime and tts.duration intentionally excluded — they update at 4Hz during
     // playback. Consumers needing real-time playback state should use tts.getPlaybackState() instead.
     articleContent, articleContentLoading, isSummaryOnly, voiceCycleEnabled, toggleVoiceCycle,

@@ -43,3 +43,41 @@ describe('TTSControls tap targets', () => {
     }
   })
 })
+
+describe('TTSControls engine badge', () => {
+  function renderIdle(engine?: string | null) {
+    return render(
+      <TTSControls
+        isLoading={false}
+        isPlaying={false}
+        isPaused={false}
+        isReady={false}
+        error={null}
+        currentTime={0}
+        duration={0}
+        currentVoice="aria"
+        playbackRate={1}
+        engine={engine}
+        {...idleHandlers}
+      />,
+    )
+  }
+
+  test('shows a Cloud badge for the edge engine', () => {
+    renderIdle('edge')
+    expect(screen.getByText('Cloud')).toBeTruthy()
+    expect(screen.queryByText('On-device')).toBeNull()
+  })
+
+  test('shows an On-device badge for the local engine', () => {
+    renderIdle('local')
+    expect(screen.getByText('On-device')).toBeTruthy()
+    expect(screen.queryByText('Cloud')).toBeNull()
+  })
+
+  test('shows no badge when the engine is absent', () => {
+    renderIdle(undefined)
+    expect(screen.queryByText('Cloud')).toBeNull()
+    expect(screen.queryByText('On-device')).toBeNull()
+  })
+})

@@ -1,5 +1,5 @@
 import { describe, test, expect, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { TTSVoiceSpeedSelects } from './TTSVoiceSpeedSelects'
 
@@ -41,5 +41,37 @@ describe('TTSVoiceSpeedSelects', () => {
     await user.selectOptions(screen.getByLabelText('Speed'), '1.25')
     expect(onSetVoice).toHaveBeenCalledWith('neerja')
     expect(onSetRate).toHaveBeenCalledWith(1.25)
+  })
+
+  test('groups on-device voices separately from cloud voices', async () => {
+    const user = userEvent.setup()
+    const onSetVoice = vi.fn()
+    render(
+      <TTSVoiceSpeedSelects
+        voices={[
+          ...voices,
+          {
+            id: 'local:af_heart',
+            name: 'Heart',
+            gender: 'Female' as const,
+            locale: 'US',
+          },
+        ]}
+        currentVoice="aria"
+        playbackRate={1}
+        onSetVoice={onSetVoice}
+        onSetRate={() => {}}
+      />,
+    )
+    const group = screen.getByRole('group', { name: 'On-device' })
+    expect(group).toBeTruthy()
+    expect(
+      within(group).getByRole('option', { name: /Heart/ }),
+    ).toBeTruthy()
+    await user.selectOptions(
+      screen.getByLabelText('Voice'),
+      'local:af_heart',
+    )
+    expect(onSetVoice).toHaveBeenCalledWith('local:af_heart')
   })
 })

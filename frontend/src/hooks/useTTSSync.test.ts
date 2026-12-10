@@ -509,3 +509,55 @@ describe('useTTSSync loadAndPlay errors', () => {
     errSpy.mockRestore()
   })
 })
+
+describe('useTTSSync engine badge', () => {
+  beforeEach(() => {
+    vi.stubGlobal('URL', {
+      createObjectURL: vi.fn(() => 'blob:fake-audio'),
+      revokeObjectURL: vi.fn(),
+    })
+  })
+
+  async function loadWithEngine(engine?: string) {
+    mockedAuthFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({
+        audio: btoa('fake-mp3-bytes'),
+        words: [],
+        voice: 'aria',
+        rate: '+0%',
+        ...(engine !== undefined ? { engine } : {}),
+      }),
+    } as unknown as Response)
+
+    const { result } = renderHook(() => useTTSSync())
+    mockAudioInstances[0].duration = 10
+
+    await act(async () => {
+      await result.current.loadAndPlay('Hello world', 'aria')
+    })
+    return result
+  }
+
+  test('starts with no engine before anything plays', () => {
+    const { result } = renderHook(() => useTTSSync())
+    expect(result.current.engine).toBeNull()
+  })
+
+  test('surfaces the local engine from the response', async () => {
+    const result = await loadWithEngine('local')
+    expect(result.current.engine).toBe('local')
+  })
+
+  test('surfaces the edge engine from the response', async () => {
+    const result = await loadWithEngine('edge')
+    expect(result.current.engine).toBe('edge')
+  })
+
+  test('stays empty when the response has no engine', async () => {
+    const result = await loadWithEngine(undefined)
+    expect(result.current.engine).toBeNull()
+  })
+})
