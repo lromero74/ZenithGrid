@@ -5675,9 +5675,11 @@
       "_expected_money_figures",
       "_fmt_echo_value",
       "_fmt_money",
+      "_fmt_signed_money",
       "_goal_percentages",
       "_is_num",
       "_parse_money_match",
+      "build_facts_block",
       "build_verbatim_figures_block",
       "validate_figures_echo",
       "validate_summary_figures"

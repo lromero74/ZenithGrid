@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.2] - 2026-12-10
+
+### Fixed
+- AI summaries get pre-written FACTS sentences to copy instead of selecting numbers from a data swamp, plus an explicit guard that config values (price deviation, budgets) are settings, not results. Failed summaries now log at warning so the next bad roll is diagnosable.
+
 ## [v3.70.1] - 2026-12-10
 
 ### Fixed

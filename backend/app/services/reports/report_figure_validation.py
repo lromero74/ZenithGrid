@@ -71,6 +71,95 @@ def _fmt_money(value: float) -> str:
     return ("-" if value < 0 else "") + f"${abs(value):,.2f}"
 
 
+def _fmt_signed_money(value: float) -> str:
+    """Format a value with an explicit sign (+$7.02 / -$1.85)."""
+    return ("+" if value >= 0 else "-") + f"${abs(value):,.2f}"
+
+
+def build_facts_block(data: Dict[str, Any]) -> str:
+    """Ready-made factual sentences with exact figures for the AI prompt.
+
+    Production evidence: retrying a prompt that asks the model to SELECT
+    numbers fails systematically (gpt-oss-120b cited the period change
+    -$4.09 as the total, lifted win rate "1.62%" from the unrelated
+    price_deviation config, invented "$0.99"). So instead of asking the
+    model to pick numbers, hand it sentences to COPY word-for-word. Every
+    sentence cites only figures the numeric cross-check knows (same
+    formatting the validator parses), so a summary that copies them passes.
+    Skips metrics whose inputs are missing.
+    """
+    facts: List[str] = []
+    start, end = data.get("period_start_value_usd"), data.get("account_value_usd")
+    if _is_num(start) and _is_num(end):
+        change = round(float(end) - float(start), 2)
+        facts.append(
+            f"Account value went from {_fmt_money(float(start))} to {_fmt_money(float(end))} "
+            f"(change {_fmt_money(change)})."
+        )
+    profit = data.get("period_profit_usd")
+    if _is_num(profit):
+        facts.append(f"Realized trading profit was {_fmt_signed_money(float(profit))}.")
+    upnl_abs = data.get("unrealized_pnl_usd")
+    upnl_chg = data.get("unrealized_pnl_change_usd")
+    if _is_num(upnl_abs) and _is_num(upnl_chg):
+        # Signed change figure: a bare "$4.09" would read as +4.09 and fail
+        # the backstop (the known metric is -4.09).
+        facts.append(
+            f"Open positions changed {_fmt_money(float(upnl_chg))} in value this period; "
+            f"total open-position loss stands at {_fmt_money(float(upnl_abs))}."
+        )
+    mve = data.get("market_value_effect_usd")
+    if _is_num(mve):
+        facts.append(f"Market value effect (BTC price movement) was {_fmt_money(float(mve))}.")
+    total = data.get("total_trades")
+    wins, losses = data.get("winning_trades"), data.get("losing_trades")
+    win_rate = data.get("win_rate")
+    if _is_num(total) and int(total) > 0 and _is_num(wins) and _is_num(losses) and _is_num(win_rate):
+        facts.append(
+            f"Win rate was {float(win_rate):.1f}% ({int(wins)}W/{int(losses)}L, "
+            f"{int(total)} total trades)."
+        )
+    net = data.get("net_deposits_usd")
+    if _is_num(net):
+        if data.get("deposits_source") == "implied":
+            facts.append(
+                f"Net deposits were {_fmt_money(float(net))} "
+                "(unexplained residual, no transfer records)."
+            )
+        else:
+            facts.append(f"Net deposits were {_fmt_money(float(net))}.")
+    change = (
+        round(float(end) - float(start), 2)
+        if _is_num(start) and _is_num(end) else None
+    )
+    residual = _compute_reconciliation_residual(data, change)
+    if residual is not None and abs(residual) >= 0.005 and data.get("deposits_source") != "implied":
+        facts.append(
+            f"Unreconciled residual was {_fmt_money(residual)} (possible unsynced transfer)."
+        )
+    prior = data.get("prior_period")
+    if isinstance(prior, dict) and _is_num(prior.get("period_profit_usd")):
+        facts.append(f"Prior period profit was {_fmt_money(float(prior['period_profit_usd']))}.")
+    for goal in data.get("goals") or []:
+        if not isinstance(goal, dict) or not goal.get("name"):
+            continue
+        status = "on track" if goal.get("on_track") is True else "behind target"
+        coverage = goal.get("expense_coverage")
+        cov = coverage.get("coverage_pct") if isinstance(coverage, dict) else goal.get("coverage_pct")
+        if _is_num(cov):
+            facts.append(f"Goal '{goal['name']}' coverage is {float(cov):g}% ({status}).")
+            continue
+        prog = goal.get("progress_pct")
+        if _is_num(prog):
+            facts.append(f"Goal '{goal['name']}' progress is {float(prog):g}% ({status}).")
+    lines = [
+        "FACTS — ready-made sentences with exact figures. When stating any of these facts, "
+        "COPY the sentence exactly as written; never restate the numbers in your own words.",
+    ]
+    lines.extend(facts)
+    return "\n".join(lines)
+
+
 def _parse_money_match(m: "re.Match") -> Tuple[Optional[float], str]:
     """Parse a _MONEY_RE match into (signed value, raw cited text)."""
     try:
