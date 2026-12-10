@@ -74,7 +74,7 @@ class TestLinkBotToAccount:
     @pytest.mark.asyncio
     async def test_link_to_paper_needs_no_ack(self, db_session):
         """Happy path: linked twin on a paper account without acknowledgement."""
-        from app.bot_routers.bot_crud_router import link_bot_to_account, BotLinkRequest
+        from app.bot_routers.bot_link_router import link_bot_to_account, BotLinkRequest
 
         user = await _make_user(db_session, "bot_link_paper@example.com")
         live = await _make_account(db_session, user.id, "Live")
@@ -103,7 +103,7 @@ class TestLinkBotToAccount:
     @pytest.mark.asyncio
     async def test_link_to_live_requires_ack(self, db_session):
         """Failure then happy path: linking toward a live account needs acknowledge_live_risk."""
-        from app.bot_routers.bot_crud_router import link_bot_to_account, BotLinkRequest
+        from app.bot_routers.bot_link_router import link_bot_to_account, BotLinkRequest
 
         user = await _make_user(db_session, "bot_link_live@example.com")
         paper = await _make_account(db_session, user.id, "Paper", paper=True)
@@ -128,7 +128,7 @@ class TestLinkBotToAccount:
     @pytest.mark.asyncio
     async def test_link_duplicate_name_suffix(self, db_session):
         """Bot names are unique per user, so a linked twin gets a (Copy) suffix."""
-        from app.bot_routers.bot_crud_router import link_bot_to_account, BotLinkRequest
+        from app.bot_routers.bot_link_router import link_bot_to_account, BotLinkRequest
 
         user = await _make_user(db_session, "bot_link_dup@example.com")
         live = await _make_account(db_session, user.id, "Live")
@@ -143,7 +143,7 @@ class TestLinkBotToAccount:
 
     @pytest.mark.asyncio
     async def test_link_unknown_bot_or_account_404(self, db_session):
-        from app.bot_routers.bot_crud_router import link_bot_to_account, BotLinkRequest
+        from app.bot_routers.bot_link_router import link_bot_to_account, BotLinkRequest
 
         user = await _make_user(db_session, "bot_link_404@example.com")
         paper = await _make_account(db_session, user.id, "Paper", paper=True)
@@ -168,7 +168,7 @@ class TestSyncBotToLinked:
     @pytest.mark.asyncio
     async def test_config_syncs_but_runtime_state_is_preserved(self, db_session):
         """Sync pushes strategy/params/budget/pairs; never is_active, balances, or runtime."""
-        from app.bot_routers.bot_crud_router import (
+        from app.bot_routers.bot_link_router import (
             BotSyncRequest,
             link_bot_to_account,
             BotLinkRequest,
@@ -219,11 +219,13 @@ class TestSyncBotToLinked:
     @pytest.mark.asyncio
     async def test_sync_reconciles_trading_pairs(self, db_session):
         from app.bot_routers.bot_crud_router import (
+            update_bot,
+        )
+        from app.bot_routers.bot_link_router import (
             BotSyncRequest,
             link_bot_to_account,
             BotLinkRequest,
             sync_bot_to_linked,
-            update_bot,
         )
         from app.bot_routers.schemas import BotUpdate
 
@@ -255,7 +257,7 @@ class TestSyncBotToLinked:
 
     @pytest.mark.asyncio
     async def test_sync_toward_live_requires_ack(self, db_session):
-        from app.bot_routers.bot_crud_router import (
+        from app.bot_routers.bot_link_router import (
             BotLinkRequest,
             BotSyncRequest,
             link_bot_to_account,
@@ -286,7 +288,7 @@ class TestSyncBotToLinked:
 
     @pytest.mark.asyncio
     async def test_sync_target_scoping_and_errors(self, db_session):
-        from app.bot_routers.bot_crud_router import (
+        from app.bot_routers.bot_link_router import (
             BotLinkRequest,
             BotSyncRequest,
             link_bot_to_account,
@@ -339,7 +341,7 @@ class TestSyncBotToLinked:
 
     @pytest.mark.asyncio
     async def test_link_to_same_account_rejected(self, db_session):
-        from app.bot_routers.bot_crud_router import link_bot_to_account, BotLinkRequest
+        from app.bot_routers.bot_link_router import link_bot_to_account, BotLinkRequest
 
         user = await _make_user(db_session, "bot_link_same@example.com")
         paper = await _make_account(db_session, user.id, "Paper", paper=True)
@@ -356,7 +358,7 @@ class TestSyncBotToLinked:
 class TestUnlinkBot:
     @pytest.mark.asyncio
     async def test_unlink_detaches_and_clears_singleton(self, db_session):
-        from app.bot_routers.bot_crud_router import (
+        from app.bot_routers.bot_link_router import (
             BotLinkRequest,
             link_bot_to_account,
             unlink_bot_endpoint,
@@ -387,8 +389,10 @@ class TestBotDriftSurfaced:
     @pytest.mark.asyncio
     async def test_get_bot_reports_drift(self, db_session):
         from app.bot_routers.bot_crud_router import (
-            BotLinkRequest,
             get_bot,
+        )
+        from app.bot_routers.bot_link_router import (
+            BotLinkRequest,
             link_bot_to_account,
         )
 
@@ -410,9 +414,11 @@ class TestBotDriftSurfaced:
     @patch("app.bot_routers.bot_crud_router.get_coinbase_from_db", new_callable=AsyncMock, return_value=None)
     async def test_list_bots_reports_drift(self, mock_coinbase, db_session):
         from app.bot_routers.bot_crud_router import (
+            list_bots,
+        )
+        from app.bot_routers.bot_link_router import (
             BotLinkRequest,
             link_bot_to_account,
-            list_bots,
         )
 
         user = await _make_user(db_session, "bot_drift_list@example.com")
@@ -438,9 +444,11 @@ class TestBotLinkIsolation:
     async def test_other_user_cannot_link_sync_or_read(self, db_session):
         """Different user: 404 on link/sync/get; same-user second account untouched."""
         from app.bot_routers.bot_crud_router import (
+            get_bot,
+        )
+        from app.bot_routers.bot_link_router import (
             BotLinkRequest,
             BotSyncRequest,
-            get_bot,
             link_bot_to_account,
             sync_bot_to_linked,
         )

@@ -18,6 +18,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account, Bot, BotProduct, User
+from app.services.bots.bot_access import bot_write_filter
 from app.services.reports.report_link_service import (
     validate_sync_scope,
     ensure_live_ack_for_account_ids,
@@ -291,8 +292,6 @@ async def resolve_bot_sync_targets(
     target_account_id must host exactly one writable sibling. Sync toward a
     non-paper (live) account requires acknowledge_live_risk=True.
     """
-    from app.bot_routers._shared import bot_write_filter
-
     if not source_bot.link_group_id:
         raise HTTPException(status_code=400, detail="Bot is not linked to any group")
     write_filter = await bot_write_filter(db, current_user.id)

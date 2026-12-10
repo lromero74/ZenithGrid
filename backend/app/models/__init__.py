@@ -15,6 +15,8 @@ from app.models.auth import (
 from app.models.trading import (
     Account, Bot, BotProduct, BotTemplate, BotTemplateProduct,
     BotRebalancerGroup,
+)
+from app.models.trading_activity import (
     Position, Trade, Signal, PendingOrder, OrderHistory, BlacklistedCoin, StreamCandleHistory,
     AIOpinionLog, SpeculativeWeightsProposal, ProposalStatus, AutomationRule,
     AITeamRun,

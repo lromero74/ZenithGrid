@@ -5,20 +5,24 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.models import Account, ExpenseItem, ReportGoal, ReportScheduleGoal, User
-from app.routers.reports_crud_router import (
+from app.reports_routers._shared import (
     GoalCopyRequest,
     GoalCreate,
     GoalSyncRequest,
     GoalUpdate,
     ScheduleCreate,
     ScheduleSyncRequest,
+)
+from app.reports_routers.goals_router import (
     copy_goal_to_account,
     create_goal,
-    create_schedule,
     list_goals,
     sync_goal_to_linked,
-    sync_schedule_to_linked,
     update_goal,
+)
+from app.reports_routers.schedules_router import (
+    create_schedule,
+    sync_schedule_to_linked,
 )
 from app.routers.reports_generation_router import ExpenseItemCreate, create_expense_item
 from app.services.reports.report_link_service import goal_sync_diff, schedule_sync_diff
@@ -177,7 +181,7 @@ class TestGoalSyncDiffHelper:
 class TestGoalSyncPreviewEndpoint:
     @pytest.mark.asyncio
     async def test_preview_names_delta_and_leaves_db_untouched(self, db_session):
-        from app.routers.reports_crud_router import goal_sync_preview
+        from app.reports_routers.goals_router import goal_sync_preview
 
         user, _, _, src, sib = await _linked_expense_goals(db_session, "gprev_drift@example.com")
         await create_expense_item(
@@ -205,7 +209,7 @@ class TestGoalSyncPreviewEndpoint:
 
     @pytest.mark.asyncio
     async def test_preview_identical_reports_in_sync(self, db_session):
-        from app.routers.reports_crud_router import goal_sync_preview
+        from app.reports_routers.goals_router import goal_sync_preview
 
         user, _, _, src, sib = await _linked_expense_goals(db_session, "gprev_same@example.com")
         preview = await goal_sync_preview(
@@ -218,7 +222,7 @@ class TestGoalSyncPreviewEndpoint:
 
     @pytest.mark.asyncio
     async def test_preview_unknown_target_404(self, db_session):
-        from app.routers.reports_crud_router import goal_sync_preview
+        from app.reports_routers.goals_router import goal_sync_preview
 
         user, _, _, src, _ = await _linked_expense_goals(db_session, "gprev_404@example.com")
         with pytest.raises(HTTPException) as exc:
@@ -229,7 +233,7 @@ class TestGoalSyncPreviewEndpoint:
 
     @pytest.mark.asyncio
     async def test_preview_ungrouped_source_400(self, db_session):
-        from app.routers.reports_crud_router import goal_sync_preview
+        from app.reports_routers.goals_router import goal_sync_preview
 
         user, live, _ = await _seed_user_accounts(db_session, "gprev_400@example.com")
         solo = await create_goal(
@@ -245,7 +249,7 @@ class TestGoalSyncPreviewEndpoint:
 
     @pytest.mark.asyncio
     async def test_preview_default_covers_all_siblings(self, db_session):
-        from app.routers.reports_crud_router import goal_sync_preview
+        from app.reports_routers.goals_router import goal_sync_preview
 
         user, live, paper = await _seed_user_accounts(db_session, "gprev_all@example.com")
         dex = Account(user_id=user.id, name="Dex", type="dex", is_active=True)
@@ -368,7 +372,7 @@ class TestScheduleSyncPreview:
         live_sched_id = sched["id"]
         paper_sched_id = copied["copied_schedules"][0]["id"]
         # Drift: rename live schedule + link an extra live-only goal to it.
-        from app.routers.reports_crud_router import schedule_sync_preview
+        from app.reports_routers.schedules_router import schedule_sync_preview
 
         extra = await create_goal(
             body=GoalCreate(name="Extra Goal", target_type="balance", target_currency="USD",
@@ -397,7 +401,7 @@ class TestScheduleSyncPreview:
     @pytest.mark.asyncio
     async def test_schedule_preview_identical_unknown_ungrouped(self, db_session):
         from app.models import ReportSchedule
-        from app.routers.reports_crud_router import schedule_sync_preview
+        from app.reports_routers.schedules_router import schedule_sync_preview
 
         user, live, paper = await _seed_user_accounts(db_session, "sprev_misc@example.com")
         goal = await create_goal(
@@ -442,7 +446,7 @@ class TestScheduleSyncPreview:
 
     @pytest.mark.asyncio
     async def test_schedule_scope_splits_definition_and_links(self, db_session):
-        from app.routers.reports_crud_router import schedule_sync_preview
+        from app.reports_routers.schedules_router import schedule_sync_preview
 
         user, live, paper = await _seed_user_accounts(db_session, "sscope@example.com")
         goal = await create_goal(

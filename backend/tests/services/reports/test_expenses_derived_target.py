@@ -10,9 +10,11 @@ import pytest
 from sqlalchemy import select
 
 from app.models import Account, ExpenseItem, ReportGoal, User
-from app.routers.reports_crud_router import (
+from app.reports_routers._shared import (
     GoalCreate,
     GoalSyncRequest,
+)
+from app.reports_routers.goals_router import (
     create_goal,
     list_goals,
     sync_goal_to_linked,

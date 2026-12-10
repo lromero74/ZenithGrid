@@ -143,11 +143,11 @@ class TestSQLAlchemySchemaMetadata:
         assert Bot.__table__.schema == "trading"
 
     def test_position_model_schema(self):
-        from app.models.trading import Position
+        from app.models.trading_activity import Position
         assert Position.__table__.schema == "trading"
 
     def test_trade_model_schema(self):
-        from app.models.trading import Trade
+        from app.models.trading_activity import Trade
         assert Trade.__table__.schema == "trading"
 
     def test_report_model_schema(self):
@@ -216,7 +216,7 @@ class TestSQLAlchemySchemaMetadata:
 
     def test_cross_schema_fk_position_to_auth_users(self):
         """Edge case: Position.user_id FK references auth.users."""
-        from app.models.trading import Position
+        from app.models.trading_activity import Position
         fk = list(Position.__table__.c.user_id.foreign_keys)[0]
         assert fk.target_fullname == "auth.users.id"
 
@@ -325,6 +325,8 @@ class TestIntraSchemaFKsAreQualified:
         """Happy path: all trading→trading FKs use trading.X.id format."""
         from app.models.trading import (
             Bot, BotProduct, BotTemplate, BotTemplateProduct,
+        )
+        from app.models.trading_activity import (
             Position, Trade, Signal, PendingOrder, OrderHistory, BlacklistedCoin,
         )
         for model in (Bot, BotProduct, BotTemplate, BotTemplateProduct,

@@ -28,7 +28,8 @@ from app.utils.timeutil import utcnow
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from app.models.trading import Account, Bot, BotRebalancerGroup, Position
+from app.models.trading import Account, Bot, BotRebalancerGroup
+from app.models.trading_activity import Position
 from app.models.auth import User
 
 
@@ -263,7 +264,7 @@ class TestPanicSellCancel:
     async def test_cancel_cancels_exchange_orders(self, mock_get_client, db_session):
         """Cancel action cancels resting exchange orders before DB cancel."""
         from app.position_routers.panic_sell_router import _execute_panic_sell, _init_task
-        from app.models.trading import PendingOrder
+        from app.models.trading_activity import PendingOrder
         from datetime import datetime
         import uuid
 

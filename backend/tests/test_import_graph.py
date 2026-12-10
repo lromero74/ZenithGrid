@@ -24,6 +24,7 @@ APP_PREFIX = "app"
 ROUTER_LAYERS = (
     "app.routers", "app.bot_routers", "app.position_routers",
     "app.auth_routers", "app.accounts_routers", "app.news_routers",
+    "app.reports_routers",
 )
 LOWER_LAYERS = (
     "app.models", "app.services", "app.trading_engine", "app.monitor",
@@ -74,6 +75,7 @@ PINNED_DEFERRED_SCCS = (
         "app.models.soft_block",
         "app.models.system",
         "app.models.trading",
+        "app.models.trading_activity",
         "app.seeds",
         "app.seeds.coin_categories",
         "app.seeds.content_sources",

@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account
-from app.models.trading import Position
+from app.models.trading_activity import Position
 from app.services.rebalance.rebalance_planning import sum_locked_base_amounts
 
 logger = logging.getLogger(__name__)

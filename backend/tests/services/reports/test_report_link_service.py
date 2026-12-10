@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.models import Account, ExpenseItem, User
-from app.routers.reports_crud_router import (
+from app.reports_routers._shared import (
     GoalCopyRequest,
     GoalCreate,
     GoalSyncRequest,
@@ -13,20 +13,24 @@ from app.routers.reports_crud_router import (
     ScheduleCopyRequest,
     ScheduleCreate,
     ScheduleSyncRequest,
+)
+from app.reports_routers.goals_router import (
     copy_goal_to_account,
-    copy_schedule_to_account,
     create_goal,
-    create_schedule,
     delete_goal,
-    delete_schedule,
     link_goal_to_account,
     list_goals,
-    list_schedules,
     sync_goal_to_linked,
-    sync_schedule_to_linked,
     unlink_goal_endpoint,
-    unlink_schedule_endpoint,
     update_goal,
+)
+from app.reports_routers.schedules_router import (
+    copy_schedule_to_account,
+    create_schedule,
+    delete_schedule,
+    list_schedules,
+    sync_schedule_to_linked,
+    unlink_schedule_endpoint,
     update_schedule,
 )
 from app.routers.reports_generation_router import (
@@ -320,7 +324,7 @@ class TestLinkedSchedules:
     @pytest.mark.asyncio
     async def test_linked_goal_with_copied_vs_linked_schedule(self, db_session):
         """Schedules can be either copied independently or linked even when the goal is linked."""
-        from app.routers.reports_crud_router import ScheduleUpdate
+        from app.reports_routers._shared import ScheduleUpdate
 
         user, live, paper, _ = await _seed_user_accounts(db_session, "link_sched@example.com")
         goal = await create_goal(

@@ -304,14 +304,14 @@ class TestBulkDeleteReports:
     @pytest.mark.asyncio
     async def test_bulk_delete_request_validation_empty_list(self):
         """Empty list should fail Pydantic validation."""
-        from app.routers.reports_crud_router import BulkDeleteRequest
+        from app.reports_routers._shared import BulkDeleteRequest
         with pytest.raises(Exception):
             BulkDeleteRequest(report_ids=[])
 
     @pytest.mark.asyncio
     async def test_bulk_delete_request_validation_exceeds_max(self):
         """>100 IDs should fail Pydantic validation."""
-        from app.routers.reports_crud_router import BulkDeleteRequest
+        from app.reports_routers._shared import BulkDeleteRequest
         with pytest.raises(Exception):
             BulkDeleteRequest(report_ids=list(range(101)))
 
@@ -1052,7 +1052,7 @@ class TestReportsRouteOrdering:
         after any route-order fix."""
         from starlette.routing import Match
         from app.main import app
-        from app.routers.reports_crud_router import get_report
+        from app.reports_routers.history_router import get_report
 
         matched = None
         for route in iter_route_ctx(app):

@@ -21,7 +21,8 @@ from app.auth.dependencies import Perm, get_current_user, require_permission
 from app.auth.mfa_verification import verify_mfa
 from app.database import get_db
 from app.models.auth import User
-from app.models.trading import Account, Bot, BotRebalancerGroup, Position
+from app.models.trading import Account, Bot, BotRebalancerGroup
+from app.models.trading_activity import Position
 from app.services.account.account_access import manager_account_ids
 from app.services.exchange_service import get_exchange_client_for_account
 from app.services.portfolio_conversion_service import (

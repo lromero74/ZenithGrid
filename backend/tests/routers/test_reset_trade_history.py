@@ -24,6 +24,8 @@ from sqlalchemy import select
 from app.models.trading import (
     Account,
     Bot,
+)
+from app.models.trading_activity import (
     Position,
     Trade,
     Signal,

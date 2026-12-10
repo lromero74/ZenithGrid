@@ -424,12 +424,6 @@
       "run_optimization"
     ]
   },
-  "backend/app/bot_routers/_shared.py": {
-    "classes": {},
-    "functions": [
-      "bot_write_filter"
-    ]
-  },
   "backend/app/bot_routers/bot_ai_logs_router.py": {
     "classes": {},
     "functions": [
@@ -451,11 +445,8 @@
   "backend/app/bot_routers/bot_crud_router.py": {
     "classes": {},
     "functions": [
-      "_accessible_bot_filter",
       "_apply_risk_preset_defaults",
-      "_bot_link_response",
       "_get_paper_account",
-      "bot_sync_preview",
       "build_account_budget_aggregates",
       "clone_bot",
       "copy_bot_to_account",
@@ -463,13 +454,10 @@
       "delete_bot",
       "get_bot",
       "get_bot_stats",
-      "link_bot_to_account",
       "list_bots",
       "regenerate_webhook_token",
       "revoke_webhook_token",
       "sanitize_bot_response",
-      "sync_bot_to_linked",
-      "unlink_bot_endpoint",
       "update_bot"
     ]
   },
@@ -479,6 +467,16 @@
       "get_indicator_logs",
       "get_indicator_logs_summary",
       "get_indicator_scan_telemetry"
+    ]
+  },
+  "backend/app/bot_routers/bot_link_router.py": {
+    "classes": {},
+    "functions": [
+      "_bot_link_response",
+      "bot_sync_preview",
+      "link_bot_to_account",
+      "sync_bot_to_linked",
+      "unlink_bot_endpoint"
     ]
   },
   "backend/app/bot_routers/bot_rebalancer_router.py": {
@@ -3185,7 +3183,12 @@
       ],
       "BotTemplate": [
         "get_trading_pairs"
-      ],
+      ]
+    },
+    "functions": []
+  },
+  "backend/app/models/trading_activity.py": {
+    "classes": {
       "Position": [
         "get_base_currency",
         "get_quote_currency",
@@ -3708,6 +3711,68 @@
       "get_registry"
     ]
   },
+  "backend/app/reports_routers/_shared.py": {
+    "classes": {
+      "GoalCreate": [
+        "validate_goal_fields"
+      ],
+      "ScheduleCreate": [
+        "validate_schedule_fields"
+      ]
+    },
+    "functions": [
+      "_get_accessible_report",
+      "_get_user_goal",
+      "_goal_to_dict",
+      "_normalize_recipient_for_api",
+      "_parse_json_list",
+      "_resolve_report_user_id",
+      "_resolve_write_user_id",
+      "_schedule_to_dict"
+    ]
+  },
+  "backend/app/reports_routers/goals_router.py": {
+    "classes": {},
+    "functions": [
+      "_clone_schedules_for_goal_copy",
+      "_copy_goal_to_target_accounts",
+      "_resolve_goal_sync_targets",
+      "copy_goal_to_account",
+      "create_goal",
+      "delete_goal",
+      "get_report_ai_providers",
+      "goal_sync_preview",
+      "link_goal_to_account",
+      "list_goals",
+      "sync_goal_to_linked",
+      "unlink_goal_endpoint",
+      "update_goal"
+    ]
+  },
+  "backend/app/reports_routers/history_router.py": {
+    "classes": {},
+    "functions": [
+      "bulk_delete_reports",
+      "delete_report",
+      "download_report_pdf",
+      "get_report",
+      "list_reports"
+    ]
+  },
+  "backend/app/reports_routers/schedules_router.py": {
+    "classes": {},
+    "functions": [
+      "_resolve_schedule_sync_targets",
+      "copy_schedule_to_account",
+      "create_schedule",
+      "delete_schedule",
+      "list_schedules",
+      "schedule_sync_preview",
+      "sync_schedule_to_linked",
+      "unlink_schedule_endpoint",
+      "update_schedule"
+    ]
+  },
   "backend/app/routers/admin_router.py": {
     "classes": {},
     "functions": [
@@ -3944,53 +4009,6 @@
       "get_propguard_status",
       "manual_kill",
       "reset_kill_switch"
-    ]
-  },
-  "backend/app/routers/reports_crud_router.py": {
-    "classes": {
-      "GoalCreate": [
-        "validate_goal_fields"
-      ],
-      "ScheduleCreate": [
-        "validate_schedule_fields"
-      ]
-    },
-    "functions": [
-      "_clone_schedules_for_goal_copy",
-      "_copy_goal_to_target_accounts",
-      "_get_accessible_report",
-      "_get_user_goal",
-      "_goal_to_dict",
-      "_normalize_recipient_for_api",
-      "_parse_json_list",
-      "_resolve_goal_sync_targets",
-      "_resolve_report_user_id",
-      "_resolve_schedule_sync_targets",
-      "_resolve_write_user_id",
-      "_schedule_to_dict",
-      "bulk_delete_reports",
-      "copy_goal_to_account",
-      "copy_schedule_to_account",
-      "create_goal",
-      "create_schedule",
-      "delete_goal",
-      "delete_report",
-      "delete_schedule",
-      "download_report_pdf",
-      "get_report",
-      "get_report_ai_providers",
-      "goal_sync_preview",
-      "link_goal_to_account",
-      "list_goals",
-      "list_reports",
-      "list_schedules",
-      "schedule_sync_preview",
-      "sync_goal_to_linked",
-      "sync_schedule_to_linked",
-      "unlink_goal_endpoint",
-      "unlink_schedule_endpoint",
-      "update_goal",
-      "update_schedule"
     ]
   },
   "backend/app/routers/reports_generation_router.py": {
@@ -4419,6 +4437,13 @@
       "validate_safety_order_config",
       "validate_strategy_config_bounds",
       "validate_thin_book_exit_config"
+    ]
+  },
+  "backend/app/services/bots/bot_access.py": {
+    "classes": {},
+    "functions": [
+      "accessible_bot_filter",
+      "bot_write_filter"
     ]
   },
   "backend/app/services/bots/bot_link_service.py": {

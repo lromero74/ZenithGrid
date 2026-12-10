@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.69.7] - 2026-12-10
+
+### Fixed
+- Paid down three long-standing health gates: split the oversized bot, reports, and trading-model modules into focused subpackages, and moved the shared bot-access helper down into services so the layering rule holds. No routes, models, or behavior changed — all 37 bot/report routes verified identical.
+- Fixed the price line losing its amber Buy→BE segment while "on fire": the fee-coverage stretch now stays rendered underneath the flames.
+- Follow-on fixes the splits required: carved the new reports router package out of the trader's deployment ownership, and brought the parity schema dump current with the link-group columns.
+
 ## [v3.69.6] - 2026-12-10
 
 ### Fixed

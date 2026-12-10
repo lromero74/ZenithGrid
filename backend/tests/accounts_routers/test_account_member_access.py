@@ -431,7 +431,7 @@ class TestGetReportAccess:
     @pytest.mark.asyncio
     async def test_owner_can_get_report(self, db_session):
         """Report owner can fetch their own report."""
-        from app.routers.reports_crud_router import _get_accessible_report
+        from app.reports_routers._shared import _get_accessible_report
 
         owner = await _make_user(db_session, "owner_rep@example.com")
         report = await _make_report(db_session, owner)
@@ -443,7 +443,7 @@ class TestGetReportAccess:
     @pytest.mark.asyncio
     async def test_observer_can_get_report_on_shared_account(self, db_session):
         """Observer can fetch a report owned by the account they observe."""
-        from app.routers.reports_crud_router import _get_accessible_report
+        from app.reports_routers._shared import _get_accessible_report
 
         owner = await _make_user(db_session, "owner_rep_obs@example.com")
         observer = await _make_user(db_session, "observer_rep_obs@example.com")
@@ -459,7 +459,7 @@ class TestGetReportAccess:
     async def test_stranger_cannot_get_report(self, db_session):
         """Stranger gets 404 on another user's report."""
         from fastapi import HTTPException
-        from app.routers.reports_crud_router import _get_accessible_report
+        from app.reports_routers._shared import _get_accessible_report
 
         owner = await _make_user(db_session, "owner_rep_str@example.com")
         stranger = await _make_user(db_session, "stranger_rep_str@example.com")

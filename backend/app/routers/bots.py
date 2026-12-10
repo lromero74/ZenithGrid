@@ -14,6 +14,7 @@ from app.bot_routers import bot_indicator_logs_router
 from app.bot_routers import bot_scanner_logs_router
 from app.bot_routers import bot_validation_router
 from app.bot_routers.bot_rebalancer_router import router as bot_rebalancer_router
+from app.bot_routers import bot_link_router
 
 router = APIRouter(prefix="/api/bots", tags=["bots"])
 
@@ -22,6 +23,7 @@ router = APIRouter(prefix="/api/bots", tags=["bots"])
 # the /{bot_id} wildcard route from consuming the /rebalancer path.
 router.include_router(bot_rebalancer_router)
 router.include_router(bot_crud_router.router)
+router.include_router(bot_link_router.router)
 router.include_router(bot_control_router.router)
 router.include_router(bot_ai_logs_router.router)
 router.include_router(bot_indicator_logs_router.router)

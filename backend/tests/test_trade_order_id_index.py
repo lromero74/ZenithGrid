@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import update
 
-from app.models.trading import Trade
+from app.models.trading_activity import Trade
 
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]

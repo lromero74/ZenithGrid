@@ -66,6 +66,7 @@ exclude = [
     "backend/app/auth_routers/*",
     "backend/app/accounts_routers/*",
     "backend/app/news_routers/*",
+    "backend/app/reports_routers/*",
 ]
 ready = "trader"
 

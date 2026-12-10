@@ -37,7 +37,7 @@ from app.models import (
     ReportScheduleGoal,
     User,
 )
-from app.routers.reports_crud_router import (
+from app.reports_routers._shared import (
     BulkDeleteRequest,
     GoalCopyRequest,
     GoalCreate,
@@ -50,19 +50,25 @@ from app.routers.reports_crud_router import (
     _resolve_report_user_id,
     _resolve_write_user_id,
     _schedule_to_dict,
+)
+from app.reports_routers.history_router import (
     bulk_delete_reports,
+    delete_report,
+    download_report_pdf,
+    get_report,
+    list_reports,
+)
+from app.reports_routers.goals_router import (
     copy_goal_to_account,
     create_goal,
     delete_goal,
-    delete_report,
-    delete_schedule,
-    download_report_pdf,
-    get_report,
     get_report_ai_providers,
     list_goals,
-    list_reports,
-    list_schedules,
     update_goal,
+)
+from app.reports_routers.schedules_router import (
+    delete_schedule,
+    list_schedules,
 )
 from app.services.reports.report_access import (
     get_accessible_goal,
@@ -615,7 +621,7 @@ class TestCreateSchedule:
     @pytest.mark.asyncio
     async def test_creates_schedule_with_valid_body(self, db_session):
         """Happy path: creates a weekly schedule."""
-        from app.routers.reports_crud_router import create_schedule
+        from app.reports_routers.schedules_router import create_schedule
 
         user = await _make_user(db_session, "cs@example.com")
 
@@ -635,7 +641,7 @@ class TestCreateSchedule:
     @pytest.mark.asyncio
     async def test_create_schedule_with_invalid_goal_id_raises(self, db_session):
         """Failure: goal_ids that don't belong to user → ValidationError."""
-        from app.routers.reports_crud_router import create_schedule
+        from app.reports_routers.schedules_router import create_schedule
 
         user = await _make_user(db_session, "csg@example.com")
         body = ScheduleCreate(
@@ -1553,7 +1559,8 @@ class TestLinkedGoalBalanceIsPerAccount:
     async def test_linked_clone_and_sync_ignore_balance(self, db_session):
         """Manual-only sync: expense create/update stay local; sync carries everything but balance."""
         from sqlalchemy import select
-        from app.routers.reports_crud_router import GoalSyncRequest, sync_goal_to_linked
+        from app.reports_routers._shared import GoalSyncRequest
+        from app.reports_routers.goals_router import sync_goal_to_linked
         from app.routers.reports_generation_router import (
             ExpenseItemCreate,
             ExpenseItemUpdate,
