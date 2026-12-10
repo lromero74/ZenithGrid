@@ -1,0 +1,382 @@
+"""Post-generation numeric cross-check for AI report summaries.
+
+Fail closed, never invent corrections. Extracted from report_ai_service so
+the validator lives in one focused module; report_ai_service imports the
+shared numeric helpers back (one direction, no cycle).
+"""
+
+import logging
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Post-generation numeric cross-check (fail closed, never invent corrections)
+# ---------------------------------------------------------------------------
+# Production incident: a summary cited the period uPnL change (-$4.09) as the
+# total open loss (actual -$83.2), sign-flipped a -$1.85 residual to +$1.85,
+# and blessed 1% coverage as ON TRACK -- while the prompt held the correct
+# figures. So after _call_ai produces the tiered dict and BEFORE it is stored,
+# every cited figure is checked against the same report_data that built the
+# prompt. On failure the summary is discarded like a provider failure (log
+# which figure failed with expected vs cited, try the next provider); passing
+# summaries are returned byte-identical to today.
+
+# Cents-only tolerance: a cited 2dp figure must match a known metric to the
+# cent (sub-cent stored values, e.g. -83.199 cited as -$83.20, still pass).
+_MONEY_TOLERANCE = 0.015
+# Prompt percentages print at 0-2dp, so allow a point of rounding slack.
+_PCT_TOLERANCE = 0.6
+_WIN_RATE_TOLERANCE = 0.15
+
+_MONEY_PAT = (
+    r"(?P<lparen>\()? *(?P<sign1>[+-]?)\$ *(?P<sign2>[+-]?)"
+    # Trailing guard rejects only true continuations of the number (a third
+    # decimal, more digits, or an SI suffix like $86k) -- never ordinary
+    # punctuation such as the comma in "-$4.09, and ...".
+    r"(?P<num>\d[\d,]*(?:\.\d{1,2})?)(?!\d|\.\d|[kKmMbB])(?(lparen)\))"
+)
+_MONEY_RE = re.compile(_MONEY_PAT)
+# The money figure a residual/unreconciled cue directly introduces (no other
+# $ figure may sit between the cue and its figure).
+_RESIDUAL_INTRO_RE = re.compile(
+    r"(?:residual|unreconcil)[^$\n]{0,60}?" + _MONEY_PAT, re.IGNORECASE
+)
+_PCT_RE = re.compile(r"(?P<num>\d+(?:\.\d+)?)\s*%")
+_WL_RE = re.compile(r"(?P<w>\d+)\s*W\s*/\s*(?P<l>\d+)\s*L")
+_TOTAL_TRADES_RE = re.compile(
+    r"total[^\n$]{0,40}?(?P<n1>\d+)\s+trades"
+    r"|(?P<n2>\d+)\s+trades\s+(?:closed|in the period|total)"
+    r"|(?P<n3>\d+)\s+total\s+trades"
+    r"|total\s+trades[:\s]+(?P<n4>\d+)",
+    re.IGNORECASE,
+)
+_TOTAL_CUE_RE = re.compile(
+    r"total|right now|currently|\bactive\b|altogether|open loss|open positions (?:are|right)",
+    re.IGNORECASE,
+)
+_CHANGE_CUE_RE = re.compile(r"change|movement|this period|shift", re.IGNORECASE)
+_ON_TRACK_RE = re.compile(r"(?<!not )\bon[\s-]*track\b", re.IGNORECASE)
+_OFF_TRACK_RE = re.compile(r"\bbehind\b|\boff[\s-]*track\b|not on[\s-]*track\b", re.IGNORECASE)
+
+
+def _is_num(value: Any) -> bool:
+    """True for real numbers (bools excluded)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _fmt_money(value: float) -> str:
+    """Format a signed value the way summaries cite it (-$83.20)."""
+    return ("-" if value < 0 else "") + f"${abs(value):,.2f}"
+
+
+def _parse_money_match(m: "re.Match") -> Tuple[Optional[float], str]:
+    """Parse a _MONEY_RE match into (signed value, raw cited text)."""
+    try:
+        value = float(m.group("num").replace(",", ""))
+    except ValueError:
+        return None, m.group(0).strip()
+    sign = m.group("sign1") or m.group("sign2")
+    if sign == "-":
+        value = -value
+    elif m.group("lparen") and not sign:
+        value = -abs(value)
+    return value, m.group(0).strip()
+
+
+def _compute_reconciliation_residual(
+    data: Dict[str, Any], account_change: Optional[float],
+) -> Optional[float]:
+    """Residual the capital prompt section shows (single source of truth).
+
+    Mirrors the two _build_capital_prompt_section branches: with no transfer
+    records ("implied") the residual is net deposits; otherwise it is the
+    five-part reconciliation the prompt prints for the model.
+    """
+    if data.get("deposits_source") == "implied":
+        net = data.get("net_deposits_usd")
+        return round(float(net), 2) if _is_num(net) else None
+    if not _is_num(account_change):
+        return None
+
+    def _f(value: Any) -> float:
+        return float(value) if _is_num(value) else 0.0
+
+    return round(
+        float(account_change)
+        - _f(data.get("net_deposits_usd"))
+        - _f(data.get("period_profit_usd"))
+        - _f(data.get("unrealized_pnl_change_usd"))
+        - _f(data.get("market_value_effect_usd")),
+        2,
+    )
+
+
+def _expected_money_figures(data: Dict[str, Any]) -> List[Tuple[str, float]]:
+    """Every money figure the prompt feeds the model, as (label, value)."""
+    figs: List[Tuple[str, float]] = []
+
+    def add(label: str, value: Any) -> None:
+        if _is_num(value):
+            figs.append((label, float(value)))
+
+    add("account value", data.get("account_value_usd"))
+    add("period start value", data.get("period_start_value_usd"))
+    add("period profit", data.get("period_profit_usd"))
+    start, end = data.get("period_start_value_usd"), data.get("account_value_usd")
+    account_change: Optional[float] = None
+    if _is_num(start) and _is_num(end):
+        account_change = round(float(end) - float(start), 2)
+        figs.append(("account value change", account_change))
+    add("net deposits", data.get("net_deposits_usd"))
+    add("total deposits", data.get("total_deposits_usd"))
+    add("total withdrawals", data.get("total_withdrawals_usd"))
+    add("adjusted growth", data.get("adjusted_account_growth_usd"))
+    add("total unrealized P&L", data.get("unrealized_pnl_usd"))
+    add("unrealized P&L change", data.get("unrealized_pnl_change_usd"))
+    add("market value effect", data.get("market_value_effect_usd"))
+    residual = _compute_reconciliation_residual(data, account_change)
+    if residual is not None and abs(residual) >= 0.005:
+        figs.append(("accounting residual", residual))
+    prior = data.get("prior_period")
+    if isinstance(prior, dict) and prior:
+        add("prior period profit", prior.get("period_profit_usd"))
+        add("prior account value", prior.get("account_value_usd"))
+        if _is_num(data.get("period_profit_usd")) and _is_num(prior.get("period_profit_usd")):
+            figs.append((
+                "prior-to-current profit change",
+                round(float(data["period_profit_usd"]) - float(prior["period_profit_usd"]), 2),
+            ))
+    trade_summary = data.get("trade_summary")
+    if isinstance(trade_summary, dict) and trade_summary.get("total_trades"):
+        add("trading P&L", trade_summary.get("net_profit_usd"))
+        if _is_num(trade_summary.get("net_profit_usd")):
+            figs.append((
+                "avg P&L per trade",
+                round(float(trade_summary["net_profit_usd"]) / trade_summary["total_trades"], 2),
+            ))
+    for bot in data.get("bot_strategies") or []:
+        if isinstance(bot, dict):
+            add(f"bot {bot.get('name', '?')} P&L", bot.get("profit_usd_in_period"))
+    for tr in data.get("transfer_records") or []:
+        if isinstance(tr, dict) and _is_num(tr.get("amount_usd")):
+            signed = abs(float(tr["amount_usd"])) if tr.get("type") == "deposit" else -abs(float(tr["amount_usd"]))
+            figs.append((f"transfer {tr.get('date', '')}", signed))
+    for dep in data.get("post_window_deposits") or []:
+        if isinstance(dep, dict):
+            add("post-window deposit", dep.get("amount_usd"))
+    add("BTC start price", data.get("start_btc_usd_price"))
+    add("BTC end price", data.get("end_btc_usd_price"))
+    for goal in data.get("goals") or []:
+        if not isinstance(goal, dict):
+            continue
+        label = goal.get("name", "goal")
+        add(f"{label} target", goal.get("target_value"))
+        add(f"{label} current value", goal.get("current_value"))
+        add(f"{label} projected income (linear)", goal.get("projected_income_linear"))
+        add(f"{label} projected income (compound)", goal.get("projected_income_compound"))
+        add(f"{label} daily income", goal.get("current_daily_income"))
+        add(f"{label} deposit needed (linear)", goal.get("deposit_needed_linear"))
+        add(f"{label} deposit needed (compound)", goal.get("deposit_needed_compound"))
+        add(f"{label} deposit needed", goal.get("deposit_needed"))
+        coverage = goal.get("expense_coverage")
+        if isinstance(coverage, dict):
+            add(f"{label} total expenses", coverage.get("total_expenses"))
+            add(f"{label} income after tax", coverage.get("income_after_tax"))
+            add(f"{label} partial shortfall", coverage.get("partial_item_shortfall"))
+            add(f"{label} next uncovered amount", coverage.get("next_uncovered_amount"))
+    return figs
+
+
+def _goal_percentages(data: Dict[str, Any], *keys: str) -> List[float]:
+    """Collect goal percentage metrics (coverage, projections, progress...)."""
+    out: List[float] = []
+    for goal in data.get("goals") or []:
+        if not isinstance(goal, dict):
+            continue
+        for key in keys:
+            value = goal.get(key)
+            if _is_num(value):
+                out.append(float(value))
+        coverage = goal.get("expense_coverage")
+        if isinstance(coverage, dict):
+            for key in keys:
+                value = coverage.get(key)
+                if _is_num(value):
+                    out.append(float(value))
+    return out
+
+
+def validate_summary_figures(
+    tiered: Optional[dict], report_data: Dict[str, Any],
+) -> Optional[str]:
+    """Cross-check a generated summary against the report data that built it.
+
+    Returns None when every cited figure reconciles, else a human-readable
+    failure reason naming the cited figure and the expected value. Pure:
+    never mutates ``tiered`` and never invents corrections -- the caller
+    discards the summary and fails closed like a provider failure.
+    """
+    if not isinstance(tiered, dict):
+        return None
+    text = "\n".join(
+        t for t in (tiered.get("simple"), tiered.get("detailed"))
+        if isinstance(t, str) and t
+    )
+    if not text.strip():
+        return None
+
+    upnl_abs = report_data.get("unrealized_pnl_usd")
+    upnl_chg = report_data.get("unrealized_pnl_change_usd")
+
+    # 1. uPnL conflation: the change value dressed in totality language (or
+    # vice versa) fails even though the bare figure exists in report data.
+    if (
+        _is_num(upnl_abs) and _is_num(upnl_chg)
+        and abs(float(upnl_abs) - float(upnl_chg)) > 0.02
+    ):
+        for m in _MONEY_RE.finditer(text):
+            cited, raw = _parse_money_match(m)
+            if cited is None:
+                continue
+            window = text[max(0, m.start() - 120):m.end() + 120]
+            has_total = bool(_TOTAL_CUE_RE.search(window))
+            has_change = bool(_CHANGE_CUE_RE.search(window))
+            if abs(cited - float(upnl_chg)) <= _MONEY_TOLERANCE < abs(cited - float(upnl_abs)):
+                if has_total and not has_change:
+                    return (
+                        f"uPnL conflation: cited {raw} as the total open figure "
+                        f"but it is the period change "
+                        f"(change {_fmt_money(float(upnl_chg))} vs "
+                        f"total {_fmt_money(float(upnl_abs))})"
+                    )
+            if abs(cited - float(upnl_abs)) <= _MONEY_TOLERANCE < abs(cited - float(upnl_chg)):
+                if has_change and not has_total:
+                    return (
+                        f"uPnL conflation: cited {raw} as the period change "
+                        f"but it is the total open figure "
+                        f"(total {_fmt_money(float(upnl_abs))} vs "
+                        f"change {_fmt_money(float(upnl_chg))})"
+                    )
+
+    # 2. Residual: the figure a residual/unreconciled cue introduces must equal
+    # the signed computed residual (catches sign flips).
+    start = report_data.get("period_start_value_usd")
+    end = report_data.get("account_value_usd")
+    account_change = round(float(end) - float(start), 2) if _is_num(start) and _is_num(end) else None
+    residual = _compute_reconciliation_residual(report_data, account_change)
+    if residual is not None and abs(residual) >= 0.005:
+        for m in _RESIDUAL_INTRO_RE.finditer(text):
+            cited, raw = _parse_money_match(m)
+            if cited is None:
+                continue
+            if abs(cited - residual) > _MONEY_TOLERANCE:
+                return (
+                    f"residual mismatch: cited {raw} but the report residual is "
+                    f"{_fmt_money(residual)} (account change minus recorded "
+                    f"deposits, realized profit, unrealized change and market effect)"
+                )
+
+    # 3. Trade counts and win rate.
+    wins, losses = report_data.get("winning_trades"), report_data.get("losing_trades")
+    if _is_num(wins) and _is_num(losses):
+        for m in _WL_RE.finditer(text):
+            if (int(m.group("w")), int(m.group("l"))) != (int(wins), int(losses)):
+                return (
+                    f"trade count mismatch: cited {m.group('w')}W/{m.group('l')}L "
+                    f"but the report has {int(wins)}W/{int(losses)}L"
+                )
+    total_trades = report_data.get("total_trades")
+    if _is_num(total_trades):
+        for m in _TOTAL_TRADES_RE.finditer(text):
+            cited_n = next(int(g) for g in m.groups() if g is not None)
+            if cited_n != int(total_trades):
+                return (
+                    f"total-trades mismatch: cited {cited_n} trades "
+                    f"but the report has {int(total_trades)}"
+                )
+
+    # 4. Percentages tied to known metrics (win rate, coverage, progress,
+    # elapsed). Bare derived percentages with no metric cue are allowed.
+    win_rate = report_data.get("win_rate")
+    coverages = _goal_percentages(report_data, "coverage_pct", "projected_coverage_pct")
+    progresses = _goal_percentages(report_data, "progress_pct")
+    elapseds = _goal_percentages(report_data, "time_elapsed_pct")
+    for m in _PCT_RE.finditer(text):
+        cited_pct = float(m.group("num"))
+        near = (text[max(0, m.start() - 30):m.start()] + text[m.end():m.end() + 30]).lower()
+        if "win" in near:
+            # Win-rate cue takes precedence (a nearby "coverage" word belongs
+            # to a different clause).
+            if _is_num(win_rate) and abs(cited_pct - float(win_rate)) > _WIN_RATE_TOLERANCE:
+                return (
+                    f"win-rate mismatch: cited {m.group('num')}% "
+                    f"but the report win rate is {float(win_rate):.1f}%"
+                )
+            continue
+        if "cover" in near:
+            if coverages and min(abs(cited_pct - c) for c in coverages) > _PCT_TOLERANCE:
+                return (
+                    f"coverage mismatch: cited {m.group('num')}% "
+                    f"but the report coverage is "
+                    f"{', '.join(f'{c:g}%' for c in coverages)}"
+                )
+            continue
+        if "progress" in near or "complete" in near:
+            if progresses and min(abs(cited_pct - c) for c in progresses) > _PCT_TOLERANCE:
+                return (
+                    f"progress mismatch: cited {m.group('num')}% "
+                    f"but the report progress is "
+                    f"{', '.join(f'{c:g}%' for c in progresses)}"
+                )
+            continue
+        if "elapsed" in near:
+            if elapseds and min(abs(cited_pct - c) for c in elapseds) > _PCT_TOLERANCE:
+                return (
+                    f"timeline mismatch: cited {m.group('num')}% elapsed "
+                    f"but the report has {', '.join(f'{c:g}%' for c in elapseds)} elapsed"
+                )
+            continue
+
+    # 5. Goal verdicts: an on-track claim next to a behind-target goal (or
+    # vice versa) fails even when the cited percentage itself is right.
+    lowered = text.lower()
+    for goal in report_data.get("goals") or []:
+        if not isinstance(goal, dict) or not goal.get("name"):
+            continue
+        name = str(goal["name"])
+        idx = lowered.find(name.lower())
+        if idx < 0:
+            continue
+        window = text[max(0, idx - 300):idx + len(name) + 300]
+        claims_on = bool(_ON_TRACK_RE.search(window))
+        claims_off = bool(_OFF_TRACK_RE.search(window))
+        if goal.get("on_track") is False and claims_on and not claims_off:
+            return (
+                f"goal verdict mismatch: '{name}' described as on track "
+                f"but the report has it behind target"
+            )
+        if goal.get("on_track") is True and claims_off and not claims_on:
+            return (
+                f"goal verdict mismatch: '{name}' described as behind target "
+                f"but the report has it on track"
+            )
+
+    # 6. Backstop: every other cited money figure must match at least one
+    # known metric to the cent (absolute and change values are distinct
+    # entries, so sign and conflation errors without cue words fail here).
+    figs = _expected_money_figures(report_data)
+    known = [value for _, value in figs]
+    for m in _MONEY_RE.finditer(text):
+        cited, raw = _parse_money_match(m)
+        if cited is None:
+            continue
+        if not any(abs(cited - value) <= _MONEY_TOLERANCE for value in known):
+            closest = min(figs, key=lambda lv: abs(lv[1] - cited), default=None)
+            hint = (
+                f" (closest known figure: {closest[0]} {_fmt_money(closest[1])})"
+                if closest is not None else ""
+            )
+            return f"unknown figure: cited {raw} matches no report metric{hint}"
+    return None

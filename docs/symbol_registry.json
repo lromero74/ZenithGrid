@@ -3817,6 +3817,7 @@
     "classes": {},
     "functions": [
       "_api_key_preview",
+      "_parse_drift_ts",
       "create_or_update_ai_credential",
       "delete_ai_credential",
       "get_ai_credential",
@@ -4333,6 +4334,27 @@
     "classes": {},
     "functions": [
       "get_user_api_key"
+    ]
+  },
+  "backend/app/services/ai_drift_monitor.py": {
+    "classes": {},
+    "functions": [
+      "_check_model_liveness",
+      "_check_provider",
+      "_derive_status",
+      "_fetch_model_list",
+      "_model_detail",
+      "_providers_with_user_keys",
+      "_recent_events",
+      "classify_ai_error",
+      "expected_model_ids",
+      "extract_model_ids",
+      "get_drift_status_map",
+      "hard_summary",
+      "read_drift_status",
+      "record_ai_failure",
+      "rollup_ai_failures",
+      "run_ai_drift_check_once"
     ]
   },
   "backend/app/services/ai_grid_optimizer.py": {
@@ -5614,6 +5636,7 @@
       "_client_provider_name",
       "_fmt_ai_coverage_pct",
       "_parse_tiered_summary",
+      "_record_report_ai_failure",
       "_summarize_conditions",
       "generate_report_summary",
       "get_report_ai_provider_options"
@@ -5640,6 +5663,18 @@
       "compute_monthly_growth_rate",
       "get_annual_return_pct",
       "get_user_trading_metrics"
+    ]
+  },
+  "backend/app/services/reports/report_figure_validation.py": {
+    "classes": {},
+    "functions": [
+      "_compute_reconciliation_residual",
+      "_expected_money_figures",
+      "_fmt_money",
+      "_goal_percentages",
+      "_is_num",
+      "_parse_money_match",
+      "validate_summary_figures"
     ]
   },
   "backend/app/services/reports/report_generator_service/chart_pdf_renderer.py": {

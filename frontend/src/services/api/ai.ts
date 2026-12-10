@@ -11,6 +11,13 @@ export interface AIProviderStatus {
   is_active: boolean;
   free_tier: string | null;
   key_preview?: string | null;
+  // Daily drift-monitor snapshot (absent until the first check runs).
+  drift_status?: 'ok' | 'degraded' | 'unconfigured' | 'unknown' | null;
+  drift_reason?: string | null;
+  drift_model_live?: boolean | null;
+  drift_error_class?: string | null;
+  drift_since?: string | null;
+  drift_checked_at?: string | null;
 }
 
 export interface AICredentialCreate {

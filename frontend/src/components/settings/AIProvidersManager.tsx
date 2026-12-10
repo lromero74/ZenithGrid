@@ -72,6 +72,28 @@ export function AIProvidersManager() {
     return PROVIDER_COLORS[provider] || 'text-slate-400'
   }
 
+  const getDriftDotClass = (
+    status: AIProviderStatus['drift_status'],
+  ): string => {
+    switch (status) {
+      case 'ok':
+        return 'bg-green-400'
+      case 'degraded':
+        return 'bg-red-400'
+      case 'unknown':
+        return 'bg-amber-400'
+      case 'unconfigured':
+        return 'bg-slate-500'
+      default:
+        return ''
+    }
+  }
+
+  const getDriftTooltip = (info: AIProviderStatus): string => {
+    const reason = info.drift_reason || `Drift status: ${info.drift_status}`
+    return info.drift_since ? `${reason} (since ${info.drift_since})` : reason
+  }
+
   const handleSaveKey = async (provider: string) => {
     if (!apiKeyInput.trim()) return
 
@@ -192,6 +214,12 @@ export function AIProvidersManager() {
                   <div>
                     <div className="flex items-center space-x-2">
                       <h4 className="font-medium text-white">{info.name}</h4>
+                      {info.drift_status && (
+                        <span
+                          className={`w-2.5 h-2.5 rounded-full ${getDriftDotClass(info.drift_status)}`}
+                          title={getDriftTooltip(info)}
+                        />
+                      )}
                       {info.billing_url && (
                         <a
                           href={info.billing_url}

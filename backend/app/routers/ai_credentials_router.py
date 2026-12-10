@@ -78,6 +78,23 @@ class AIProviderStatus(BaseModel):
     has_system_key: bool  # System-wide key in .env
     is_active: bool  # User's key is active (if they have one)
     free_tier: Optional[str] = None  # Free tier info if applicable
+    # Daily drift-monitor snapshot (None until the first check runs).
+    drift_status: Optional[str] = None  # ok | degraded | unconfigured | unknown
+    drift_reason: Optional[str] = None  # Tooltip text for the UI status dot
+    drift_model_live: Optional[bool] = None
+    drift_error_class: Optional[str] = None
+    drift_since: Optional[datetime] = None
+    drift_checked_at: Optional[datetime] = None
+
+
+def _parse_drift_ts(value) -> Optional[datetime]:
+    """Parse an ISO drift timestamp; None when missing or malformed."""
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 def _api_key_preview(api_key: str) -> str:
@@ -194,10 +211,15 @@ async def get_ai_providers_status(
     for cred in result.scalars().all():
         user_credentials[cred.provider] = cred
 
+    # Daily drift-monitor snapshot (empty until the first check runs).
+    from app.services.ai_drift_monitor import get_drift_status_map
+    drift_map = await get_drift_status_map(db)
+
     # Build status for each provider
     status_list = []
     for provider, info in providers_info.items():
         user_cred = user_credentials.get(provider)
+        drift = drift_map.get(provider, {})
         status_list.append(AIProviderStatus(
             provider=provider,
             name=info["name"],
@@ -206,6 +228,12 @@ async def get_ai_providers_status(
             has_system_key=bool(info["system_key"]),
             is_active=user_cred.is_active if user_cred else False,
             free_tier=info.get("free_tier"),
+            drift_status=drift.get("status"),
+            drift_reason=drift.get("reason"),
+            drift_model_live=drift.get("model_live"),
+            drift_error_class=drift.get("last_error_class"),
+            drift_since=_parse_drift_ts(drift.get("since")),
+            drift_checked_at=_parse_drift_ts(drift.get("checked_at")),
         ))
 
     return status_list
