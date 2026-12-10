@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.1] - 2026-12-10
+
+### Fixed
+- AI summaries no longer die on one bad roll: each provider is retried up to 3 times on validation failures (hard errors like dead keys still fail through immediately), and the prompt now requires key figures echoed verbatim.
+- Honest errors: validation failures say the AI failed its own math check; provider errors name the provider and cause.
+- A selected AI provider stays put — no silent rollover. New opt-in fallback toggle per schedule tries the rest only if you enable it.
+
 ## [v3.70.0] - 2026-12-10
 
 ### Added

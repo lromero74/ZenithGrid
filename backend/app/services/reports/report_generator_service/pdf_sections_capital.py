@@ -188,12 +188,15 @@ def _build_pdf_ai_section(pdf, report_data: Dict, brand_rgb: tuple):
         pdf.ln(2)
         pdf.set_font("Helvetica", "", 10)
         pdf.set_text_color(60, 60, 60)
-        pdf.multi_cell(
-            0, 6,
-            _sanitize_for_pdf(
+        if raw_summary.get("_error") == "validation_failed":
+            pdf_error_text = (
+                "AI insights unavailable — the AI checked its own math and failed."
+            )
+        else:
+            pdf_error_text = (
                 "AI insights temporarily unavailable — provider rate-limited or credits exhausted."
-            ),
-        )
+            )
+        pdf.multi_cell(0, 6, _sanitize_for_pdf(pdf_error_text))
         return
     tiered = _normalize_ai_summary(raw_summary)
     if tiered:

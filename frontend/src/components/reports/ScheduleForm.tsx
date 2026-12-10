@@ -28,6 +28,7 @@ export interface ScheduleFormData {
   account_id?: number | null
   recipients: RecipientEntry[]
   ai_provider?: string | null
+  ai_provider_fallback?: boolean | null
   generate_ai_summary: boolean
   goal_ids: number[]
   is_enabled: boolean
@@ -113,6 +114,7 @@ export function ScheduleForm({ isOpen, onClose, onSubmit, goals, initialData, re
   const [recipients, setRecipients] = useState<RecipientEntry[]>([])
   const [newRecipient, setNewRecipient] = useState('')
   const [aiProvider, setAiProvider] = useState('')
+  const [aiProviderFallback, setAiProviderFallback] = useState(false)
   const [aiProviderOptions, setAiProviderOptions] = useState<ReportAIProviderOption[]>(FALLBACK_AI_PROVIDERS)
   const [generateAiSummary, setGenerateAiSummary] = useState(true)
   const [selectedGoalIds, setSelectedGoalIds] = useState<number[]>([])
@@ -152,6 +154,7 @@ export function ScheduleForm({ isOpen, onClose, onSubmit, goals, initialData, re
       setForceStandardDays(initialData.force_standard_days || [])
       setRecipients(normalizeRecipients(initialData.recipients as unknown[]))
       setAiProvider(initialData.ai_provider || '')
+      setAiProviderFallback(initialData.ai_provider_fallback ?? false)
       setGenerateAiSummary(initialData.generate_ai_summary ?? true)
       setSelectedGoalIds(initialData.goal_ids || [])
       setIsEnabled(initialData.is_enabled)
@@ -372,6 +375,7 @@ export function ScheduleForm({ isOpen, onClose, onSubmit, goals, initialData, re
         account_id: selectedAccount?.id ?? null,
         recipients,
         ai_provider: aiProvider || null,
+        ai_provider_fallback: aiProviderFallback,
         generate_ai_summary: generateAiSummary,
         goal_ids: selectedGoalIds,
         is_enabled: isEnabled,
@@ -726,6 +730,26 @@ export function ScheduleForm({ isOpen, onClose, onSubmit, goals, initialData, re
               <p className="mt-1 text-xs text-slate-500">
                 Only providers with an active key in Settings are shown.
               </p>
+              {aiProvider && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={aiProviderFallback}
+                  aria-label="Fall back to other providers"
+                  title="When the selected provider fails, try the other configured providers"
+                  onClick={() => setAiProviderFallback(!aiProviderFallback)}
+                  className="mt-2 flex items-center justify-between w-full"
+                >
+                  <span className="text-sm text-slate-300">Fall back to other providers</span>
+                  <span className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                    aiProviderFallback ? 'bg-blue-600' : 'bg-slate-600'
+                  }`}>
+                    <span className={`inline-block h-4 w-4 rounded-full bg-white transition-transform ${
+                      aiProviderFallback ? 'translate-x-6' : 'translate-x-1'
+                    }`} />
+                  </span>
+                </button>
+              )}
             </div>
           )}
 

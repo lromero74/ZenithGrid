@@ -77,6 +77,7 @@ export interface ScheduleCreatePayload {
   account_id?: number | null
   recipients: RecipientEntry[]
   ai_provider?: string | null
+  ai_provider_fallback?: boolean | null
   goal_ids: number[]
   is_enabled?: boolean
 }

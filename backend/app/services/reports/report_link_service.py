@@ -106,7 +106,7 @@ SCHEDULE_SYNC_FIELDS = (
     "name", "periodicity", "schedule_type", "schedule_days",
     "quarter_start_month", "period_window", "lookback_value",
     "lookback_unit", "force_standard_days", "show_expense_lookahead",
-    "is_enabled", "ai_provider", "generate_ai_summary", "chart_horizon",
+    "is_enabled", "ai_provider", "ai_provider_fallback", "generate_ai_summary", "chart_horizon",
     "chart_lookahead_multiplier", "show_minimap", "retention_count",
     "retention_days",
 )
@@ -426,6 +426,7 @@ async def clone_schedule_to_account(
             else source_schedule.recipients
         ),
         ai_provider=source_schedule.ai_provider,
+        ai_provider_fallback=source_schedule.ai_provider_fallback,
         generate_ai_summary=source_schedule.generate_ai_summary,
         last_run_at=None,
         chart_horizon=source_schedule.chart_horizon,

@@ -1301,7 +1301,8 @@ CREATE TABLE reporting.report_schedules (
     show_minimap boolean,
     retention_count integer,
     retention_days integer,
-    link_group_id character varying(64)
+    link_group_id character varying(64),
+    ai_provider_fallback boolean DEFAULT false
 );
 
 

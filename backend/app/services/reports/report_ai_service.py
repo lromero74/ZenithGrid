@@ -14,7 +14,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.ai_model_ids import REPORT_MODEL_IDS  # noqa: F401 -- re-exported canonical IDs
-from app.services.reports.report_figure_validation import validate_summary_figures
+from app.services.ai_drift_monitor import classify_ai_error
+from app.services.reports.report_figure_validation import (
+    build_verbatim_figures_block,
+    validate_figures_echo,
+    validate_summary_figures,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -113,12 +118,35 @@ _DELIM_DETAILED = "---DETAILED---"
 _STRAY_DELIM_RE = re.compile(r'---[A-Z_]+---')
 
 
+# Per-provider attempt cap: first try + up to 2 same-provider retries.
+MAX_SUMMARY_ATTEMPTS = 3
+
+# classify_ai_error() classes that must never be retried — the next attempt
+# would fail identically (dead key, retired model, rate limit, no credits).
+_NO_RETRY_ERROR_CLASSES = frozenset({
+    "credit_exhausted", "unauthorized", "forbidden", "not_found",
+    "bad_request", "rate_limited",
+})
+
+
+def _is_hard_provider_error(exc: BaseException) -> bool:
+    """True when retrying this provider error is pointless."""
+    return classify_ai_error(exc) in _NO_RETRY_ERROR_CLASSES
+
+
+def _truncate_detail(text: str, limit: int = 300) -> str:
+    """Cap stored error detail (never key material — just exception text)."""
+    text = str(text)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
 async def generate_report_summary(
     db: AsyncSession,
     user_id: int,
     report_data: Dict[str, Any],
     period_label: str,
     provider: Optional[str] = None,
+    allow_fallback: bool = False,
 ) -> Tuple[Optional[dict], Optional[str]]:
     """
     Generate an AI summary of the report data.
@@ -128,11 +156,18 @@ async def generate_report_summary(
         user_id: User ID for credential lookup
         report_data: The report metrics dict
         period_label: Human-readable period (e.g. "Jan 1 - Jan 7, 2026")
-        provider: Preferred AI provider, or None for first available
+        provider: Preferred AI provider, or None for first available.
+            An explicitly selected provider stays PINNED: no other
+            provider's client is ever touched unless allow_fallback is set.
+        allow_fallback: Opt-in — after the selected provider exhausts its
+            attempts, try the remaining providers in the existing order.
 
     Returns:
         Tuple of (tiered_summary_dict, provider_used) or (None, None) if no AI available.
-        tiered_summary_dict has keys: simple, detailed
+        tiered_summary_dict has keys: simple, detailed. Terminal failures are
+        dicts with an "_error" key: "validation_failed" (the model failed its
+        own numeric cross-check), "provider_failed" (pinned provider errored),
+        or "all_providers_failed" (auto/fallback chain exhausted).
     """
     all_providers = list(REPORT_AI_PROVIDER_VALUES)
     if provider:
@@ -141,13 +176,23 @@ async def generate_report_summary(
             logger.warning("Unsupported report AI provider requested: %s", provider)
             provider = None
 
+    pinned = provider is not None and not allow_fallback
     if provider:
-        # Try preferred provider first, then fall back to others
-        providers_to_try = [provider] + [p for p in all_providers if p != provider]
+        # Pinned: stay on the selected provider. Opt-in fallback: selected
+        # first (with retries), then the rest in the existing order.
+        providers_to_try = (
+            [provider]
+            if pinned
+            else [provider] + [p for p in all_providers if p != provider]
+        )
     else:
         providers_to_try = all_providers
 
     any_client_obtained = False
+    saw_provider_error = False
+    last_validation_reason: Optional[str] = None
+    # (kind, info) of the most recent failure: kind is "validation" or "provider".
+    last_failure: Optional[Tuple[str, str]] = None
     for prov in providers_to_try:
         try:
             from app.services.ai_service import get_ai_client
@@ -156,38 +201,118 @@ async def generate_report_summary(
                 user_id=user_id,
                 db=db,
             )
-        except (ValueError, Exception) as e:
+        except (ValueError, Exception) as e:  # noqa: BLE001 — any client failure pins/falls through
             logger.warning(f"AI provider {prov} not available: {e}")
             if "No API key" not in str(e):
                 # A missing key is "unconfigured", not a failure -- don't record it.
                 await _record_report_ai_failure(prov, e)
+                last_failure = ("provider", _truncate_detail(e))
+                saw_provider_error = True
             continue
 
         any_client_obtained = True
         prompt = _build_summary_prompt(report_data, period_label)
 
-        try:
-            raw_text = await _call_ai(client, prov, prompt)
-            if raw_text:
-                tiered = _parse_tiered_summary(raw_text)
-                crosscheck_failure = validate_summary_figures(tiered, report_data)
-                if crosscheck_failure is not None:
-                    # Hallucinated figures: discard like a provider failure and
-                    # try the next provider. Deliberately NOT recorded via
-                    # _record_report_ai_failure -- a wrong number is not a dead
-                    # key, and must not pollute the drift-monitor signal.
+        for attempt in range(1, MAX_SUMMARY_ATTEMPTS + 1):
+            try:
+                raw_text = await _call_ai(client, prov, prompt)
+            except Exception as e:  # noqa: BLE001 — provider SDK errors are data
+                last_failure = ("provider", _truncate_detail(e))
+                saw_provider_error = True
+                if _is_hard_provider_error(e):
+                    # 401/403/402/404/429/credit error: retrying is pointless.
                     logger.warning(
-                        "AI summary from %s failed numeric cross-check: %s",
-                        prov, crosscheck_failure,
+                        "AI summary generation failed with %s (not retrying: %s)",
+                        prov, classify_ai_error(e),
+                    )
+                    await _record_report_ai_failure(prov, e)
+                    break
+                if attempt < MAX_SUMMARY_ATTEMPTS:
+                    logger.debug(
+                        "AI summary attempt %d/%d with %s errored (%s); retrying",
+                        attempt, MAX_SUMMARY_ATTEMPTS, prov, e,
                     )
                     continue
+                logger.warning(
+                    "AI summary from %s errored after %d attempts: %s",
+                    prov, MAX_SUMMARY_ATTEMPTS, e,
+                )
+                await _record_report_ai_failure(prov, e)
+                break
+            if not raw_text:
+                last_failure = ("provider", "empty response")
+                saw_provider_error = True
+                if attempt < MAX_SUMMARY_ATTEMPTS:
+                    logger.debug(
+                        "AI summary attempt %d/%d with %s returned empty; retrying",
+                        attempt, MAX_SUMMARY_ATTEMPTS, prov,
+                    )
+                    continue
+                logger.warning(
+                    "AI summary from %s returned empty after %d attempts",
+                    prov, MAX_SUMMARY_ATTEMPTS,
+                )
+                break
+            # The ECHO block lives at the top of the raw response (before the
+            # tier delimiters, which _parse_tiered_summary strips), so it is
+            # checked against the raw text; the tiered prose is checked after.
+            crosscheck_failure = validate_figures_echo(raw_text, report_data)
+            tiered = _parse_tiered_summary(raw_text)
+            if crosscheck_failure is None:
+                crosscheck_failure = validate_summary_figures(tiered, report_data)
+            if crosscheck_failure is None:
                 return tiered, prov
-        except Exception as e:
-            logger.warning(f"AI summary generation failed with {prov}: {e}")
-            await _record_report_ai_failure(prov, e)
-            continue
+            # Hallucinated figures: retry the SAME provider (a bad roll, not a
+            # dead key). Deliberately NOT recorded via _record_report_ai_failure
+            # -- a wrong number must not pollute the drift-monitor signal.
+            # The failed text is logged (debug, truncated) so the next
+            # production failure is diagnosable without reproducing it: it is
+            # our own report data echoed back, never key material.
+            logger.debug(
+                "AI summary from %s failed text (attempt %d): %.2000s",
+                prov, attempt, raw_text,
+            )
+            last_failure = ("validation", crosscheck_failure)
+            last_validation_reason = crosscheck_failure
+            if attempt < MAX_SUMMARY_ATTEMPTS:
+                logger.debug(
+                    "AI summary from %s failed numeric cross-check "
+                    "(attempt %d/%d): %s; retrying",
+                    prov, attempt, MAX_SUMMARY_ATTEMPTS, crosscheck_failure,
+                )
+                continue
+            logger.warning(
+                "AI summary from %s failed numeric cross-check after %d attempts: %s",
+                prov, MAX_SUMMARY_ATTEMPTS, crosscheck_failure,
+            )
+
+    if pinned:
+        if not any_client_obtained and last_failure is None:
+            logger.info(
+                f"No AI provider available for user {user_id}, skipping summary"
+            )
+            return None, None
+        kind, info = last_failure or ("provider", "unknown failure")
+        if kind == "validation":
+            return (
+                {"_error": "validation_failed", "provider": provider, "detail": info},
+                None,
+            )
+        return (
+            {"_error": "provider_failed", "provider": provider, "detail": info},
+            None,
+        )
 
     if any_client_obtained:
+        if not saw_provider_error and last_validation_reason is not None:
+            logger.warning(
+                f"All AI providers failed numeric cross-check for user {user_id} "
+                f"(last: {last_validation_reason})"
+            )
+            return (
+                {"_error": "validation_failed", "detail": last_validation_reason},
+                None,
+            )
         logger.warning(
             f"All AI providers failed for user {user_id} "
             "(credentials found but calls errored)"
@@ -708,6 +833,8 @@ def _build_summary_prompt(data: Dict[str, Any], period_label: str) -> str:
     else:
         trade_stats = "- Total Trades: 0 (no trades closed in this period)"
 
+    verbatim_block = build_verbatim_figures_block(data)
+
     return f"""Analyze this trading report for the period: {period_label}.
 
 Report Data:
@@ -715,6 +842,7 @@ Report Data:
 - Period Start Value: ${data.get('period_start_value_usd', 0):,.2f}
 - Period Profit: ${data.get('period_profit_usd', 0):,.2f} ({data.get('period_profit_btc', 0):.8f} BTC)
 {trade_stats}
+{verbatim_block}
 {goals_section}{capital_section}{prior_section}{strategy_section}
 
 IMPORTANT: If there were zero trades in the period, do NOT mention win rate, \

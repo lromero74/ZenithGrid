@@ -158,6 +158,7 @@ class ScheduleCreate(BaseModel):
     ai_provider: Optional[str] = Field(
         None, pattern=_REPORT_AI_PROVIDER_PATTERN
     )
+    ai_provider_fallback: bool = False
     generate_ai_summary: bool = True
     goal_ids: List[int] = Field(default_factory=list)
     is_enabled: bool = True
@@ -206,6 +207,7 @@ class ScheduleUpdate(BaseModel):
     account_id: Optional[int] = None
     recipients: Optional[List[RecipientItem]] = None
     ai_provider: Optional[str] = Field(None, pattern=_REPORT_AI_PROVIDER_PATTERN)
+    ai_provider_fallback: Optional[bool] = None
     generate_ai_summary: Optional[bool] = None
     goal_ids: Optional[List[int]] = None
     is_enabled: Optional[bool] = None
@@ -345,6 +347,9 @@ def _schedule_to_dict(
         "is_enabled": schedule.is_enabled,
         "recipients": recipients,
         "ai_provider": schedule.ai_provider,
+        "ai_provider_fallback": (
+            getattr(schedule, "ai_provider_fallback", None) or False
+        ),
         "generate_ai_summary": (
             schedule.generate_ai_summary
             if schedule.generate_ai_summary is not None else True
