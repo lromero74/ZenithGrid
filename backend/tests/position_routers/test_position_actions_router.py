@@ -1060,8 +1060,8 @@ class TestUpdatePositionSettings:
         assert refreshed.strategy_config_snapshot["take_profit_percentage"] == 1.5
 
     @pytest.mark.asyncio
-    async def test_auto_resize_budget_when_max_safety_orders_changes(self, db_session):
-        """Budget should auto-resize when max_safety_orders is changed."""
+    async def test_recommend_resize_budget_when_max_safety_orders_changes(self, db_session):
+        """A deal edit changing budget math returns a recommendation and writes nothing."""
         from app.position_routers.position_actions_router import update_position_settings
         from app.schemas.position import UpdatePositionSettingsRequest
         from sqlalchemy import select
@@ -1088,19 +1088,65 @@ class TestUpdatePositionSettings:
             current_user=user,
         )
 
-        # Response should include budget resize info
-        assert "budget_resized" in result
-        assert result["budget_resized"] is True
-        assert result["new_budget"] > 0.03  # Budget should have grown
+        # Response carries the recommendation for the Apply / Keep-current prompt
+        assert "budget_recommendation" in result
+        rec = result["budget_recommendation"]
+        assert rec["old_budget"] == pytest.approx(0.03)
+        assert rec["recommended_budget"] > 0.03  # Budget should have grown
+        assert "budget_resized" not in result  # no silent writes anymore
 
-        # Verify persisted in DB
+        # The deal edit itself is saved, but max_quote_allowed is untouched
         db_result = await db_session.execute(select(Position).where(Position.id == pos.id))
         refreshed = db_result.scalars().first()
-        assert refreshed.max_quote_allowed > 0.03
+        assert refreshed.strategy_config_snapshot["max_safety_orders"] == 5
+        assert refreshed.max_quote_allowed == pytest.approx(0.03)
 
     @pytest.mark.asyncio
-    async def test_no_auto_resize_when_only_take_profit_changes(self, db_session):
-        """Budget should NOT auto-resize when only non-budget fields change."""
+    async def test_apply_resize_budget_after_recommendation_writes(self, db_session):
+        """Apply reuses POST /resize-budget and writes the recommended budget."""
+        from app.position_routers.position_actions_router import (
+            resize_position_budget,
+            update_position_settings,
+        )
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from sqlalchemy import select
+        from app.models import Position
+
+        user, account = await _create_user_with_account(db_session, email="resize_apply@example.com")
+        pos = await _create_position(
+            db_session, account, status="open",
+            strategy_config_snapshot={
+                "max_safety_orders": 2,
+                "take_profit_percentage": 1.5,
+                "base_order_btc": 0.01,
+                "safety_order_btc": 0.01,
+                "volume_scale": 1.0,
+            },
+            max_quote_allowed=0.03,
+        )
+
+        edit = await update_position_settings(
+            position_id=pos.id,
+            settings=UpdatePositionSettingsRequest(max_safety_orders=5),
+            db=db_session,
+            current_user=user,
+        )
+        recommended = edit["budget_recommendation"]["recommended_budget"]
+
+        applied = await resize_position_budget(
+            position_id=pos.id,
+            db=db_session,
+            current_user=user,
+        )
+        assert applied["new_max"] == pytest.approx(recommended)
+
+        db_result = await db_session.execute(select(Position).where(Position.id == pos.id))
+        refreshed = db_result.scalars().first()
+        assert refreshed.max_quote_allowed == pytest.approx(recommended)
+
+    @pytest.mark.asyncio
+    async def test_no_recommendation_when_only_take_profit_changes(self, db_session):
+        """Budget recommendation is absent when only non-budget fields change."""
         from app.position_routers.position_actions_router import update_position_settings
         from app.schemas.position import UpdatePositionSettingsRequest
 
@@ -1119,11 +1165,49 @@ class TestUpdatePositionSettings:
             current_user=user,
         )
 
-        assert result.get("budget_resized") is None or result.get("budget_resized") is False
+        assert "budget_recommendation" not in result
+        assert "budget_resized" not in result
 
     @pytest.mark.asyncio
-    async def test_auto_resize_reports_old_and_new_budget(self, db_session):
-        """Auto-resize response should include old and new budget for transparency."""
+    async def test_no_recommendation_when_only_grace_changes(self, db_session):
+        """Grace-only edits never prompt: grace does not count toward planned budget."""
+        from app.position_routers.position_actions_router import update_position_settings
+        from app.schemas.position import UpdatePositionSettingsRequest
+        from sqlalchemy import select
+        from app.models import Position
+
+        user, account = await _create_user_with_account(db_session, email="resize_grace@example.com")
+        pos = await _create_position(
+            db_session, account, status="open",
+            strategy_config_snapshot={
+                "max_safety_orders": 2,
+                "grace_safety_orders": 0,
+                "base_order_btc": 0.01,
+                "safety_order_btc": 0.01,
+                "volume_scale": 1.0,
+            },
+            max_quote_allowed=0.03,
+        )
+
+        settings = UpdatePositionSettingsRequest(grace_safety_orders=2)
+        result = await update_position_settings(
+            position_id=pos.id,
+            settings=settings,
+            db=db_session,
+            current_user=user,
+        )
+
+        assert "budget_recommendation" not in result
+        assert "budget_resized" not in result
+
+        db_result = await db_session.execute(select(Position).where(Position.id == pos.id))
+        refreshed = db_result.scalars().first()
+        assert refreshed.strategy_config_snapshot["grace_safety_orders"] == 2
+        assert refreshed.max_quote_allowed == pytest.approx(0.03)
+
+    @pytest.mark.asyncio
+    async def test_recommendation_reports_old_and_recommended_budget(self, db_session):
+        """Recommendation response includes old and recommended budget for transparency."""
         from app.position_routers.position_actions_router import update_position_settings
         from app.schemas.position import UpdatePositionSettingsRequest
 
@@ -1147,11 +1231,9 @@ class TestUpdatePositionSettings:
             current_user=user,
         )
 
-        assert result["budget_resized"] is True
-        assert "old_budget" in result
-        assert "new_budget" in result
-        assert result["old_budget"] == pytest.approx(0.02)
-        assert result["new_budget"] > result["old_budget"]
+        rec = result["budget_recommendation"]
+        assert rec["old_budget"] == pytest.approx(0.02)
+        assert rec["recommended_budget"] > rec["old_budget"]
 
 
 # =============================================================================

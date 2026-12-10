@@ -658,6 +658,83 @@ class TestUpdateBot:
 
     @pytest.mark.asyncio
     @patch("app.strategies.StrategyRegistry.get_strategy")
+    @patch("app.services.bot_validation_service.validate_strategy_config_bounds")
+    @patch("app.services.bot_validation_service.auto_correct_market_focus")
+    @patch("app.services.bot_validation_service.validate_quote_currency", return_value="BTC")
+    async def test_update_bot_strategy_config_leaves_open_deal_budgets_untouched(
+        self, mock_validate_quote, mock_auto_correct, mock_bounds, mock_get_strategy, db_session
+    ):
+        """Bot-config saves affect new deals only: open deals keep byte-identical budgets."""
+        from sqlalchemy import select
+        from app.bot_routers.bot_crud_router import update_bot
+        from app.bot_routers.schemas import BotUpdate
+        from app.models import Account, Position
+
+        user = _make_user(db_session, email="bot_save_budget@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        account = Account(
+            user_id=user.id, name="Budget Account", type="cex",
+            exchange="coinbase", is_active=True,
+        )
+        db_session.add(account)
+        await db_session.flush()
+        bot = await _make_bot(
+            db_session, user,
+            name="Budget Bot",
+            strategy_type="indicator_based",
+            strategy_config={
+                "quote_currency": "BTC",
+                "max_concurrent_deals": 10,
+                "max_safety_orders": 2,
+                "base_order_btc": 0.01,
+                "safety_order_btc": 0.01,
+                "volume_scale": 1.0,
+            },
+        )
+        pos = Position(
+            bot_id=bot.id,
+            account_id=account.id,
+            product_id="ETH-BTC",
+            status="open",
+            opened_at=utcnow(),
+            initial_quote_balance=1.0,
+            max_quote_allowed=0.03,
+            total_quote_spent=0.01,
+            total_base_acquired=0.5,
+            average_buy_price=0.02,
+            strategy_config_snapshot={
+                "max_safety_orders": 2,
+                "base_order_btc": 0.01,
+                "safety_order_btc": 0.01,
+                "volume_scale": 1.0,
+            },
+        )
+        db_session.add(pos)
+        await db_session.flush()
+        before_budget = pos.max_quote_allowed
+        before_snapshot = dict(pos.strategy_config_snapshot)
+
+        await update_bot(
+            bot_id=bot.id,
+            bot_update=BotUpdate(strategy_config={
+                "quote_currency": "BTC",
+                "max_concurrent_deals": 10,
+                "max_safety_orders": 5,
+                "base_order_btc": 0.01,
+                "safety_order_btc": 0.01,
+                "volume_scale": 1.0,
+            }),
+            db=db_session, current_user=user,
+        )
+
+        db_result = await db_session.execute(select(Position).where(Position.id == pos.id))
+        refreshed = db_result.scalars().first()
+        assert refreshed.max_quote_allowed == before_budget
+        assert refreshed.strategy_config_snapshot == before_snapshot
+
+    @pytest.mark.asyncio
+    @patch("app.strategies.StrategyRegistry.get_strategy")
     @patch("app.services.bot_validation_service.validate_bidirectional_budget_config", new_callable=AsyncMock)
     async def test_update_bot_derives_quote_currency_from_final_pairs(
         self, mock_bidir, mock_get_strategy, db_session

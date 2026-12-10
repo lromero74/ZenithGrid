@@ -399,28 +399,33 @@ async def update_position_settings(
         position.strategy_config_snapshot = config
         flag_modified(position, "strategy_config_snapshot")
 
-        # Auto-resize budget if a budget-affecting field changed
-        budget_changed = settings.max_safety_orders is not None
-        resize_info = {}
-        if budget_changed:
+        # Recommend (never silently write) a resized budget when a
+        # budget-math field changed. max_safety_orders is the only per-deal
+        # editable field that feeds the planned-budget math in
+        # compute_resize_budget; grace orders are deliberately excluded (grace
+        # never counts toward planned budget). The caller applies the
+        # recommendation explicitly via POST /{position_id}/resize-budget.
+        budget_math_changed = settings.max_safety_orders is not None
+        resize_info: dict = {}
+        if budget_math_changed:
             bot = None
             if position.bot_id:
                 bot_result = await db.execute(select(Bot).where(Bot.id == position.bot_id))
                 bot = bot_result.scalars().first()
 
             old_budget = position.max_quote_allowed or 0.0
-            new_budget = compute_resize_budget(position, bot)
+            recommended = compute_resize_budget(position, bot)
 
-            if new_budget > 0 and abs(old_budget - new_budget) >= 0.000000015:
-                position.max_quote_allowed = new_budget
+            if recommended > 0 and abs(old_budget - recommended) >= 0.000000015:
                 resize_info = {
-                    "budget_resized": True,
-                    "old_budget": old_budget,
-                    "new_budget": new_budget,
+                    "budget_recommendation": {
+                        "old_budget": old_budget,
+                        "recommended_budget": recommended,
+                    },
                 }
                 logger.info(
-                    f"Auto-resized position #{position_id} budget: "
-                    f"{old_budget:.8f} → {new_budget:.8f}"
+                    f"Position #{position_id} budget recommendation: "
+                    f"{old_budget:.8f} → {recommended:.8f} (awaiting Apply)"
                 )
 
         await db.commit()

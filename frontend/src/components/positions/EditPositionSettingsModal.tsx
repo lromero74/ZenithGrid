@@ -49,6 +49,14 @@ export function EditPositionSettingsModal({
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  // A deal edit that changes budget math returns a recommendation WITHOUT
+  // writing max_quote_allowed. The deal keeps its current budget until the
+  // user explicitly applies the recommendation (or keeps the current one).
+  const [pendingRecommendation, setPendingRecommendation] = useState<{
+    old_budget: number
+    recommended_budget: number
+  } | null>(null)
+  const [isApplying, setIsApplying] = useState(false)
 
   const deployedSafetyOrders = position.safety_orders_deployed ?? 0
   const showGrace = deployedSafetyOrders >= (config.max_safety_orders ?? 5) || currentGrace > 0
@@ -123,22 +131,56 @@ export function EditPositionSettingsModal({
       }
 
       const result = await positionsApi.updateSettings(position.id, request)
-      let msg = result.message
-      if (result.budget_resized) {
-        msg += ` (budget resized: ${result.old_budget?.toFixed(8)} → ${result.new_budget?.toFixed(8)})`
+      if (result.budget_recommendation) {
+        // Budget math changed: ask before writing anything.
+        setPendingRecommendation(result.budget_recommendation)
+      } else {
+        setSuccessMessage(result.message)
+        // Wait a moment to show success, then close
+        setTimeout(() => {
+          onSuccess()
+          onClose()
+        }, 1000)
       }
-      setSuccessMessage(msg)
-
-      // Wait a moment to show success, then close
-      setTimeout(() => {
-        onSuccess()
-        onClose()
-      }, 1000)
     } catch (err: unknown) {
       setError(getApiErrorMessage(err, 'Failed to update position settings'))
     } finally {
       setIsSubmitting(false)
     }
+  }
+
+  // Apply the recommended budget: reuses the resize-budget endpoint (no
+  // duplicated math). The deal edit itself was already saved.
+  const handleApplyRecommendation = async () => {
+    if (!pendingRecommendation) return
+    setIsApplying(true)
+    setError(null)
+    try {
+      const applied = await positionsApi.resizeBudget(position.id)
+      setPendingRecommendation(null)
+      setSuccessMessage(
+        `${applied.message} (${applied.old_max.toFixed(8)} → ` +
+        `${applied.new_max.toFixed(8)} ${applied.quote_currency})`
+      )
+      setTimeout(() => {
+        onSuccess()
+        onClose()
+      }, 1000)
+    } catch (err: unknown) {
+      setError(getApiErrorMessage(err, 'Failed to apply recommended budget'))
+    } finally {
+      setIsApplying(false)
+    }
+  }
+
+  // Keep the deal's current budget: nothing is written to max_quote_allowed.
+  const handleKeepCurrentBudget = () => {
+    setPendingRecommendation(null)
+    setSuccessMessage('Deal settings saved. Budget kept as-is.')
+    setTimeout(() => {
+      onSuccess()
+      onClose()
+    }, 1000)
   }
 
   return (
@@ -171,6 +213,47 @@ export function EditPositionSettingsModal({
           {successMessage && (
             <div className="bg-green-500/10 border border-green-500 rounded p-4 text-green-400 text-sm">
               {successMessage}
+            </div>
+          )}
+
+          {pendingRecommendation && (
+            <div
+              className="bg-amber-500/10 border border-amber-500 rounded p-4 text-sm"
+              data-testid="budget-recommendation"
+            >
+              <p className="text-amber-300 font-semibold">
+                This change affects the deal budget.
+              </p>
+              <p className="text-slate-300 mt-2 font-mono">
+                {pendingRecommendation.old_budget.toFixed(8)}
+                {' → '}
+                {pendingRecommendation.recommended_budget.toFixed(8)}
+              </p>
+              <p className="text-slate-400 mt-2">
+                The deal keeps its current budget until you choose.
+                Applying recalculates it to the recommended size.
+              </p>
+              <div className="flex gap-3 mt-4">
+                <button
+                  type="button"
+                  onClick={handleApplyRecommendation}
+                  disabled={isApplying}
+                  className="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-700
+                    rounded-lg font-semibold text-white transition-colors
+                    disabled:opacity-50"
+                >
+                  {isApplying ? 'Applying…' : 'Apply recommended budget'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleKeepCurrentBudget}
+                  disabled={isApplying}
+                  className="flex-1 px-4 py-2 bg-slate-700 hover:bg-slate-600
+                    rounded-lg text-white transition-colors disabled:opacity-50"
+                >
+                  Keep current budget
+                </button>
+              </div>
             </div>
           )}
 
@@ -370,7 +453,7 @@ export function EditPositionSettingsModal({
             <button
               onClick={handleSubmit}
               className="flex-1 px-4 py-2 bg-blue-600 hover:bg-blue-700 rounded-lg font-semibold transition-colors disabled:opacity-50"
-              disabled={isSubmitting || !hasChanges()}
+              disabled={isSubmitting || !hasChanges() || pendingRecommendation !== null}
             >
               {isSubmitting ? 'Saving...' : 'Save Changes'}
             </button>
