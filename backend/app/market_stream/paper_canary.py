@@ -10,7 +10,8 @@ from app.market_stream.models import is_valid_product_id
 from app.market_stream.ownership import stream_new_entry_unsupported_reason
 from app.market_stream.route_ownership import OwnershipEngine, RouteOwnershipRecord, RouteOwnershipScope
 from app.market_stream.subscriptions import BotStreamSubscription
-from app.models.trading import Account, Bot, Position
+from app.models.trading import Account, Bot
+from app.models.trading_activity import Position
 
 
 MINIMUM_PAPER_CANARY_PRODUCTS = 20

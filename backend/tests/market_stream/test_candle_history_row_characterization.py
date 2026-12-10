@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.market_stream.candle_history_store import persist_one_series, persist_series_batch
 from app.market_stream.models import ClosedCandle
-from app.models.trading import StreamCandleHistory
+from app.models.trading_activity import StreamCandleHistory
 
 BASE = 1783857600
 

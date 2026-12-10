@@ -1339,7 +1339,7 @@ class TestRebalanceStatus:
         to the BTC bucket, which is then converted to USD via BTC-USD.
         """
         import json
-        from app.models.trading import Position
+        from app.models.trading_activity import Position
 
         account = Account(
             id=13, user_id=test_user.id, name="Altcoin BTC-pair Paper",

@@ -54,7 +54,9 @@ from app.routers.order_history import router as order_history_router
 from app.routers.templates import router as templates_router
 from app.routers import admin_router  # RBAC admin management
 from app.routers import prop_guard_router
-from app.routers import reports_crud_router  # Reporting & goals (CRUD)
+from app.reports_routers import goals_router  # Reporting goals (CRUD)
+from app.reports_routers import schedules_router  # Report schedules (CRUD)
+from app.reports_routers import history_router  # Generated reports (history)
 from app.routers import reports_generation_router  # Reporting & goals (generation)
 from app.routers import transfers_router  # Deposit/withdrawal tracking
 from app.routers import friends_router  # Friends & social
@@ -358,7 +360,9 @@ app.include_router(prop_guard_router.router)  # PropGuard safety monitoring
 # /expense-categories that must match before reports_crud_router's
 # /{report_id} int-catchall (see TestReportsRouteOrdering).
 app.include_router(reports_generation_router.router)  # Reporting & goals (generation)
-app.include_router(reports_crud_router.router)  # Reporting & goals (CRUD)
+app.include_router(goals_router.router)  # Reporting goals (CRUD)
+app.include_router(schedules_router.router)  # Report schedules (CRUD)
+app.include_router(history_router.router)  # Generated reports (history)
 app.include_router(transfers_router.router)  # Deposit/withdrawal tracking
 app.include_router(display_name_router.router)  # Display name management
 app.include_router(donations_router.router)  # Donation tracking and goals

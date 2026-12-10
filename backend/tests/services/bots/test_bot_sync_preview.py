@@ -49,7 +49,7 @@ async def _make_bot(
 
 
 async def _linked_pair(db_session, email):
-    from app.bot_routers.bot_crud_router import BotLinkRequest, link_bot_to_account
+    from app.bot_routers.bot_link_router import BotLinkRequest, link_bot_to_account
 
     user = await _make_user(db_session, email)
     paper = await _make_account(db_session, user.id, "Paper", paper=True)
@@ -114,7 +114,7 @@ class TestBotSyncDiffHelper:
 class TestBotSyncPreviewEndpoint:
     @pytest.mark.asyncio
     async def test_preview_names_delta_and_leaves_db_untouched(self, db_session):
-        from app.bot_routers.bot_crud_router import bot_sync_preview
+        from app.bot_routers.bot_link_router import bot_sync_preview
 
         user, bot, target_id = await _linked_pair(db_session, "bprev_drift@example.com")
         bot.check_interval_seconds = 600
@@ -131,7 +131,7 @@ class TestBotSyncPreviewEndpoint:
 
     @pytest.mark.asyncio
     async def test_preview_identical_default_covers_siblings(self, db_session):
-        from app.bot_routers.bot_crud_router import bot_sync_preview
+        from app.bot_routers.bot_link_router import bot_sync_preview
 
         user, bot, target_id = await _linked_pair(db_session, "bprev_same@example.com")
         preview = await bot_sync_preview(
@@ -143,7 +143,7 @@ class TestBotSyncPreviewEndpoint:
 
     @pytest.mark.asyncio
     async def test_preview_unknown_target_404_and_ungrouped_400(self, db_session):
-        from app.bot_routers.bot_crud_router import bot_sync_preview
+        from app.bot_routers.bot_link_router import bot_sync_preview
 
         user, bot, _ = await _linked_pair(db_session, "bprev_404@example.com")
         with pytest.raises(HTTPException) as exc404:
@@ -160,7 +160,7 @@ class TestBotSyncPreviewEndpoint:
 
     @pytest.mark.asyncio
     async def test_preview_items_scope_400(self, db_session):
-        from app.bot_routers.bot_crud_router import bot_sync_preview
+        from app.bot_routers.bot_link_router import bot_sync_preview
 
         user, bot, _ = await _linked_pair(db_session, "bprev_items@example.com")
         with pytest.raises(HTTPException) as exc:
@@ -172,7 +172,7 @@ class TestBotSyncPreviewEndpoint:
 class TestBotSyncScope:
     @pytest.mark.asyncio
     async def test_definition_scope_syncs_config(self, db_session):
-        from app.bot_routers.bot_crud_router import BotSyncRequest, sync_bot_to_linked
+        from app.bot_routers.bot_link_router import BotSyncRequest, sync_bot_to_linked
 
         user, bot, target_id = await _linked_pair(db_session, "bscope_def@example.com")
         bot.check_interval_seconds = 600
@@ -187,7 +187,7 @@ class TestBotSyncScope:
 
     @pytest.mark.asyncio
     async def test_items_scope_sync_rejected(self, db_session):
-        from app.bot_routers.bot_crud_router import BotSyncRequest
+        from app.bot_routers.bot_link_router import BotSyncRequest
 
         user, bot, _ = await _linked_pair(db_session, "bscope_items@example.com")
         body = BotSyncRequest(scope="items")

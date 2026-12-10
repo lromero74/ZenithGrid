@@ -1014,7 +1014,8 @@ CREATE TABLE reporting.expense_items (
     savings_is_recurring boolean DEFAULT false NOT NULL,
     savings_recurrence_months integer,
     assumed_growth_rate_pct double precision,
-    savings_current_balance double precision DEFAULT 0.0 NOT NULL
+    savings_current_balance double precision DEFAULT 0.0 NOT NULL,
+    link_group_id character varying(64)
 );
 
 
@@ -1213,7 +1214,8 @@ CREATE TABLE reporting.report_goals (
     expense_sort_mode character varying,
     chart_horizon character varying,
     show_minimap boolean,
-    minimap_threshold_days integer
+    minimap_threshold_days integer,
+    link_group_id character varying(64)
 );
 
 
@@ -1298,7 +1300,8 @@ CREATE TABLE reporting.report_schedules (
     chart_lookahead_multiplier double precision,
     show_minimap boolean,
     retention_count integer,
-    retention_days integer
+    retention_days integer,
+    link_group_id character varying(64)
 );
 
 
@@ -2564,7 +2567,8 @@ CREATE TABLE trading.bots (
     soft_ceiling_dynamic_max integer,
     dynamic_ceiling_recomputed_at timestamp without time zone,
     webhook_token character varying,
-    seasonality_paused boolean DEFAULT false NOT NULL
+    seasonality_paused boolean DEFAULT false NOT NULL,
+    link_group_id character varying(64)
 );
 
 

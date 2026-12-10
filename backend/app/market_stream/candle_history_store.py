@@ -22,7 +22,7 @@ from typing import Any
 from sqlalchemy import and_, case, delete, desc, func, select, text, tuple_
 
 from app.market_stream.models import ClosedCandle, is_valid_product_id
-from app.models.trading import StreamCandleHistory
+from app.models.trading_activity import StreamCandleHistory
 from app.utils.candle_utils import TIMEFRAME_MAP
 
 logger = logging.getLogger(__name__)

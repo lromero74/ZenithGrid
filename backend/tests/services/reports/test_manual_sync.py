@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app.models import Account, ReportGoal, ReportSchedule, User
-from app.routers.reports_crud_router import (
+from app.reports_routers._shared import (
     GoalCopyRequest,
     GoalCreate,
     GoalSyncRequest,
@@ -13,19 +13,23 @@ from app.routers.reports_crud_router import (
     ScheduleCopyRequest,
     ScheduleCreate,
     ScheduleSyncRequest,
+)
+from app.reports_routers.goals_router import (
     copy_goal_to_account,
-    copy_schedule_to_account,
     create_goal,
-    create_schedule,
     link_goal_to_account,
     list_goals,
-    list_schedules,
     sync_goal_to_linked,
-    sync_schedule_to_linked,
     update_goal,
+)
+from app.reports_routers.schedules_router import (
+    copy_schedule_to_account,
+    create_schedule,
+    list_schedules,
+    sync_schedule_to_linked,
     update_schedule,
 )
-from app.routers.reports_crud_router import ScheduleUpdate
+from app.reports_routers._shared import ScheduleUpdate
 
 
 async def _seed(db, email: str):

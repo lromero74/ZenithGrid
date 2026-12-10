@@ -21,7 +21,7 @@ from app.market_stream.candle_history_store import (
 )
 from app.market_stream.models import ClosedCandle
 from app.market_stream.pipeline import StreamCandlePipeline
-from app.models.trading import StreamCandleHistory
+from app.models.trading_activity import StreamCandleHistory
 from app.market_stream.warmup import WarmupProgressTracker
 from app.utils.candle_utils import TIMEFRAME_MAP
 

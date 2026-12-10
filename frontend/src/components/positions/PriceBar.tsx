@@ -411,15 +411,18 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
   // entry (shorts mirrored: cover breakeven strictly below entry) split the
   // fill. Entry -> breakeven renders AMBER (fee coverage: gains here only
   // cover fees); green starts at breakeven, red on the loss side as today.
-  // Everything else (unmeasurable breakeven, the fx canvas path) renders
-  // today's single fill with identical geometry.
+  // Under fx the amber leg stays a DOM element (the canvas starts at
+  // breakeven); everything else renders today's single fill identically.
   const isShortBand = priceData.direction !== 'long'
-  const showFeeBand = !fxActive
-    && priceData.breakevenPosition != null
+  // Measurable fee band, independent of fx: longs with breakeven strictly
+  // above entry (shorts mirrored below it). The fx canvas span starts at
+  // breakeven, so under fx the amber stretch stays a DOM element underneath.
+  const feeBandActive = priceData.breakevenPosition != null
     && priceData.breakevenPrice != null
     && (isShortBand
       ? priceData.breakevenPrice < priceData.entryPrice
       : priceData.breakevenPrice > priceData.entryPrice)
+  const showFeeBand = !fxActive && feeBandActive
   // Net zone of the current price while the band is active: profit only past
   // breakeven (above for longs, below for shorts), loss only past entry on
   // the wrong side, fee-coverage in between. Null keeps the sign decisions
@@ -433,7 +436,7 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
   // Hover text for the amber fee-coverage stretch: what the zone is plus
   // how much of the price line it spans, in the market (quote) currency via
   // the existing formatPrice + this pair's quote, with the % width too.
-  const feeZoneTitle = showFeeBand
+  const feeZoneTitle = feeBandActive
     ? (() => {
       const bePrice = priceData.breakevenPrice as number
       const width = Math.abs(bePrice - priceData.entryPrice)
@@ -453,6 +456,29 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
     const base = 'absolute h-full rounded-full'
     const glowClass = !fxActive && takeProfitPrimed && priceData.isProfit ? ' primed-glow' : ''
     if (!showFeeBand) {
+      // Fire active over a measurable fee band: keep the amber fee stretch
+      // as a DOM element (same span as the classic fee leg — the canvas
+      // starts at breakeven so it paints only the earned part above it).
+      // The loss side falls through to today's single fill, unchanged.
+      if (fxActive && feeBandActive) {
+        const be = priceData.breakevenPosition as number
+        if (!isShortBand && priceData.currentPosition > priceData.entryPosition) {
+          return [{
+            key: 'fill-fee',
+            className: `${base} bg-amber-500`,
+            style: segStyle(priceData.entryPosition, Math.min(priceData.currentPosition, be)),
+            title: feeZoneTitle,
+          }]
+        }
+        if (isShortBand && priceData.currentPosition < priceData.entryPosition) {
+          return [{
+            key: 'fill-fee',
+            className: `${base} bg-amber-500`,
+            style: segStyle(Math.max(priceData.currentPosition, be), priceData.entryPosition),
+            title: feeZoneTitle,
+          }]
+        }
+      }
       return [{
         key: 'fill',
         className: `${base} ${fxActive ? 'bg-transparent' : priceData.isProfit ? 'bg-green-500' : 'bg-red-500'}${glowClass}`,

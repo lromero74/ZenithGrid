@@ -36,7 +36,7 @@ from app.market_stream.candle_history_store import (
 )
 from app.market_stream.models import ClosedCandle
 from app.models import Base
-from app.models.trading import StreamCandleHistory
+from app.models.trading_activity import StreamCandleHistory
 
 
 BASE_START = 1783857600  # aligned to every supported timeframe

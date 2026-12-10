@@ -7,7 +7,7 @@ Respects seasonality restrictions when enabled.
 
 import asyncio
 from app.utils.timeutil import utcnow
-from app.bot_routers._shared import bot_write_filter
+from app.services.bots.bot_access import bot_write_filter
 import logging
 from datetime import timedelta
 
