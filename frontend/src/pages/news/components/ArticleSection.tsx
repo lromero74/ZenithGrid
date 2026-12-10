@@ -40,6 +40,7 @@ interface ArticleSectionProps {
   pageSize: number
   markSeen: (contentType: 'article' | 'video', id: number, seen: boolean) => void
   findArticle: (articleUrl: string, addPulse?: boolean) => void
+  resetFilters: () => void
 }
 
 export function ArticleSection({
@@ -61,6 +62,7 @@ export function ArticleSection({
   pageSize,
   markSeen,
   findArticle,
+  resetFilters,
 }: ArticleSectionProps) {
   const {
     openArticle,
@@ -266,6 +268,14 @@ export function ArticleSection({
             {category}
           </button>
         ))}
+        <button
+          onClick={resetFilters}
+          className={`px-3 py-1.5 rounded-lg text-sm transition-colors border ${
+            'bg-slate-700/50 text-slate-400 hover:bg-slate-700 border-transparent'
+          }`}
+        >
+          Reset filters
+        </button>
       </div>
 
       {/* Source filter (multi-select) */}

@@ -43,6 +43,7 @@ export interface UseNewsFilterStateReturn {
   setSeenVideoFilter: (filter: SeenFilter) => void
   fullArticlesOnly: boolean
   setFullArticlesOnly: (value: boolean) => void
+  resetFilters: () => void
   currentPage: number
   setCurrentPage: (page: number | ((prev: number) => number)) => void
   videoPage: number
@@ -50,6 +51,19 @@ export interface UseNewsFilterStateReturn {
 }
 
 const STORAGE_KEY = 'zenith-news-filters'
+
+const validCategoryIds = new Set<string>(NEWS_CATEGORIES)
+
+// Drop saved category IDs that no longer exist in NEWS_CATEGORIES
+// (renames leave ghost names behind). Returns null when nothing valid
+// remains so the caller falls back to the all-selected default.
+function sanitizeSavedCategories(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null
+  const kept = value.filter(
+    (c): c is string => typeof c === 'string' && validCategoryIds.has(c),
+  )
+  return kept.length > 0 ? kept : null
+}
 
 function loadSavedFilters() {
   try {
@@ -77,7 +91,7 @@ export const useNewsFilterState = (): UseNewsFilterStateReturn => {
     () => saved?.sourceSelectAll ?? (saved?.selectedSources?.length ? false : true)
   )
   const [selectedCategories, setSelectedCategories] = useState<Set<string>>(
-    () => new Set(saved?.selectedCategories?.length ? saved.selectedCategories : NEWS_CATEGORIES)
+    () => new Set(sanitizeSavedCategories(saved?.selectedCategories) ?? NEWS_CATEGORIES)
   )
   const [selectedVideoSources, setSelectedVideoSources] = useState<Set<string>>(
     () => new Set(saved?.selectedVideoSources?.length ? saved.selectedVideoSources : [])
@@ -86,7 +100,7 @@ export const useNewsFilterState = (): UseNewsFilterStateReturn => {
     () => saved?.videoSourceSelectAll ?? (saved?.selectedVideoSources?.length ? false : true)
   )
   const [selectedVideoCategories, setSelectedVideoCategories] = useState<Set<string>>(
-    () => new Set(saved?.selectedVideoCategories?.length ? saved.selectedVideoCategories : NEWS_CATEGORIES)
+    () => new Set(sanitizeSavedCategories(saved?.selectedVideoCategories) ?? NEWS_CATEGORIES)
   )
   const [currentPage, setCurrentPage] = useState(saved?.currentPage ?? 1)
   const [videoPage, setVideoPage] = useState(saved?.videoPage ?? 1)
@@ -194,6 +208,26 @@ export const useNewsFilterState = (): UseNewsFilterStateReturn => {
     setVideoPage(1)
   }, [])
 
+  // Restore every filter to its default in one click and drop the saved
+  // blob, so the defaults stick on reload. The persist effect re-saves the
+  // fresh defaults right after the removal.
+  const resetFilters = useCallback(() => {
+    try {
+      localStorage.removeItem(STORAGE_KEY)
+    } catch { /* ignore quota errors */ }
+    setSelectedSources(new Set<string>())
+    setSourceSelectAll(true)
+    setSelectedCategories(new Set(NEWS_CATEGORIES))
+    setSelectedVideoSources(new Set<string>())
+    setVideoSourceSelectAll(true)
+    setSelectedVideoCategories(new Set(NEWS_CATEGORIES))
+    setSeenFilter('all')
+    setSeenVideoFilter('all')
+    setFullArticlesOnly(false)
+    setCurrentPage(1)
+    setVideoPage(1)
+  }, [])
+
   return {
     selectedSources,
     sourceSelectAll,
@@ -221,6 +255,7 @@ export const useNewsFilterState = (): UseNewsFilterStateReturn => {
     setSeenVideoFilter,
     fullArticlesOnly,
     setFullArticlesOnly,
+    resetFilters,
     currentPage,
     setCurrentPage,
     videoPage,

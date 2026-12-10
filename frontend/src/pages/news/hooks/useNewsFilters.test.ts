@@ -80,6 +80,7 @@ function makeProps(overrides: Partial<Parameters<typeof useNewsFilters>[0]> = {}
     setVideoSourceSelectAll: vi.fn(),
     selectedVideoSources: new Set<string>(),
     setSelectedVideoSources: vi.fn(),
+    selectedCategories: new Set(NEWS_CATEGORIES),
     selectedVideoCategories: new Set(NEWS_CATEGORIES),
     seenVideoFilter: 'all' as const,
     ...overrides,
@@ -160,6 +161,81 @@ describe('useNewsFilters video pagination', () => {
 
     expect(result.current.paginatedVideos.length).toBe(10)
     expect(result.current.videoTotalPages).toBe(3)
+  })
+})
+
+describe('useNewsFilters stale saved selection self-heal', () => {
+  const staleNewsData: NewsResponse = {
+    ...makeNewsData(4),
+    sources: [
+      { id: 'crypto-src', name: 'Crypto Src', website: 'https://c.com', category: 'CryptoCurrency' },
+      { id: 'finance-src', name: 'Finance Src', website: 'https://f.com', category: 'Finance' },
+    ],
+  }
+  const staleVideoData: VideoResponse = {
+    ...makeVideoData(4),
+    sources: [
+      {
+        id: 'crypto-chan',
+        name: 'Crypto Chan',
+        website: 'https://youtube.com/c',
+        description: 'C',
+        category: 'CryptoCurrency',
+      },
+      {
+        id: 'tech-chan',
+        name: 'Tech Chan',
+        website: 'https://youtube.com/t',
+        description: 'T',
+        category: 'Technology',
+      },
+    ],
+  }
+
+  test('drops article sources whose category is not selected', () => {
+    const setSelectedSources = vi.fn()
+    renderHook(() => useNewsFilters(makeProps({
+      newsData: staleNewsData,
+      sourceSelectAll: false,
+      selectedSources: new Set(['crypto-src', 'finance-src']),
+      selectedCategories: new Set(['Finance']),
+      setSelectedSources,
+    })))
+
+    expect(setSelectedSources).toHaveBeenCalledWith(new Set(['finance-src']))
+  })
+
+  test('drops video sources whose category is not selected', () => {
+    const setSelectedVideoSources = vi.fn()
+    renderHook(() => useNewsFilters(makeProps({
+      videoData: staleVideoData,
+      videoSourceSelectAll: false,
+      selectedVideoSources: new Set(['crypto-chan', 'tech-chan']),
+      selectedVideoCategories: new Set(['Technology']),
+      setSelectedVideoSources,
+    })))
+
+    expect(setSelectedVideoSources).toHaveBeenCalledWith(new Set(['tech-chan']))
+  })
+
+  test('consistent state causes no setter call', () => {
+    const setSelectedSources = vi.fn()
+    const setSelectedVideoSources = vi.fn()
+    renderHook(() => useNewsFilters(makeProps({
+      newsData: staleNewsData,
+      sourceSelectAll: false,
+      selectedSources: new Set(['finance-src']),
+      selectedCategories: new Set(['Finance']),
+      videoData: staleVideoData,
+      videoSourceSelectAll: false,
+      selectedVideoSources: new Set(['tech-chan']),
+      selectedVideoCategories: new Set(['Technology']),
+      setSelectedSources,
+      setSelectedVideoSources,
+    })))
+
+    expect(setSelectedSources).not.toHaveBeenCalled()
+    expect(setSelectedVideoSources).not.toHaveBeenCalled()
   })
 })
 
