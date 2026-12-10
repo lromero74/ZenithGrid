@@ -83,6 +83,16 @@ GOAL_SYNC_FIELDS = (
     "minimap_threshold_days",
 )
 
+EXPENSES_DERIVED_FIELDS = ("target_value",)
+"""Goal fields derived by recalculation, never a user setting.
+
+For target_type == 'expenses', target_value is recomputed by
+recalculate_goal_target() from the goal's active items — linked expenses
+goals holding values from different recalc times must not show drift on
+it, and sync must not copy the stale value (recalc runs after sync
+instead). Balance/profit/income goals keep syncing target_value normally.
+"""
+
 ITEM_SYNC_FIELDS = (
     "category", "name", "amount", "frequency", "frequency_n",
     "frequency_anchor", "due_day", "due_month", "login_url",
@@ -109,9 +119,21 @@ def _normalize_recipient_key(raw) -> tuple:
     return (str(raw), "dark")
 
 
+def goal_compare_fields(a: ReportGoal, b: ReportGoal) -> tuple:
+    """Field list for goal drift compare and sync preview diffs.
+
+    Skips EXPENSES_DERIVED_FIELDS only when BOTH goals are expenses-type
+    (a stale recalc time is not drift). Mixed-type pairs compare every
+    field: the type change itself is drift.
+    """
+    if a.target_type == "expenses" and b.target_type == "expenses":
+        return tuple(f for f in GOAL_SYNC_FIELDS if f not in EXPENSES_DERIVED_FIELDS)
+    return GOAL_SYNC_FIELDS
+
+
 def compare_goal_fields(a: ReportGoal, b: ReportGoal) -> bool:
     """Pure compare of the synced goal definition (ignores per-account state)."""
-    return all(getattr(a, f) == getattr(b, f) for f in GOAL_SYNC_FIELDS)
+    return all(getattr(a, f) == getattr(b, f) for f in goal_compare_fields(a, b))
 
 
 def _item_config_key(item: ExpenseItem) -> tuple:
@@ -522,8 +544,11 @@ async def sync_linked_goal_update(
         siblings = [s for s in siblings if s.id in wanted]
     if scope in ("all", "definition"):
         now = utcnow()
+        skip_derived = source_goal.target_type == "expenses"
         for sib in siblings:
             for f in GOAL_SYNC_FIELDS:
+                if skip_derived and f in EXPENSES_DERIVED_FIELDS:
+                    continue
                 setattr(sib, f, getattr(source_goal, f))
             sib.updated_at = now
             if sib.target_type == "expenses":
@@ -842,7 +867,7 @@ async def goals_in_sync_map(
 ) -> Dict[int, bool]:
     """Map each goal ID to whether it matches every linked sibling.
 
-    Compares the synced definition (GOAL_SYNC_FIELDS) and the full expense
+    Compares the synced definition (goal_compare_fields) and the full expense
     item set, ignoring per-account state. Ungrouped goals are trivially in
     sync. Siblings and their items are batch-loaded (two queries total, no
     N+1), and — like every other query here — scoped to the same owner via
@@ -980,8 +1005,8 @@ def goal_sync_diff(
 ) -> Dict[str, Any]:
     """Pure preview of what ``sync_linked_goal_update(source -> sibling)`` would change.
 
-    Compares exactly the field lists that sync copies (GOAL_SYNC_FIELDS for
-    the definition, ITEM_SYNC_FIELDS for items matched by link_group_id —
+    Compares exactly the field lists that sync copies (goal_compare_fields
+    for the definition, ITEM_SYNC_FIELDS for items matched by link_group_id —
     never a second allowlist). Source items with no group yet are reported
     as added: sync groups and propagates them. Sibling local-only items are
     ignored, mirroring sync, which leaves them alone. Scope narrows the
@@ -996,7 +1021,7 @@ def goal_sync_diff(
     removed_items: List[Dict[str, Any]] = []
     changed_items: List[Dict[str, Any]] = []
     if scope in ("all", "definition"):
-        for f in GOAL_SYNC_FIELDS:
+        for f in goal_compare_fields(source_goal, sibling_goal):
             new, old = getattr(source_goal, f), getattr(sibling_goal, f)
             if old != new:
                 field_diffs.append({"field": f, "source": json_safe(new), "target": json_safe(old)})
