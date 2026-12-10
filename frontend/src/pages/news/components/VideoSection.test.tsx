@@ -48,10 +48,11 @@ const videoData: VideoResponse = {
   total_items: 1,
 }
 
-function renderSection() {
+function renderSection(resetFilters = vi.fn()) {
   return render(
     <VideoSection
       videoData={videoData}
+      resetFilters={resetFilters}
       filteredVideos={[video]}
       paginatedVideos={[video]}
       selectedVideoCategories={new Set(['Finance'])}
@@ -156,6 +157,7 @@ describe('VideoSection category narrows channel pills', () => {
         pageSize={50}
         markSeen={vi.fn()}
         findVideo={vi.fn()}
+        resetFilters={vi.fn()}
       />,
     )
   }
@@ -191,3 +193,14 @@ describe('VideoSection category narrows channel pills', () => {
   })
 })
 
+describe('VideoSection reset filters', () => {
+  test('Reset filters button restores defaults in one click', async () => {
+    const user = userEvent.setup()
+    const resetFilters = vi.fn()
+    renderSection(resetFilters)
+
+    await user.click(screen.getByRole('button', { name: 'Reset filters' }))
+
+    expect(resetFilters).toHaveBeenCalledTimes(1)
+  })
+})

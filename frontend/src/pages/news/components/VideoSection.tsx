@@ -39,6 +39,7 @@ interface VideoSectionProps {
   pageSize: number
   markSeen: (contentType: 'article' | 'video', id: number, seen: boolean) => void
   findVideo: (videoId: string, addPulse?: boolean) => void
+  resetFilters: () => void
 }
 
 export function VideoSection({
@@ -59,6 +60,7 @@ export function VideoSection({
   pageSize,
   markSeen,
   findVideo,
+  resetFilters,
 }: VideoSectionProps) {
   const { startPlaylist, isPlaying: isPlaylistPlaying, currentIndex: playlistIndex, playlist, currentVideo } = useVideoPlayer()
 
@@ -131,6 +133,14 @@ export function VideoSection({
             {category}
           </button>
         ))}
+        <button
+          onClick={resetFilters}
+          className={`px-3 py-1.5 rounded-lg text-sm transition-colors border ${
+            'bg-slate-700/50 text-slate-400 hover:bg-slate-700 border-transparent'
+          }`}
+        >
+          Reset filters
+        </button>
       </div>
 
       {/* Video source filter (multi-select) */}

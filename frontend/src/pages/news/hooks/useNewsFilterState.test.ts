@@ -349,3 +349,85 @@ describe('useNewsFilterState localStorage persistence', () => {
     expect(result.current.seenFilter).toBe('all')
   })
 })
+
+describe('useNewsFilterState stale saved category self-heal', () => {
+  test('loader drops a ghost category while keeping valid ones', () => {
+    localStorage.setItem('zenith-news-filters', JSON.stringify({
+      selectedCategories: ['CryptoCurrency', 'GhostCategory'],
+      selectedVideoCategories: ['Finance', 'RenamedCategory'],
+    }))
+
+    const { result } = renderHook(() => useNewsFilterState())
+
+    expect(result.current.selectedCategories).toEqual(new Set(['CryptoCurrency']))
+    expect(result.current.selectedVideoCategories).toEqual(new Set(['Finance']))
+  })
+
+  test('ghost-only saved categories fall back to all-selected', () => {
+    localStorage.setItem('zenith-news-filters', JSON.stringify({
+      selectedCategories: ['GhostCategory'],
+      selectedVideoCategories: ['AnotherGhost'],
+    }))
+
+    const { result } = renderHook(() => useNewsFilterState())
+
+    expect(result.current.selectedCategories).toEqual(new Set(NEWS_CATEGORIES))
+    expect(result.current.selectedVideoCategories).toEqual(new Set(NEWS_CATEGORIES))
+    expect(result.current.allCategoriesSelected).toBe(true)
+    expect(result.current.allVideoCategoriesSelected).toBe(true)
+  })
+})
+
+describe('useNewsFilterState resetFilters', () => {
+  test('reset from a dirty state restores every default', () => {
+    localStorage.setItem('zenith-news-filters', JSON.stringify({
+      selectedSources: ['coindesk'],
+      sourceSelectAll: false,
+      selectedCategories: ['CryptoCurrency'],
+      selectedVideoSources: ['coin-bureau'],
+      videoSourceSelectAll: false,
+      selectedVideoCategories: ['Finance'],
+      currentPage: 5,
+      videoPage: 4,
+      seenFilter: 'unseen',
+      seenVideoFilter: 'seen',
+      fullArticlesOnly: true,
+    }))
+    const { result } = renderHook(() => useNewsFilterState())
+    expect(result.current.selectedCategories.has('Finance')).toBe(false)
+
+    act(() => { result.current.resetFilters() })
+
+    expect(result.current.selectedCategories).toEqual(new Set(NEWS_CATEGORIES))
+    expect(result.current.allCategoriesSelected).toBe(true)
+    expect(result.current.selectedVideoCategories).toEqual(new Set(NEWS_CATEGORIES))
+    expect(result.current.allVideoCategoriesSelected).toBe(true)
+    expect(result.current.allSourcesSelected).toBe(true)
+    expect(result.current.selectedSources.size).toBe(0)
+    expect(result.current.allVideoSourcesSelected).toBe(true)
+    expect(result.current.selectedVideoSources.size).toBe(0)
+    expect(result.current.currentPage).toBe(1)
+    expect(result.current.videoPage).toBe(1)
+    expect(result.current.seenFilter).toBe('all')
+    expect(result.current.seenVideoFilter).toBe('all')
+    expect(result.current.fullArticlesOnly).toBe(false)
+  })
+
+  test('reset removes the saved blob so defaults stick on reload', () => {
+    localStorage.setItem('zenith-news-filters', JSON.stringify({
+      selectedCategories: ['CryptoCurrency'],
+      seenFilter: 'unseen',
+    }))
+    const removeSpy = vi.spyOn(Storage.prototype, 'removeItem')
+    const { result, unmount } = renderHook(() => useNewsFilterState())
+
+    act(() => { result.current.resetFilters() })
+
+    expect(removeSpy).toHaveBeenCalledWith('zenith-news-filters')
+    unmount()
+
+    const { result: fresh } = renderHook(() => useNewsFilterState())
+    expect(fresh.current.allCategoriesSelected).toBe(true)
+    expect(fresh.current.seenFilter).toBe('all')
+  })
+})

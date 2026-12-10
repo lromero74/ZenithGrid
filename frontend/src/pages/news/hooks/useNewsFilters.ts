@@ -24,6 +24,7 @@ import {
   filterBySeen,
   paginateItems,
   calculateTotalPages,
+  pruneSelectedSourcesForCategories,
   shouldResetPage,
 } from '../helpers'
 
@@ -47,6 +48,7 @@ interface UseNewsFiltersProps {
   sourceSelectAll: boolean
   setSourceSelectAll: (value: boolean) => void
   setSelectedSources: (sources: Set<string>) => void
+  selectedCategories: Set<string>
   videoSourceSelectAll: boolean
   setVideoSourceSelectAll: (value: boolean) => void
   selectedVideoSources: Set<string>
@@ -67,6 +69,7 @@ export const useNewsFilters = ({
   sourceSelectAll,
   setSourceSelectAll,
   setSelectedSources,
+  selectedCategories,
   videoSourceSelectAll,
   setVideoSourceSelectAll,
   selectedVideoSources,
@@ -127,6 +130,31 @@ export const useNewsFilters = ({
     () => paginateItems(filteredVideos, videoPage, pageSize),
     [filteredVideos, videoPage, pageSize]
   )
+
+  // Self-heal stale persisted selections once the source lists arrive:
+  // drop selected sources whose category is no longer selected. An empty
+  // category set means "all", so the prune helper keeps everything. Each
+  // setter only fires when something was actually dropped, so there is no
+  // render loop and no extra fetch churn. Never auto-selects anything.
+  useEffect(() => {
+    if (!newsData || sourceSelectAll) return
+    const pruned = pruneSelectedSourcesForCategories(
+      selectedSources, selectedCategories, newsData.sources,
+    )
+    if (pruned.size !== selectedSources.size) setSelectedSources(pruned)
+  }, [newsData, sourceSelectAll, selectedSources, selectedCategories,
+    setSelectedSources])
+
+  useEffect(() => {
+    if (!videoData || videoSourceSelectAll) return
+    const pruned = pruneSelectedSourcesForCategories(
+      selectedVideoSources, selectedVideoCategories, videoData.sources,
+    )
+    if (pruned.size !== selectedVideoSources.size) {
+      setSelectedVideoSources(pruned)
+    }
+  }, [videoData, videoSourceSelectAll, selectedVideoSources,
+    selectedVideoCategories, setSelectedVideoSources])
 
   // Articles are paginated server-side — if a filter change leaves fewer
   // pages than where the user was parked, snap back to page 1.

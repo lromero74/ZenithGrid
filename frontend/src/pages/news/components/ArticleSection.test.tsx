@@ -45,10 +45,11 @@ const newsData: NewsResponse = {
   total_pages: 1,
 }
 
-function renderSection() {
+function renderSection(resetFilters = vi.fn()) {
   return render(
     <ArticleSection
       newsData={newsData}
+      resetFilters={resetFilters}
       paginatedNews={[article]}
       selectedCategories={new Set(['CryptoCurrency'])}
       toggleCategory={vi.fn()}
@@ -131,6 +132,7 @@ describe('ArticleSection empty-selection parity', () => {
         pageSize={50}
         markSeen={vi.fn()}
         findArticle={vi.fn()}
+        resetFilters={vi.fn()}
       />,
     )
   }
@@ -196,6 +198,7 @@ describe('ArticleSection category narrows source pills', () => {
         pageSize={50}
         markSeen={vi.fn()}
         findArticle={vi.fn()}
+        resetFilters={vi.fn()}
       />,
     )
   }
@@ -241,3 +244,14 @@ describe('ArticleSection category narrows source pills', () => {
   })
 })
 
+describe('ArticleSection reset filters', () => {
+  test('Reset filters button restores defaults in one click', async () => {
+    const user = userEvent.setup()
+    const resetFilters = vi.fn()
+    renderSection(resetFilters)
+
+    await user.click(screen.getByRole('button', { name: 'Reset filters' }))
+
+    expect(resetFilters).toHaveBeenCalledTimes(1)
+  })
+})

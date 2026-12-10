@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.69.5] - 2026-12-10
+
+### Fixed
+- News and Videos filters are now self-healing: saved selections from before the cascade fix get scrubbed on load (unknown categories dropped, everything else kept), and any leftover sources whose category isn't selected are quietly dropped once fresh data arrives. No more stuck states, no console commands needed.
+- Added a "Reset filters" button next to the category pills (articles and videos) that restores all defaults in one click and clears the saved state so it sticks.
+
 ## [v3.69.4] - 2026-12-10
 
 ### Fixed

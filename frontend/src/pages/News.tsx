@@ -79,7 +79,7 @@ export default function News() {
     toggleAllVideoSources, allVideoSourcesSelected,
     selectedVideoCategories, toggleVideoCategory, toggleAllVideoCategories, allVideoCategoriesSelected,
     seenFilter, setSeenFilter, seenVideoFilter, setSeenVideoFilter,
-    fullArticlesOnly, setFullArticlesOnly,
+    fullArticlesOnly, setFullArticlesOnly, resetFilters,
     currentPage, setCurrentPage, videoPage, setVideoPage,
   } = filterState
 
@@ -138,6 +138,7 @@ export default function News() {
     newsData, videoData, pageSize: PAGE_SIZE,
     currentPage, setCurrentPage, videoPage, setVideoPage,
     selectedSources, sourceSelectAll, setSourceSelectAll, setSelectedSources,
+    selectedCategories,
     videoSourceSelectAll, setVideoSourceSelectAll, setSelectedVideoSources, selectedVideoSources,
     selectedVideoCategories, seenVideoFilter,
   })
@@ -405,6 +406,7 @@ export default function News() {
               pageSize={PAGE_SIZE}
               markSeen={markSeen}
               findArticle={findArticle}
+              resetFilters={resetFilters}
             />
           )}
 
@@ -428,6 +430,7 @@ export default function News() {
               pageSize={PAGE_SIZE}
               markSeen={markSeen}
               findVideo={findVideo}
+              resetFilters={resetFilters}
             />
           )}
 
