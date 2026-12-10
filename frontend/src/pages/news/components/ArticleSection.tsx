@@ -25,7 +25,7 @@ interface ArticleSectionProps {
   newsData: NewsResponse | undefined
   paginatedNews: NewsItem[]
   selectedCategories: Set<string>
-  toggleCategory: (category: string) => void
+  toggleCategory: (category: string, sources?: NewsResponse['sources']) => void
   toggleAllCategories: () => void
   allCategoriesSelected: boolean
   selectedSources: Set<string>
@@ -256,7 +256,7 @@ export function ArticleSection({
         {NEWS_CATEGORIES.map((category) => (
           <button
             key={category}
-            onClick={() => toggleCategory(category)}
+            onClick={() => toggleCategory(category, newsData?.sources)}
             className={`px-3 py-1.5 rounded-lg text-sm transition-colors border ${
               selectedCategories.has(category)
                 ? CATEGORY_COLORS[category]

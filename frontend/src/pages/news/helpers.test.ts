@@ -8,6 +8,7 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   filterSourcesByCategories,
+  pruneSelectedSourcesForCategories,
   filterVideosBySource,
   filterVideosByCategory,
   paginateItems,
@@ -75,6 +76,60 @@ describe('filterSourcesByCategories', () => {
     const withUnknown = [...sources, { id: 'mystery' }]
     const visible = filterSourcesByCategories(withUnknown, new Set(['Finance']), false)
     expect(visible.map((s) => s.id)).toEqual(['ft'])
+  })
+})
+
+describe('pruneSelectedSourcesForCategories', () => {
+  const sources = [
+    { id: 'bitcoin-magazine', category: 'CryptoCurrency' },
+    { id: 'coindesk', category: 'CryptoCurrency' },
+    { id: 'ft', category: 'Finance' },
+  ]
+
+  test('keeps every selection when the category set is empty (empty = all)', () => {
+    const selected = new Set(['bitcoin-magazine', 'ft'])
+    const pruned = pruneSelectedSourcesForCategories(selected, new Set(), sources)
+    expect(pruned).toEqual(new Set(['bitcoin-magazine', 'ft']))
+  })
+
+  test('keeps an empty selection untouched', () => {
+    const pruned = pruneSelectedSourcesForCategories(
+      new Set(), new Set(['Finance']), sources,
+    )
+    expect(pruned.size).toBe(0)
+  })
+
+  test('drops sources whose category left the set and keeps the rest', () => {
+    const pruned = pruneSelectedSourcesForCategories(
+      new Set(['bitcoin-magazine', 'coindesk', 'ft']),
+      new Set(['Finance']),
+      sources,
+    )
+    expect(pruned).toEqual(new Set(['ft']))
+  })
+
+  test('drops selected sources with no category once narrowed, like the pills', () => {
+    const pruned = pruneSelectedSourcesForCategories(
+      new Set(['mystery', 'ft']),
+      new Set(['Finance']),
+      [...sources, { id: 'mystery' }],
+    )
+    expect(pruned).toEqual(new Set(['ft']))
+  })
+
+  test('keeps selected ids absent from the source list (cannot prove stale)', () => {
+    const pruned = pruneSelectedSourcesForCategories(
+      new Set(['gone', 'ft']),
+      new Set(['Finance']),
+      sources,
+    )
+    expect(pruned).toEqual(new Set(['gone', 'ft']))
+  })
+
+  test('does not mutate the input selection', () => {
+    const selected = new Set(['bitcoin-magazine', 'ft'])
+    pruneSelectedSourcesForCategories(selected, new Set(['Finance']), sources)
+    expect(selected).toEqual(new Set(['bitcoin-magazine', 'ft']))
   })
 })
 

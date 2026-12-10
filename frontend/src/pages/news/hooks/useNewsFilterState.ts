@@ -13,6 +13,8 @@
 
 import { useState, useEffect, useCallback } from 'react'
 import { NEWS_CATEGORIES, SeenFilter } from '../../../types/newsTypes'
+import type { NewsSource, VideoSource } from '../../../types/newsTypes'
+import { pruneSelectedSourcesForCategories } from '../helpers'
 
 export interface UseNewsFilterStateReturn {
   selectedSources: Set<string>
@@ -22,7 +24,7 @@ export interface UseNewsFilterStateReturn {
   toggleAllSources: () => void
   allSourcesSelected: boolean
   selectedCategories: Set<string>
-  toggleCategory: (category: string) => void
+  toggleCategory: (category: string, sources?: NewsSource[]) => void
   toggleAllCategories: () => void
   allCategoriesSelected: boolean
   selectedVideoSources: Set<string>
@@ -32,7 +34,7 @@ export interface UseNewsFilterStateReturn {
   toggleAllVideoSources: () => void
   allVideoSourcesSelected: boolean
   selectedVideoCategories: Set<string>
-  toggleVideoCategory: (category: string) => void
+  toggleVideoCategory: (category: string, channels?: VideoSource[]) => void
   toggleAllVideoCategories: () => void
   allVideoCategoriesSelected: boolean
   seenFilter: SeenFilter
@@ -114,18 +116,26 @@ export const useNewsFilterState = (): UseNewsFilterStateReturn => {
   const allSourcesSelected = sourceSelectAll
   const allVideoSourcesSelected = videoSourceSelectAll
 
-  const toggleCategory = useCallback((category: string) => {
-    setSelectedCategories(prev => {
-      const next = new Set(prev)
-      if (next.has(category)) {
-        next.delete(category)
-      } else {
-        next.add(category)
-      }
-      return next
-    })
+  const toggleCategory = useCallback((category: string, sources?: NewsSource[]) => {
+    const deselecting = selectedCategories.has(category)
+    const next = new Set(selectedCategories)
+    if (deselecting) {
+      next.delete(category)
+    } else {
+      next.add(category)
+    }
+    setSelectedCategories(next)
+    // On deselect, drop selected sources whose own category left the set so
+    // the selection always matches the visible pills. Selecting never
+    // auto-selects sources. An empty set means "all categories", so the
+    // last deselect keeps every source. Without the source list (pre-fetch)
+    // there is nothing provable to drop.
+    if (deselecting && !sourceSelectAll && sources && next.size > 0) {
+      const pruned = pruneSelectedSourcesForCategories(selectedSources, next, sources)
+      if (pruned.size !== selectedSources.size) setSelectedSources(pruned)
+    }
     setCurrentPage(1)
-  }, [])
+  }, [selectedCategories, selectedSources, sourceSelectAll])
 
   const toggleAllCategories = useCallback(() => {
     setSelectedCategories(prev =>
@@ -144,18 +154,28 @@ export const useNewsFilterState = (): UseNewsFilterStateReturn => {
     setCurrentPage(1)
   }, [])
 
-  const toggleVideoCategory = useCallback((category: string) => {
-    setSelectedVideoCategories(prev => {
-      const next = new Set(prev)
-      if (next.has(category)) {
-        next.delete(category)
-      } else {
-        next.add(category)
+  const toggleVideoCategory = useCallback((category: string, channels?: VideoSource[]) => {
+    const deselecting = selectedVideoCategories.has(category)
+    const next = new Set(selectedVideoCategories)
+    if (deselecting) {
+      next.delete(category)
+    } else {
+      next.add(category)
+    }
+    setSelectedVideoCategories(next)
+    // Video mirror of the article cascade above: deselecting a category
+    // drops its channels, selecting never auto-selects, and an empty set
+    // (all categories) keeps every channel.
+    if (deselecting && !videoSourceSelectAll && channels && next.size > 0) {
+      const pruned = pruneSelectedSourcesForCategories(
+        selectedVideoSources, next, channels,
+      )
+      if (pruned.size !== selectedVideoSources.size) {
+        setSelectedVideoSources(pruned)
       }
-      return next
-    })
+    }
     setVideoPage(1)
-  }, [])
+  }, [selectedVideoCategories, selectedVideoSources, videoSourceSelectAll])
 
   const toggleAllVideoCategories = useCallback(() => {
     setSelectedVideoCategories(prev =>
