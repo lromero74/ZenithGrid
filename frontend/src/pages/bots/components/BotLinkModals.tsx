@@ -6,7 +6,7 @@ import { ModalClose } from '../../../components/shared/ModalClose'
 import {
   botPreviewToDelta,
   firstOutOfSyncHoverDelta,
-  formatPreviewDelta,
+  formatHoverDelta,
   getCachedDelta,
   setCachedDelta,
 } from '../../../components/shared/syncPreviewDelta'
@@ -358,7 +358,17 @@ export function SyncBotsModal({
                     </p>
                   )
                 }
-                const lines = formatPreviewDelta(botPreviewToDelta(entry))
+                // Same both-ends-labeled lines as the badge hover: a bare
+                // `a → b` line can never read as the direction of change.
+                const lines = formatHoverDelta(
+                  botPreviewToDelta(entry),
+                  accountDisplayName(accounts, bot.account_id),
+                  accountDisplayName(
+                    accounts,
+                    entry.sibling_account_id,
+                    entry.sibling_account_name,
+                  ),
+                )
                 if (lines == null) {
                   return (
                     <p key={id} className="text-slate-300">

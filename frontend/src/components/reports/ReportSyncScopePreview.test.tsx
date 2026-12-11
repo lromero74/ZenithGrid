@@ -3,7 +3,7 @@ import { act, render, screen, fireEvent } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import type { Account } from '../../contexts/AccountContext'
 import type { ReportGoal, ReportSchedule } from '../../types'
-import type { GoalSyncPreview } from '../../services/api/reports'
+import type { GoalSyncPreview, ScheduleSyncPreview } from '../../services/api/reports'
 import {
   ReportLinkBadge,
   SyncGoalModal,
@@ -207,9 +207,42 @@ describe('SyncGoalModal scope', () => {
         fetchPreview={fetchPreview}
       />,
     )
-    expect(await screen.findByText(/target_amount: 100 → 50/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/target_amount — Paper: 100, Coinbase Live: 50/),
+    ).toBeInTheDocument()
+  })
+
+  it('labels both account ends on every modal preview line (no bare arrow)', async () => {
+    const fetchPreview = vi.fn().mockResolvedValue(driftedPreview)
+    render(
+      <SyncGoalModal
+        isOpen
+        goal={baseGoal}
+        siblings={[paperSibling]}
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={() => {}}
+        fetchPreview={fetchPreview}
+      />,
+    )
+    const lines = await screen.findAllByText(/target_amount/)
+    expect(lines.length).toBeGreaterThan(0)
+    for (const line of lines) {
+      expect(line.textContent).not.toContain('→')
+    }
   })
 })
+
+const driftedSchedulePreview: ScheduleSyncPreview = {
+  '21': {
+    in_sync: false,
+    field_diffs: [{ field: 'ai_provider', source: 'gemini', target: 'groq' }],
+    added_goal_links: [],
+    removed_goal_links: [],
+    sibling_account_id: 2,
+    sibling_account_name: 'Coinbase Live',
+  },
+}
 
 describe('SyncScheduleModal scope', () => {
   it('offers All / Definition only / Items only for schedules too', async () => {
@@ -229,5 +262,23 @@ describe('SyncScheduleModal scope', () => {
     expect(screen.getByLabelText(/^all$/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/definition only/i)).toBeInTheDocument()
     expect(screen.getByLabelText(/items only/i)).toBeInTheDocument()
+  })
+
+  it('labels the ai_provider delta with both account names, not a bare arrow', async () => {
+    const fetchPreview = vi.fn().mockResolvedValue(driftedSchedulePreview)
+    render(
+      <SyncScheduleModal
+        isOpen
+        schedule={{ id: 20, name: 'Weekly Report', account_id: 1 } as ReportSchedule}
+        siblings={[{ id: 21, name: 'Twin Sched', account_id: 2 } as ReportSchedule]}
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={() => {}}
+        fetchPreview={fetchPreview}
+      />,
+    )
+    expect(
+      await screen.findByText(/ai_provider — Paper: gemini, Coinbase Live: groq/),
+    ).toBeInTheDocument()
   })
 })

@@ -160,6 +160,8 @@ describe('SyncBotsModal scope', () => {
         fetchPreview={fetchPreview}
       />,
     )
-    expect(await screen.findByText(/budget_percentage: 10 → 5/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/budget_percentage — Paper: 10, Coinbase Live: 5/),
+    ).toBeInTheDocument()
   })
 })
