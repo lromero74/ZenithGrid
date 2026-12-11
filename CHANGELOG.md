@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.14] - 2026-12-11
+
+### Fixed
+- When the AI cites a figure token that doesn't exist (e.g. `[UPNL_TOTAL]`), validation now suggests the closest real token (e.g. `[UPNL_ABS]`) so the automatic retry can comply instead of failing three times on the same invented name — the exact failure seen on the paper weekly report.
+
 ## [v3.70.13] - 2026-12-11
 
 ### Fixed

@@ -225,6 +225,38 @@ class TestTokenSubstitution:
         assert reason is not None
         assert "BOGUS_TOKEN" in reason
 
+    def test_leftover_near_miss_token_suggests_defined_token(
+        self, prod_9x9_data
+    ):
+        """test_leftover_near_miss_token_suggests_defined_token.
+
+        Production: the model cited [UPNL_TOTAL] (undefined) instead of
+        [UPNL_ABS]; the bare "matches no defined token" retry hint failed
+        3/3 rolls because the model could not map to the right name. The
+        failure must name the closest defined token so the corrective
+        retry can comply.
+        """
+        tiered = {
+            "simple": "Total open-position loss stands at [UPNL_TOTAL].",
+            "detailed": None,
+        }
+        reason = validate_summary_figures(tiered, prod_9x9_data)
+        assert reason is not None
+        assert "UPNL_TOTAL" in reason
+        assert "UPNL_ABS" in reason
+
+    def test_leftover_unrelated_token_suggests_nothing(
+        self, prod_9x9_data
+    ):
+        """test_leftover_unrelated_token_suggests_nothing."""
+        tiered = {
+            "simple": "Realized trading profit was [BOGUS_TOKEN].",
+            "detailed": None,
+        }
+        reason = validate_summary_figures(tiered, prod_9x9_data)
+        assert reason is not None
+        assert "did you mean" not in reason
+
 
 class TestProductionSignaturesFailPreSubstitution:
     """The 9/9 production failure signatures fail as raw (tokenless) text."""
