@@ -256,7 +256,7 @@ async def generate_report_summary(
                     prov, MAX_SUMMARY_ATTEMPTS,
                 )
                 break
-            # Token substitution first: the model emits «TOKEN» placeholders
+            # Token substitution first: the model emits [TOKEN] placeholders
             # for covered facts, and the stored tiers keep the substituted
             # exact figures. Validation then runs on the substituted text.
             raw_text = substitute_token_figures(raw_text, report_data)
@@ -877,7 +877,7 @@ statement. Plain words, zero jargon (explain any term you must use), warm and \
 direct. LEAD WITH THE VERDICT — the reader's real questions are "am I doing well?" \
 and, when a goal exists, "can I retire or take that vacation soon?" — answer those \
 first, then the why. Be concrete and a little punchy; vivid verbs beat abstract \
-nouns. To cite any figure, emit ONLY its «TOKEN» from the list above — never write \
+nouns. To cite any figure, emit ONLY its [TOKEN] from the list above — never write \
 a raw $ amount, % figure or W/L count. Use a few approachable symbols at section \
 headers for warmth — not childish or overloaded, just welcoming.)
 
@@ -886,14 +886,14 @@ Required sections in order:
 ### Capital Movements, ### Outlook & Action Items.
 Keep each section concise: 2-4 sentences or a short bullet list.
 
-Formatting: ### for headers, **bold** for key terms and «TOKEN» figures, - for bullet lists.
+Formatting: ### for headers, **bold** for key terms and [TOKEN] figures, - for bullet lists.
 
 {_DELIM_DETAILED}
 (Detailed version: same human voice, deeper cut. Expert-level depth with opinions \
 — name what's working, what's fragile, and the one or two moves that matter most \
 next. Analyze alpha, risk metrics, win-rate trends, period-over-period delta, but \
 in sentences a smart non-specialist enjoys reading. To cite any figure, emit ONLY \
-its «TOKEN» from the list above — never a raw $ amount, % figure or W/L count. \
+its [TOKEN] from the list above — never a raw $ amount, % figure or W/L count. \
 Minimal decorative symbols. You MAY add extra sections beyond the required ones \
 if the data warrants it — e.g. ### Risk Assessment, ### Strategy Notes, \
 ### Optimization Ideas.)
@@ -903,11 +903,11 @@ Required sections in order:
 ### Capital Movements, ### Outlook & Action Items.
 Additional sections are encouraged after the required ones.
 
-Formatting: ### for headers, **bold** for key terms and «TOKEN» figures, - for bullet lists.
+Formatting: ### for headers, **bold** for key terms and [TOKEN] figures, - for bullet lists.
 
 Guidelines for BOTH versions:
-- FIGURES ONLY AS «TOKEN» PLACEHOLDERS (hard rule): to cite any figure in the \
-SIMPLE or DETAILED tiers, emit ONLY its «TOKEN» from the list above — never write a \
+- FIGURES ONLY AS [TOKEN] PLACEHOLDERS (hard rule): to cite any figure in the \
+SIMPLE or DETAILED tiers, emit ONLY its [TOKEN] from the list above — never write a \
 raw $ amount, % figure or W/L count in prose, not even a correct one; any raw figure \
 rejects the whole summary. The server replaces each token with the exact value \
 before checking, so a token can never be misattributed. You may still refer to \

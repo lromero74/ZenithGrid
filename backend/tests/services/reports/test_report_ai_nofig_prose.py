@@ -242,7 +242,7 @@ class TestNoFigPrompt:
         """test_prompt_allows_only_token_figures_in_tiers."""
         prompt = _build_summary_prompt(nofig_report_data, "Jan 1 - Jan 7, 2026")
         lowered = prompt.lower()
-        assert "«token»" in lowered
+        assert "[token]" in lowered
         assert "never write a" in lowered
         assert "raw $ amount" in lowered
         assert "the win rate above" in lowered
@@ -252,7 +252,7 @@ class TestNoFigPrompt:
         prompt = _build_summary_prompt(nofig_report_data, "Jan 1 - Jan 7, 2026")
         assert "ECHO-BEGIN" in prompt
         assert "ECHO-END" in prompt
-        assert "«WIN_RATE»" in prompt
+        assert "[WIN_RATE]" in prompt
         assert "COPY the sentence" in prompt
 
 

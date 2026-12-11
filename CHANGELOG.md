@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.9] - 2026-12-11
+
+### Fixed
+- Figure tokens now use the familiar `[TOKEN]` bracket convention the model actually copies, instead of guillemets it ignored. Prose may cite figures only as tokens; failed validations name the offending snippet.
+
 ## [v3.70.8] - 2026-12-11
 
 ### Fixed
