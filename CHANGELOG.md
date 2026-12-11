@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.8] - 2026-12-11
+
+### Fixed
+- FACTS examples are now token-only too: the last place raw figures could leak into the prompt (and get mimicked into prose) now shows copy-ready «TOKEN» sentences instead.
+
 ## [v3.70.7] - 2026-12-11
 
 ### Fixed

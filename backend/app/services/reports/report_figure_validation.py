@@ -61,84 +61,87 @@ def _fmt_signed_money(value: float) -> str:
 
 
 def build_facts_block(data: Dict[str, Any]) -> str:
-    """Ready-made factual sentences with exact figures for the AI prompt.
+    """Ready-made factual sentences built ONLY from «TOKEN» placeholders.
 
     Production evidence: retrying a prompt that asks the model to SELECT
     numbers fails systematically (gpt-oss-120b cited the period change
     -$4.09 as the total, lifted win rate "1.62%" from the unrelated
-    price_deviation config, invented "$0.99"). So instead of asking the
-    model to pick numbers, hand it sentences to COPY word-for-word. Every
-    sentence cites only figures the numeric cross-check knows (same
-    formatting the validator parses), so a summary that copies them passes.
-    Skips metrics whose inputs are missing.
+    price_deviation config, invented "$0.99"). Handing it sentences with
+    RAW figures taught it to freelance raw figures into prose -- the exact
+    failure mode. So FACTS sentences cite figures ONLY as «TOKEN»s, gated
+    on the same single token mapping the validator and substitution use
+    (``build_token_values``); a tokenized sentence copied into prose
+    substitutes to exact values and passes. The model gets copy-ready
+    examples of correct token use and no raw figure to lift.
+    Skips metrics whose token is absent.
     """
+    values = build_token_values(data)
     facts: List[str] = []
-    start, end = data.get("period_start_value_usd"), data.get("account_value_usd")
-    if _is_num(start) and _is_num(end):
-        change = round(float(end) - float(start), 2)
-        facts.append(
-            f"Account value went from {_fmt_money(float(start))} to {_fmt_money(float(end))} "
-            f"(change {_fmt_money(change)})."
-        )
-    profit = data.get("period_profit_usd")
-    if _is_num(profit):
-        facts.append(f"Realized trading profit was {_fmt_signed_money(float(profit))}.")
-    upnl_abs = data.get("unrealized_pnl_usd")
-    upnl_chg = data.get("unrealized_pnl_change_usd")
-    if _is_num(upnl_abs) and _is_num(upnl_chg):
-        # Signed change figure: a bare "$4.09" would read as +4.09 and fail
-        # the backstop (the known metric is -4.09).
-        facts.append(
-            f"Open positions changed {_fmt_money(float(upnl_chg))} in value this period; "
-            f"total open-position loss stands at {_fmt_money(float(upnl_abs))}."
-        )
-    mve = data.get("market_value_effect_usd")
-    if _is_num(mve):
-        facts.append(f"Market value effect (BTC price movement) was {_fmt_money(float(mve))}.")
-    total = data.get("total_trades")
-    wins, losses = data.get("winning_trades"), data.get("losing_trades")
-    win_rate = data.get("win_rate")
-    if _is_num(total) and int(total) > 0 and _is_num(wins) and _is_num(losses) and _is_num(win_rate):
-        facts.append(
-            f"Win rate was {float(win_rate):.1f}% ({int(wins)}W/{int(losses)}L, "
-            f"{int(total)} total trades)."
-        )
-    net = data.get("net_deposits_usd")
-    if _is_num(net):
+    has = values.__contains__
+
+    def emit(condition: bool, sentence: str) -> None:
+        if condition:
+            facts.append(sentence)
+
+    emit(
+        has("ACCT_START") and has("ACCT_END") and has("ACCT_CHANGE"),
+        "Account value went from «ACCT_START» to «ACCT_END» (change «ACCT_CHANGE»).",
+    )
+    emit(
+        has("PERIOD_PROFIT"),
+        "Realized trading profit was «PERIOD_PROFIT».",
+    )
+    emit(
+        has("UPNL_CHG") and has("UPNL_ABS"),
+        "Open positions changed «UPNL_CHG» in value this period; "
+        "total open-position loss stands at «UPNL_ABS».",
+    )
+    emit(
+        has("MKT_EFFECT"),
+        "Market value effect (BTC price movement) was «MKT_EFFECT».",
+    )
+    emit(
+        has("WIN_RATE") and has("WINS") and has("LOSSES") and has("TOTAL_TRADES"),
+        "Win rate was «WIN_RATE» («WINS»W/«LOSSES»L, «TOTAL_TRADES» total trades).",
+    )
+    if has("NET_DEPOSITS"):
         if data.get("deposits_source") == "implied":
             facts.append(
-                f"Net deposits were {_fmt_money(float(net))} "
+                "Net deposits were «NET_DEPOSITS» "
                 "(unexplained residual, no transfer records)."
             )
         else:
-            facts.append(f"Net deposits were {_fmt_money(float(net))}.")
-    change = (
-        round(float(end) - float(start), 2)
-        if _is_num(start) and _is_num(end) else None
+            facts.append("Net deposits were «NET_DEPOSITS».")
+    # Mirror the validator's residual backstop: only non-implied residuals.
+    emit(
+        has("RESIDUAL") and data.get("deposits_source") != "implied",
+        "Unreconciled residual was «RESIDUAL» (possible unsynced transfer).",
     )
-    residual = _compute_reconciliation_residual(data, change)
-    if residual is not None and abs(residual) >= 0.005 and data.get("deposits_source") != "implied":
-        facts.append(
-            f"Unreconciled residual was {_fmt_money(residual)} (possible unsynced transfer)."
-        )
-    prior = data.get("prior_period")
-    if isinstance(prior, dict) and _is_num(prior.get("period_profit_usd")):
-        facts.append(f"Prior period profit was {_fmt_money(float(prior['period_profit_usd']))}.")
-    for goal in data.get("goals") or []:
-        if not isinstance(goal, dict) or not goal.get("name"):
-            continue
-        status = "on track" if goal.get("on_track") is True else "behind target"
-        coverage = goal.get("expense_coverage")
-        cov = coverage.get("coverage_pct") if isinstance(coverage, dict) else goal.get("coverage_pct")
-        if _is_num(cov):
-            facts.append(f"Goal '{goal['name']}' coverage is {float(cov):g}% ({status}).")
-            continue
-        prog = goal.get("progress_pct")
-        if _is_num(prog):
-            facts.append(f"Goal '{goal['name']}' progress is {float(prog):g}% ({status}).")
+    emit(
+        has("PRIOR_PROFIT"),
+        "Prior period profit was «PRIOR_PROFIT».",
+    )
+    goals = _goal_token_source(data)
+    if len(goals) == 1:
+        name = goals[0].get("name")
+        status = "on track" if goals[0].get("on_track") is True else "behind target"
+        if has("GOAL_COV_PCT"):
+            facts.append(f"Goal '{name}' coverage is «GOAL_COV_PCT» ({status}).")
+        elif has("GOAL_PROG_PCT"):
+            facts.append(f"Goal '{name}' progress is «GOAL_PROG_PCT» ({status}).")
+    else:
+        for idx, goal in enumerate(goals, start=1):
+            name = goal.get("name")
+            status = "on track" if goal.get("on_track") is True else "behind target"
+            if f"GOAL{idx}_COV_PCT" in values:
+                facts.append(f"Goal '{name}' coverage is «GOAL{idx}_COV_PCT» ({status}).")
+            elif f"GOAL{idx}_PROG_PCT" in values:
+                facts.append(f"Goal '{name}' progress is «GOAL{idx}_PROG_PCT» ({status}).")
     lines = [
-        "FACTS — ready-made sentences with exact figures. When stating any of these facts, "
-        "COPY the sentence exactly as written; never restate the numbers in your own words.",
+        "FACTS — copy-ready sentences built ONLY from «TOKEN» placeholders. "
+        "When stating one of these facts, COPY the sentence exactly as written, "
+        "tokens included; the server fills each token with the exact figure. "
+        "Never write a raw figure of your own.",
     ]
     lines.extend(facts)
     return "\n".join(lines)
