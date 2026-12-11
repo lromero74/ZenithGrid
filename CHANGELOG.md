@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.17] - 2026-12-11
+
+### Fixed
+- Sub-panels now open aligned with the main chart instead of the library default window, and charts load 1000 candles instead of 300 so panning back actually reveals more history instead of hitting the edge of loaded data.
+
 ## [v3.70.16] - 2026-12-11
 
 ### Fixed

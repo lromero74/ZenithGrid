@@ -54,6 +54,7 @@ vi.mock('lightweight-charts', () => ({
         fire(range)
       },
       getVisibleLogicalRange: () => ({ ...range }),
+      getVisibleRange: () => ({ ...range }),
       setVisibleRange: (r: { from: number; to: number }) => {
         range = { from: r.from, to: r.to }
         fire(range)
@@ -262,5 +263,21 @@ describe('DealChart viewport', () => {
     await waitFor(() =>
       expect(mainChart().getRange()).toEqual({ from: 5, to: 55 })
     )
+  })
+
+  test('a sub-panel added later starts aligned with the panned main chart', async () => {
+    const { refreshChart } = await mountChart({ ...basePosition })
+    await refreshChart()
+
+    // The user pans first, while no sub-panel exists yet.
+    mainChart().userPan(10, 60)
+
+    // Then they add RSI: the new panel must open on the same view,
+    // not the library default window.
+    fireEvent.click(screen.getByText('Indicators'))
+    fireEvent.click(screen.getByText('Relative Strength Index (RSI)'))
+
+    await waitFor(() => expect(subCharts().length).toBeGreaterThan(0))
+    expect(subCharts()[0].getRange()).toEqual({ from: 10, to: 60 })
   })
 })
