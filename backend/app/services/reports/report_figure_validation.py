@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 # and blessed 1% coverage as ON TRACK -- while the prompt held the correct
 # figures. The model copies the structured ECHO block correctly every time
 # and then freelances different numbers in the prose tiers, so prose may
-# cite figures ONLY as «TOKEN» placeholders (exact by construction after
+# cite figures ONLY as [TOKEN] placeholders (exact by construction after
 # server-side substitution); any raw $-amount, % figure or W/L count in
 # prose fails. After _call_ai produces the tiered dict and BEFORE it is
 # stored, (a) the ECHO block is checked exactly as before and (b) prose is
@@ -61,14 +61,14 @@ def _fmt_signed_money(value: float) -> str:
 
 
 def build_facts_block(data: Dict[str, Any]) -> str:
-    """Ready-made factual sentences built ONLY from «TOKEN» placeholders.
+    """Ready-made factual sentences built ONLY from [TOKEN] placeholders.
 
     Production evidence: retrying a prompt that asks the model to SELECT
     numbers fails systematically (gpt-oss-120b cited the period change
     -$4.09 as the total, lifted win rate "1.62%" from the unrelated
     price_deviation config, invented "$0.99"). Handing it sentences with
     RAW figures taught it to freelance raw figures into prose -- the exact
-    failure mode. So FACTS sentences cite figures ONLY as «TOKEN»s, gated
+    failure mode. So FACTS sentences cite figures ONLY as [TOKEN]s, gated
     on the same single token mapping the validator and substitution use
     (``build_token_values``); a tokenized sentence copied into prose
     substitutes to exact values and passes. The model gets copy-ready
@@ -85,60 +85,60 @@ def build_facts_block(data: Dict[str, Any]) -> str:
 
     emit(
         has("ACCT_START") and has("ACCT_END") and has("ACCT_CHANGE"),
-        "Account value went from «ACCT_START» to «ACCT_END» (change «ACCT_CHANGE»).",
+        "Account value went from [ACCT_START] to [ACCT_END] (change [ACCT_CHANGE]).",
     )
     emit(
         has("PERIOD_PROFIT"),
-        "Realized trading profit was «PERIOD_PROFIT».",
+        "Realized trading profit was [PERIOD_PROFIT].",
     )
     emit(
         has("UPNL_CHG") and has("UPNL_ABS"),
-        "Open positions changed «UPNL_CHG» in value this period; "
-        "total open-position loss stands at «UPNL_ABS».",
+        "Open positions changed [UPNL_CHG] in value this period; "
+        "total open-position loss stands at [UPNL_ABS].",
     )
     emit(
         has("MKT_EFFECT"),
-        "Market value effect (BTC price movement) was «MKT_EFFECT».",
+        "Market value effect (BTC price movement) was [MKT_EFFECT].",
     )
     emit(
         has("WIN_RATE") and has("WINS") and has("LOSSES") and has("TOTAL_TRADES"),
-        "Win rate was «WIN_RATE» («WINS»W/«LOSSES»L, «TOTAL_TRADES» total trades).",
+        "Win rate was [WIN_RATE] ([WINS]W/[LOSSES]L, [TOTAL_TRADES] total trades).",
     )
     if has("NET_DEPOSITS"):
         if data.get("deposits_source") == "implied":
             facts.append(
-                "Net deposits were «NET_DEPOSITS» "
+                "Net deposits were [NET_DEPOSITS] "
                 "(unexplained residual, no transfer records)."
             )
         else:
-            facts.append("Net deposits were «NET_DEPOSITS».")
+            facts.append("Net deposits were [NET_DEPOSITS].")
     # Mirror the validator's residual backstop: only non-implied residuals.
     emit(
         has("RESIDUAL") and data.get("deposits_source") != "implied",
-        "Unreconciled residual was «RESIDUAL» (possible unsynced transfer).",
+        "Unreconciled residual was [RESIDUAL] (possible unsynced transfer).",
     )
     emit(
         has("PRIOR_PROFIT"),
-        "Prior period profit was «PRIOR_PROFIT».",
+        "Prior period profit was [PRIOR_PROFIT].",
     )
     goals = _goal_token_source(data)
     if len(goals) == 1:
         name = goals[0].get("name")
         status = "on track" if goals[0].get("on_track") is True else "behind target"
         if has("GOAL_COV_PCT"):
-            facts.append(f"Goal '{name}' coverage is «GOAL_COV_PCT» ({status}).")
+            facts.append(f"Goal '{name}' coverage is [GOAL_COV_PCT] ({status}).")
         elif has("GOAL_PROG_PCT"):
-            facts.append(f"Goal '{name}' progress is «GOAL_PROG_PCT» ({status}).")
+            facts.append(f"Goal '{name}' progress is [GOAL_PROG_PCT] ({status}).")
     else:
         for idx, goal in enumerate(goals, start=1):
             name = goal.get("name")
             status = "on track" if goal.get("on_track") is True else "behind target"
             if f"GOAL{idx}_COV_PCT" in values:
-                facts.append(f"Goal '{name}' coverage is «GOAL{idx}_COV_PCT» ({status}).")
+                facts.append(f"Goal '{name}' coverage is [GOAL{idx}_COV_PCT] ({status}).")
             elif f"GOAL{idx}_PROG_PCT" in values:
-                facts.append(f"Goal '{name}' progress is «GOAL{idx}_PROG_PCT» ({status}).")
+                facts.append(f"Goal '{name}' progress is [GOAL{idx}_PROG_PCT] ({status}).")
     lines = [
-        "FACTS — copy-ready sentences built ONLY from «TOKEN» placeholders. "
+        "FACTS — copy-ready sentences built ONLY from [TOKEN] placeholders. "
         "When stating one of these facts, COPY the sentence exactly as written, "
         "tokens included; the server fills each token with the exact figure. "
         "Never write a raw figure of your own.",
@@ -203,14 +203,14 @@ def _strip_echo_and_figures_blocks(text: str) -> str:
 
 
 def _prose_figure_failure(prose: str) -> Optional[str]:
-    """Fail when prose cites a RAW figure; «TOKEN» placeholders are allowed.
+    """Fail when prose cites a RAW figure; [TOKEN] placeholders are allowed.
 
     Production evidence: the model copies the structured ECHO block
     correctly every time and then freelances different numbers in the prose
     tiers (a lifted 1.62% win rate, an unattributed $0.99, a ($5.13) paren
     read as negative, the period change cited as the total). Tokens are
     exact by construction (the server substitutes them before checking),
-    so prose may cite figures ONLY as «TOKEN» placeholders -- any raw
+    so prose may cite figures ONLY as [TOKEN] placeholders -- any raw
     $-amount, % figure or W/L count still fails naming the snippet.
     """
     prose = _TOKEN_RE.sub(" ", prose)
@@ -245,10 +245,10 @@ def _prose_figure_failure(prose: str) -> Optional[str]:
 # goal-trend 0.19 as win rate 0.2%). Retries, verbatim blocks, and FACTS
 # sentences do not fix systematic misattribution -- the model must be
 # structurally prevented from emitting raw numbers. So the prompt hands the
-# model «TOKEN» placeholders; the server substitutes the exact formatted
+# model [TOKEN] placeholders; the server substitutes the exact formatted
 # value BEFORE validation, and any raw $/% figure or W/L count in the prose
 # tiers fails -- tokens are the only way to cite a figure in prose.
-_TOKEN_RE = re.compile(r"«([A-Z][A-Z0-9_]+)»")
+_TOKEN_RE = re.compile(r"\[([A-Z][A-Z0-9_]+)\]")
 
 # Canonical token order for the prompt block (fixed vocabulary).
 _TOKEN_ORDER = (
@@ -396,7 +396,7 @@ def build_token_values(data: Dict[str, Any]) -> Dict[str, Tuple[str, float, str]
 def build_token_figures_block(data: Dict[str, Any]) -> str:
     """Copy-safe TOKEN FIGURES block for the AI summary prompt.
 
-    Lists each available «TOKEN» with what it means (never the raw number --
+    Lists each available [TOKEN] with what it means (never the raw number --
     the server fills the exact figure in). The model must emit ONLY the
     token for a covered fact and never write its own $ or % figure for one.
     Skips metrics whose inputs are missing.
@@ -404,15 +404,15 @@ def build_token_figures_block(data: Dict[str, Any]) -> str:
     values = build_token_values(data)
     lines = [
         "TOKEN FIGURES — copy-safe placeholders. When stating one of these facts, "
-        "emit ONLY the token (e.g. «WIN_RATE»); never write your own $ or % figure "
+        "emit ONLY the token (e.g. [WIN_RATE]); never write your own $ or % figure "
         "for a covered fact. The server replaces each token with the exact figure "
         "before checking, so a token can never be mistyped or misattributed. "
-        "Any $ or % figure you write yourself must exactly equal one of these "
-        "values or the summary is rejected.",
+        "Do NOT write raw $ or % figures yourself even when you know the "
+        "value -- raw figures are always rejected; only [TOKEN]s pass.",
     ]
     for token in _TOKEN_ORDER:
         if token in values:
-            lines.append(f"«{token}» = {_TOKEN_DESCRIPTIONS[token]}")
+            lines.append(f"[{token}] = {_TOKEN_DESCRIPTIONS[token]}")
     goals = _goal_token_source(data)
     if len(goals) > 1:
         for idx, goal in enumerate(goals, start=1):
@@ -424,19 +424,19 @@ def build_token_figures_block(data: Dict[str, Any]) -> str:
             ):
                 token = f"GOAL{idx}_{suffix}"
                 if token in values:
-                    lines.append(f"«{token}» = {desc} for goal '{goal['name']}'")
+                    lines.append(f"[{token}] = {desc} for goal '{goal['name']}'")
     return "\n".join(lines)
 
 
 def substitute_token_figures(text: str, report_data: Dict[str, Any]) -> str:
-    """Replace every known «TOKEN» with its exact formatted value.
+    """Replace every known [TOKEN] with its exact formatted value.
 
     Unknown tokens are left intact so the validator can reject them by name.
     Idempotent: substituted text contains no known tokens.
     """
     values = build_token_values(report_data)
     for token, (formatted, _number, _kind) in values.items():
-        text = text.replace(f"«{token}»", formatted)
+        text = text.replace(f"[{token}]", formatted)
     return text
 
 
@@ -569,13 +569,13 @@ def validate_figures_echo(text: str, report_data: Dict[str, Any]) -> Optional[st
 def _substituted_tiered_text(
     tiered: dict, report_data: Dict[str, Any],
 ) -> Tuple[str, str, Dict[str, Tuple[str, float, str]], Optional[str]]:
-    """Join tiers and substitute «TOKEN» placeholders.
+    """Join tiers and substitute [TOKEN] placeholders.
 
     Returns (text, raw, token_values, failure): failure names a leftover
     token the report has no value for; empty text yields ("", "", {}, None)
     and the caller keeps the legacy empty-means-valid early return. ``raw``
     is the joined tiers BEFORE substitution, so the prose check can tell a
-    «TOKEN» placeholder (allowed) from a freelanced raw figure (banned).
+    [TOKEN] placeholder (allowed) from a freelanced raw figure (banned).
     """
     raw = "\n".join(
         t for t in (tiered.get("simple"), tiered.get("detailed"))
@@ -583,7 +583,7 @@ def _substituted_tiered_text(
     )
     if not raw.strip():
         return "", "", {}, None
-    # Every known «TOKEN» becomes the exact formatted value BEFORE any
+    # Every known [TOKEN] becomes the exact formatted value BEFORE any
     # check, so the cue-based checks see the figures the reader will see.
     # A leftover token names a placeholder the report has no value for --
     # the model must not invent figures via tokens.
@@ -591,7 +591,7 @@ def _substituted_tiered_text(
     leftover = _TOKEN_RE.search(text)
     if leftover is not None:
         return "", "", {}, (
-            f"unknown token: cited «{leftover.group(1)}» matches no defined "
+            f"unknown token: cited [{leftover.group(1)}] matches no defined "
             f"figure token for this report"
         )
     return text, raw, build_token_values(report_data), None
@@ -605,7 +605,7 @@ def validate_summary_figures(
     Two checks, both fail closed: (a) the ECHO/FIGURES block must reproduce
     the report figures exactly (unchanged logic -- the model copies the
     block correctly); (b) the prose tiers may cite figures ONLY as
-    «TOKEN» placeholders (exact by construction); any raw $-amount, %
+    [TOKEN] placeholders (exact by construction); any raw $-amount, %
     figure or W/L count fails naming the snippet. Returns None when both
     hold, else a human-readable failure reason. Pure: never mutates
     ``tiered`` and never invents corrections -- the caller discards the
@@ -624,7 +624,7 @@ def validate_summary_figures(
     if echo_failure is not None:
         return echo_failure
 
-    # (b) TOKEN-ONLY PROSE: check the pre-substitution tiers with «TOKEN»
+    # (b) TOKEN-ONLY PROSE: check the pre-substitution tiers with [TOKEN]
     # spans masked, so placeholders pass and only freelanced raw figures
     # fail. Checking substituted text would false-positive on every token
     # the model used correctly.

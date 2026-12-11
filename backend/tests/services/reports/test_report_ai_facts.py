@@ -86,19 +86,19 @@ class TestFactsBlock:
         block = build_facts_block(prod_report_data)
         assert "COPY the sentence" in block
         assert (
-            "Open positions changed «UPNL_CHG» in value this period; "
-            "total open-position loss stands at «UPNL_ABS»." in block
+            "Open positions changed [UPNL_CHG] in value this period; "
+            "total open-position loss stands at [UPNL_ABS]." in block
         )
         assert (
-            "Win rate was «WIN_RATE» («WINS»W/«LOSSES»L, "
-            "«TOTAL_TRADES» total trades)." in block
+            "Win rate was [WIN_RATE] ([WINS]W/[LOSSES]L, "
+            "[TOTAL_TRADES] total trades)." in block
         )
-        assert "Realized trading profit was «PERIOD_PROFIT»." in block
+        assert "Realized trading profit was [PERIOD_PROFIT]." in block
         assert (
-            "Net deposits were «NET_DEPOSITS» "
+            "Net deposits were [NET_DEPOSITS] "
             "(unexplained residual, no transfer records)." in block
         )
-        assert "Goal 'Cover bills' coverage is «GOAL_COV_PCT» (behind target)." in block
+        assert "Goal 'Cover bills' coverage is [GOAL_COV_PCT] (behind target)." in block
         # No raw figures anywhere in the FACTS block -- nothing to lift.
         assert "$4.09" not in block
         assert "100.0%" not in block
@@ -109,7 +109,7 @@ class TestFactsBlock:
         copied = "\n".join(
             line for line in block.splitlines() if line.startswith("Win rate")
         )
-        assert "«WIN_RATE»" in copied
+        assert "[WIN_RATE]" in copied
         tiered = {"simple": copied, "detailed": None}
         assert validate_summary_figures(tiered, prod_report_data) is None
 

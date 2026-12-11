@@ -6,11 +6,13 @@ time citing a figure lifted from an unrelated prompt section as the metric
 (period-change as total, price_deviation 1.62 as win rate, goal-trend 0.19
 as win rate 0.2%). Retries, verbatim blocks, and FACTS sentences do not fix
 systematic misattribution -- the model must be structurally prevented from
-emitting raw numbers. So the prompt hands the model copy-safe «TOKEN»
+emitting raw numbers. So the prompt hands the model copy-safe [TOKEN]
 placeholders for the ECHO block, the server substitutes the exact
 formatted value BEFORE validation, and any raw $/% figure or W/L count in
 the prose tiers fails — prose carries no numbers.
 """
+
+import re
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -78,30 +80,30 @@ def mock_db():
 
 
 TOKEN_REWRITE_SIMPLE = (
-    "Account went from «ACCT_START» to «ACCT_END» "
-    "(change «ACCT_CHANGE»). Realized trading profit was «PERIOD_PROFIT» "
-    "across «TOTAL_TRADES» total trades "
-    "(«WINS»W/«LOSSES»L, win rate «WIN_RATE»). "
-    "Open positions changed «UPNL_CHG» in value this period; "
-    "total open-position loss stands at «UPNL_ABS». "
-    "Market value effect was «MKT_EFFECT». "
-    "Net deposits were «NET_DEPOSITS». "
-    "Goal 'Cover bills' coverage is «GOAL_COV_PCT» (behind target)."
+    "Account went from [ACCT_START] to [ACCT_END] "
+    "(change [ACCT_CHANGE]). Realized trading profit was [PERIOD_PROFIT] "
+    "across [TOTAL_TRADES] total trades "
+    "([WINS]W/[LOSSES]L, win rate [WIN_RATE]). "
+    "Open positions changed [UPNL_CHG] in value this period; "
+    "total open-position loss stands at [UPNL_ABS]. "
+    "Market value effect was [MKT_EFFECT]. "
+    "Net deposits were [NET_DEPOSITS]. "
+    "Goal 'Cover bills' coverage is [GOAL_COV_PCT] (behind target)."
 )
 
 TOKEN_ECHO_SIMPLE = (
     "ECHO-BEGIN\n"
-    "account_start=«ACCT_START»\n"
-    "account_end=«ACCT_END»\n"
-    "account_change=«ACCT_CHANGE»\n"
-    "period_profit=«PERIOD_PROFIT»\n"
-    "total_trades=«TOTAL_TRADES»\n"
-    "win_rate=«WIN_RATE»\n"
-    "unrealized_total=«UPNL_ABS»\n"
-    "unrealized_change=«UPNL_CHG»\n"
-    "market_effect=«MKT_EFFECT»\n"
-    "net_deposits=«NET_DEPOSITS»\n"
-    "residual=«RESIDUAL»\n"
+    "account_start=[ACCT_START]\n"
+    "account_end=[ACCT_END]\n"
+    "account_change=[ACCT_CHANGE]\n"
+    "period_profit=[PERIOD_PROFIT]\n"
+    "total_trades=[TOTAL_TRADES]\n"
+    "win_rate=[WIN_RATE]\n"
+    "unrealized_total=[UPNL_ABS]\n"
+    "unrealized_change=[UPNL_CHG]\n"
+    "market_effect=[MKT_EFFECT]\n"
+    "net_deposits=[NET_DEPOSITS]\n"
+    "residual=[RESIDUAL]\n"
     "ECHO-END\n"
     "---SUMMARY---\n"
     "The account moved as shown above; trading profit is in the block, "
@@ -147,16 +149,16 @@ class TestTokenVocabulary:
         """test_token_block_instructs_token_only_emission."""
         block = build_token_figures_block(prod_9x9_data)
         assert "TOKEN" in block
-        assert "«WIN_RATE»" in block
-        assert "«PERIOD_PROFIT»" in block
-        assert "«UPNL_ABS»" in block
-        assert "«GOAL_COV_PCT»" in block
+        assert "[WIN_RATE]" in block
+        assert "[PERIOD_PROFIT]" in block
+        assert "[UPNL_ABS]" in block
+        assert "[GOAL_COV_PCT]" in block
         assert "ONLY the token" in block
 
     def test_summary_prompt_contains_token_block(self, prod_9x9_data):
         """test_summary_prompt_contains_token_block."""
         prompt = _build_summary_prompt(prod_9x9_data, "Jan 1 - Jan 7, 2026")
-        assert "«WIN_RATE»" in prompt
+        assert "[WIN_RATE]" in prompt
         assert "never write your own" in prompt.lower()
 
 
@@ -170,7 +172,7 @@ class TestTokenSubstitution:
         substituted = substitute_token_figures(
             TOKEN_REWRITE_SIMPLE, prod_9x9_data
         )
-        assert "«" not in substituted and "»" not in substituted
+        assert not re.search(r"\[[A-Z][A-Z0-9_]*\]", substituted)
         for exact in (
             "$10,500.00",
             "$10,000.00",
@@ -192,9 +194,9 @@ class TestTokenSubstitution:
     ):
         """test_token_substitution_unknown_token_left_intact."""
         substituted = substitute_token_figures(
-            "Profit was «BOGUS_TOKEN».", prod_9x9_data
+            "Profit was [BOGUS_TOKEN].", prod_9x9_data
         )
-        assert "«BOGUS_TOKEN»" in substituted
+        assert "[BOGUS_TOKEN]" in substituted
 
     def test_token_using_rewrite_in_echo_passes_validation(
         self, prod_9x9_data
@@ -206,7 +208,7 @@ class TestTokenSubstitution:
     def test_token_using_rewrite_in_prose_passes(self, prod_9x9_data):
         """test_token_using_rewrite_in_prose_passes.
 
-        «TOKEN» placeholders substitute to exact figures before validation,
+        [TOKEN] placeholders substitute to exact figures before validation,
         so token-cited prose passes -- tokens are the only sanctioned way
         to put a figure in prose. Raw freelanced figures still fail.
         """
@@ -216,7 +218,7 @@ class TestTokenSubstitution:
     def test_leftover_token_fails_validation(self, prod_9x9_data):
         """test_leftover_token_fails_validation."""
         tiered = {
-            "simple": "Realized trading profit was «BOGUS_TOKEN».",
+            "simple": "Realized trading profit was [BOGUS_TOKEN].",
             "detailed": None,
         }
         reason = validate_summary_figures(tiered, prod_9x9_data)
@@ -317,7 +319,7 @@ class TestTokenRetryLoop:
         assert provider_used == "groq"
         assert result is not None and "_error" not in result
         assert "win rate above" in result["simple"]
-        assert "«" not in result["simple"]
+        assert not re.search(r"\[[A-Z][A-Z0-9_]*\]", result["simple"])
 
     @pytest.mark.asyncio
     async def test_pinned_provider_stays_pinned_for_token_summary(
