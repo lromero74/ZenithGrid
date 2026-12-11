@@ -1,7 +1,8 @@
 import { useRef, useState, useEffect, useCallback } from 'react'
+import { createViewportMemory, respectUserViewport, syncVisibleRangeToAll } from '../shared/chartViewport'
 import { isCanceledRequest } from '../../utils/apiError'
 import { useQuery } from '@tanstack/react-query'
-import { createChart, ColorType, IChartApi, ISeriesApi, SeriesType, SeriesMarker, Time, LineStyle } from 'lightweight-charts'
+import { createChart, ColorType, IChartApi, ISeriesApi, SeriesType, SeriesMarker, Time, LineStyle, Range } from 'lightweight-charts'
 import { api } from '../../services/api'
 import {
   BarChart3,
@@ -58,6 +59,27 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
   const candleDataRef = useRef<CandleData[]>([])
   const isCleanedUpRef = useRef<boolean>(false)
   const lastUpdateRef = useRef<string>('')
+  // Last viewport WE set: a manual pan/zoom owns the viewport until the
+  // dataset identity (pair/timeframe/type) changes or the card reopens.
+  const viewportMemoryRef = useRef(createViewportMemory())
+  // Echo guard for cross-panel range sync (released async, as on Charts).
+  const isSyncingRef = useRef(false)
+  const syncCallbacksRef = useRef(new Map<string, (timeRange: Range<Time> | null) => void>())
+
+  // Keep the main chart and every indicator sub-panel on the same time
+  // range, whichever panel the user pans or zooms.
+  const syncDealChartsToRange = useCallback((sourceId: string, timeRange: Range<Time> | null) => {
+    if (isSyncingRef.current || !timeRange || isCleanedUpRef.current) return
+    isSyncingRef.current = true
+    try {
+      const charts = new Map<string, IChartApi>()
+      if (chartRef.current) charts.set('main', chartRef.current)
+      indicatorChartsRef.current.forEach((chart, id) => charts.set(id, chart))
+      syncVisibleRangeToAll(sourceId, timeRange, charts)
+    } finally {
+      setTimeout(() => { isSyncingRef.current = false }, 0)
+    }
+  }, [])
 
   // Persist chart settings across deal cards via localStorage
   const SETTINGS_KEY = 'deal-chart-settings'
@@ -222,6 +244,18 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
 
     chartRef.current = chart
 
+    // Capture the live maps for cleanup: reading .current inside the
+    // cleanup would see whatever a later render left behind.
+    const syncCallbacks = syncCallbacksRef.current
+    const oscCharts = indicatorChartsRef.current
+
+    // Pans/zooms on the main chart move every indicator sub-panel with it.
+    const mainSyncCallback = (timeRange: Range<Time> | null) => {
+      syncDealChartsToRange('main', timeRange)
+    }
+    chart.timeScale().subscribeVisibleTimeRangeChange(mainSyncCallback)
+    syncCallbacks.set('main', mainSyncCallback)
+
     const handleResize = () => {
       if (chartContainerRef.current && chart) {
         chart.applyOptions({ width: chartContainerRef.current.clientWidth })
@@ -233,12 +267,40 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
     return () => {
       isCleanedUpRef.current = true
       window.removeEventListener('resize', handleResize)
+      const mainCallback = syncCallbacks.get('main')
+      if (mainCallback && chartRef.current) {
+        try {
+          chartRef.current.timeScale().unsubscribeVisibleTimeRangeChange(mainCallback)
+        } catch {
+          // Already unsubscribed
+        }
+      }
+      syncCallbacks.delete('main')
       if (chartRef.current) {
         chartRef.current.remove()
         chartRef.current = null
       }
+      // Oscillator sub-panels are owned here too: unsubscribe and remove
+      // them so no dead chart keeps a subscription.
+      oscCharts.forEach((oscChart, id) => {
+        const callback = syncCallbacks.get(id)
+        if (callback) {
+          try {
+            oscChart.timeScale().unsubscribeVisibleTimeRangeChange(callback)
+          } catch {
+            // Already unsubscribed
+          }
+          syncCallbacks.delete(id)
+        }
+        try {
+          oscChart.remove()
+        } catch {
+          // Chart may have already been removed
+        }
+      })
+      oscCharts.clear()
     }
-  }, [])
+  }, [syncDealChartsToRange])
 
   // Update chart type when changed
   useEffect(() => {
@@ -811,11 +873,17 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
         mainSeriesRef.current.setMarkers(markers)
       }
 
-      chartRef.current.timeScale().fitContent()
+      // Fit once per dataset; afterwards follow live data only while the
+      // user has not panned or zoomed -- never yank a manual viewport.
+      respectUserViewport(
+        chartRef.current.timeScale(),
+        `${selectedPair}|${timeframe}|${chartType}|${useHeikinAshi ? 'ha' : 'raw'}`,
+        viewportMemoryRef.current,
+      )
     } catch {
       return
     }
-  }, [chartData, chartType, useHeikinAshi, indicators, position, bot, selectedPair, trades, renderIndicators])
+  }, [chartData, chartType, useHeikinAshi, indicators, position, bot, selectedPair, timeframe, trades, renderIndicators])
 
   // Create oscillator indicator charts
   useEffect(() => {
@@ -845,12 +913,28 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
         },
       })
 
+      // A pan/zoom on a sub-panel moves the main chart (and the other
+      // sub-panels) with it, so events stay vertically aligned.
+      const oscSyncCallback = (timeRange: Range<Time> | null) => {
+        syncDealChartsToRange(indicator.id, timeRange)
+      }
+      chart.timeScale().subscribeVisibleTimeRangeChange(oscSyncCallback)
+      syncCallbacksRef.current.set(indicator.id, oscSyncCallback)
       indicatorChartsRef.current.set(indicator.id, chart)
     })
 
     const existingOscillatorIds = new Set(oscillators.map(i => i.id))
     indicatorChartsRef.current.forEach((chart, id) => {
       if (!existingOscillatorIds.has(id)) {
+        const callback = syncCallbacksRef.current.get(id)
+        if (callback) {
+          try {
+            chart.timeScale().unsubscribeVisibleTimeRangeChange(callback)
+          } catch {
+            // Already unsubscribed
+          }
+          syncCallbacksRef.current.delete(id)
+        }
         try {
           chart.remove()
         } catch {
@@ -863,7 +947,7 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
     if (chartData.length > 0) {
       renderIndicators(chartData)
     }
-  }, [indicators, chartData, renderIndicators])
+  }, [indicators, chartData, renderIndicators, syncDealChartsToRange])
 
 
   // Calculate gain/loss info (matches the main position P&L calculation)

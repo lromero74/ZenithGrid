@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.16] - 2026-12-11
+
+### Fixed
+- Deal-card and trading-modal charts no longer yank a manual pan back on every data refresh: the first load still frames everything, live data follows only while you haven't moved the viewport, and the indicator sub-panels pan and zoom in sync with the main chart so events stay vertically aligned.
+
 ## [v3.70.15] - 2026-12-11
 
 ### Fixed
