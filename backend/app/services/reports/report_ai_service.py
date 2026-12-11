@@ -22,7 +22,7 @@ from app.services.reports.report_figure_validation import (
     build_verbatim_figures_block,
     substitute_token_figures,
     validate_figures_echo,
-    validate_summary_figures,
+    validate_or_repair_summary_figures,
 )
 
 logger = logging.getLogger(__name__)
@@ -148,6 +148,160 @@ def _truncate_detail(text: str, limit: int = 300) -> str:
     return text if len(text) <= limit else text[:limit] + "…"
 
 
+async def _run_provider_attempts(
+    client: Any,
+    prov: str,
+    base_prompt: str,
+    report_data: Dict[str, Any],
+) -> Tuple[
+    Optional[dict], Optional[Tuple[str, str]], bool, Optional[str]
+]:
+    """Run one provider's attempts: corrective retry, one bucket wait, repair.
+
+    Returns (tiered, failure, saw_error, validation_reason): tiered is set
+    on success (exact figures substituted, never [TOKEN] placeholders);
+    otherwise failure is the latest (kind, info) with kind "validation" or
+    "provider", saw_error notes a provider-side error, and
+    validation_reason carries the last cross-check failure for the
+    corrective-retry prompt and the run summary.
+    """
+    rate_limit_waited = False
+    last_validation_reason: Optional[str] = None
+    for attempt in range(1, MAX_SUMMARY_ATTEMPTS + 1):
+        # Corrective retry: a previous validation failure in this run
+        # tells the model exactly what to fix, instead of blindly
+        # resending the same prompt and hoping for a different roll.
+        if attempt > 1 and last_validation_reason:
+            prompt = (
+                base_prompt
+                + "\n\nCORRECTION — your previous attempt failed validation: "
+                + last_validation_reason
+                + " Rewrite the summary using ONLY [TOKEN] placeholders "
+                "for every figure; never write a raw $ amount, % figure, "
+                "or W/L count in prose."
+            )
+        else:
+            prompt = base_prompt
+        try:
+            raw_text = await _call_ai(client, prov, prompt)
+        except Exception as e:  # noqa: BLE001 — provider SDK errors are data
+            failure = ("provider", _truncate_detail(e))
+            if _is_hard_provider_error(e):
+                if classify_ai_error(e) == "rate_limited" and not rate_limit_waited:
+                    # Rate limits (unlike dead keys/credits) are transient:
+                    # free-tier per-minute buckets refill. Wait out one
+                    # bucket and spend a single extra attempt rather than
+                    # failing a whole scheduled run on a busy minute.
+                    rate_limit_waited = True
+                    logger.warning(
+                        "AI summary from %s hit a rate limit; waiting 65s "
+                        "for the bucket to refill before one last attempt",
+                        prov,
+                    )
+                    await asyncio.sleep(65)
+                    continue
+                # 401/403/402/404/credit error (or an already-waited rate
+                # limit): retrying is pointless.
+                logger.warning(
+                    "AI summary generation failed with %s (not retrying: %s)",
+                    prov, classify_ai_error(e),
+                )
+                await _record_report_ai_failure(prov, e)
+                return None, failure, True, last_validation_reason
+            if attempt < MAX_SUMMARY_ATTEMPTS:
+                logger.debug(
+                    "AI summary attempt %d/%d with %s errored (%s); retrying",
+                    attempt, MAX_SUMMARY_ATTEMPTS, prov, e,
+                )
+                continue
+            logger.warning(
+                "AI summary from %s errored after %d attempts: %s",
+                prov, MAX_SUMMARY_ATTEMPTS, e,
+            )
+            await _record_report_ai_failure(prov, e)
+            return None, failure, True, last_validation_reason
+        if not raw_text:
+            failure = ("provider", "empty response")
+            if attempt < MAX_SUMMARY_ATTEMPTS:
+                logger.debug(
+                    "AI summary attempt %d/%d with %s returned empty; retrying",
+                    attempt, MAX_SUMMARY_ATTEMPTS, prov,
+                )
+                continue
+            logger.warning(
+                "AI summary from %s returned empty after %d attempts",
+                prov, MAX_SUMMARY_ATTEMPTS,
+            )
+            return None, failure, True, last_validation_reason
+        # Tiers are parsed from the model's raw text: the validator
+        # substitutes [TOKEN]s itself and checks prose with placeholders
+        # masked, so correctly cited figures pass. Pre-substituting the
+        # tiers (as before) made the validator flag the server's own
+        # exact figures, and no figure-containing summary could pass.
+        # The ECHO block check still runs on substituted text -- tokens
+        # are allowed in the echo as well as prose, and the check
+        # verifies the rendered figures.
+        crosscheck_failure = validate_figures_echo(
+            substitute_token_figures(raw_text, report_data), report_data
+        )
+        tiered = _parse_tiered_summary(raw_text)
+        if crosscheck_failure is None:
+            # Repair rewrites raw figures that provably equal a defined
+            # metric as the [TOKEN] the model should have cited (noted,
+            # never silent); invented figures, unknown tokens and echo
+            # mismatches still fail closed.
+            crosscheck_failure, tiered, repair_notes = (
+                validate_or_repair_summary_figures(tiered, report_data)
+            )
+            for note in repair_notes:
+                logger.warning(
+                    "AI summary from %s auto-repaired prose figure: %s",
+                    prov, note,
+                )
+        if crosscheck_failure is None:
+            # Substitute AFTER validation: the stored tiers keep exact
+            # figures and never leak [TOKEN] placeholders to readers.
+            return (
+                {
+                    key: (
+                        substitute_token_figures(value, report_data)
+                        if isinstance(value, str)
+                        else value
+                    )
+                    for key, value in tiered.items()
+                },
+                None, False, last_validation_reason,
+            )
+        # Hallucinated figures: retry the SAME provider (a bad roll, not a
+        # dead key). Deliberately NOT recorded via _record_report_ai_failure
+        # -- a wrong number must not pollute the drift-monitor signal.
+        # The failed text is logged at WARNING in full (the root INFO level
+        # suppresses debug, which left production failures invisible, and
+        # the old 2000-char truncation hid the evidence) so the next
+        # production failure is diagnosable without reproducing it: it is
+        # our own report data echoed back, never key material. These
+        # responses are rare and small.
+        logger.warning(
+            "AI summary from %s failed text (attempt %d): %s",
+            prov, attempt, raw_text,
+        )
+        last_validation_reason = crosscheck_failure
+        if attempt < MAX_SUMMARY_ATTEMPTS:
+            logger.debug(
+                "AI summary from %s failed numeric cross-check "
+                "(attempt %d/%d): %s; retrying",
+                prov, attempt, MAX_SUMMARY_ATTEMPTS, crosscheck_failure,
+            )
+            continue
+        logger.warning(
+            "AI summary from %s failed numeric cross-check after %d attempts: %s",
+            prov, MAX_SUMMARY_ATTEMPTS, crosscheck_failure,
+        )
+    return None, ("validation", last_validation_reason or ""), False, (
+        last_validation_reason
+    )
+
+
 async def generate_report_summary(
     db: AsyncSession,
     user_id: int,
@@ -220,116 +374,16 @@ async def generate_report_summary(
 
         any_client_obtained = True
         base_prompt = _build_summary_prompt(report_data, period_label)
-        rate_limit_waited = False
-        last_validation_reason = None  # never leak one provider's failure into another's retry
-
-        for attempt in range(1, MAX_SUMMARY_ATTEMPTS + 1):
-            # Corrective retry: a previous validation failure in this run
-            # tells the model exactly what to fix, instead of blindly
-            # resending the same prompt and hoping for a different roll.
-            if attempt > 1 and last_validation_reason:
-                prompt = (
-                    base_prompt
-                    + "\n\nCORRECTION — your previous attempt failed validation: "
-                    + last_validation_reason
-                    + " Rewrite the summary using ONLY [TOKEN] placeholders "
-                    "for every figure; never write a raw $ amount, % figure, "
-                    "or W/L count in prose."
-                )
-            else:
-                prompt = base_prompt
-            try:
-                raw_text = await _call_ai(client, prov, prompt)
-            except Exception as e:  # noqa: BLE001 — provider SDK errors are data
-                last_failure = ("provider", _truncate_detail(e))
-                saw_provider_error = True
-                if _is_hard_provider_error(e):
-                    if classify_ai_error(e) == "rate_limited" and not rate_limit_waited:
-                        # Rate limits (unlike dead keys/credits) are transient:
-                        # free-tier per-minute buckets refill. Wait out one
-                        # bucket and spend a single extra attempt rather than
-                        # failing a whole scheduled run on a busy minute.
-                        rate_limit_waited = True
-                        logger.warning(
-                            "AI summary from %s hit a rate limit; waiting 65s "
-                            "for the bucket to refill before one last attempt",
-                            prov,
-                        )
-                        await asyncio.sleep(65)
-                        continue
-                    # 401/403/402/404/credit error (or an already-waited rate
-                    # limit): retrying is pointless.
-                    logger.warning(
-                        "AI summary generation failed with %s (not retrying: %s)",
-                        prov, classify_ai_error(e),
-                    )
-                    await _record_report_ai_failure(prov, e)
-                    break
-                if attempt < MAX_SUMMARY_ATTEMPTS:
-                    logger.debug(
-                        "AI summary attempt %d/%d with %s errored (%s); retrying",
-                        attempt, MAX_SUMMARY_ATTEMPTS, prov, e,
-                    )
-                    continue
-                logger.warning(
-                    "AI summary from %s errored after %d attempts: %s",
-                    prov, MAX_SUMMARY_ATTEMPTS, e,
-                )
-                await _record_report_ai_failure(prov, e)
-                break
-            if not raw_text:
-                last_failure = ("provider", "empty response")
-                saw_provider_error = True
-                if attempt < MAX_SUMMARY_ATTEMPTS:
-                    logger.debug(
-                        "AI summary attempt %d/%d with %s returned empty; retrying",
-                        attempt, MAX_SUMMARY_ATTEMPTS, prov,
-                    )
-                    continue
-                logger.warning(
-                    "AI summary from %s returned empty after %d attempts",
-                    prov, MAX_SUMMARY_ATTEMPTS,
-                )
-                break
-            # Token substitution first: the model emits [TOKEN] placeholders
-            # for covered facts, and the stored tiers keep the substituted
-            # exact figures. Validation then runs on the substituted text.
-            raw_text = substitute_token_figures(raw_text, report_data)
-            # The ECHO block lives at the top of the raw response (before the
-            # tier delimiters, which _parse_tiered_summary strips), so it is
-            # checked against the raw text; the tiered prose is checked after.
-            crosscheck_failure = validate_figures_echo(raw_text, report_data)
-            tiered = _parse_tiered_summary(raw_text)
-            if crosscheck_failure is None:
-                crosscheck_failure = validate_summary_figures(tiered, report_data)
-            if crosscheck_failure is None:
-                return tiered, prov
-            # Hallucinated figures: retry the SAME provider (a bad roll, not a
-            # dead key). Deliberately NOT recorded via _record_report_ai_failure
-            # -- a wrong number must not pollute the drift-monitor signal.
-            # The failed text is logged at WARNING in full (the root INFO level
-            # suppresses debug, which left production failures invisible, and
-            # the old 2000-char truncation hid the evidence) so the next
-            # production failure is diagnosable without reproducing it: it is
-            # our own report data echoed back, never key material. These
-            # responses are rare and small.
-            logger.warning(
-                "AI summary from %s failed text (attempt %d): %s",
-                prov, attempt, raw_text,
-            )
-            last_failure = ("validation", crosscheck_failure)
-            last_validation_reason = crosscheck_failure
-            if attempt < MAX_SUMMARY_ATTEMPTS:
-                logger.debug(
-                    "AI summary from %s failed numeric cross-check "
-                    "(attempt %d/%d): %s; retrying",
-                    prov, attempt, MAX_SUMMARY_ATTEMPTS, crosscheck_failure,
-                )
-                continue
-            logger.warning(
-                "AI summary from %s failed numeric cross-check after %d attempts: %s",
-                prov, MAX_SUMMARY_ATTEMPTS, crosscheck_failure,
-            )
+        # Never leak one provider's failure into another's retry: the
+        # helper starts each provider with a clean validation slate.
+        tiered, failure, saw_error, last_validation_reason = (
+            await _run_provider_attempts(client, prov, base_prompt, report_data)
+        )
+        if tiered is not None:
+            return tiered, prov
+        if failure is not None:
+            last_failure = failure
+        saw_provider_error = saw_provider_error or saw_error
 
     if pinned:
         if not any_client_obtained and last_failure is None:

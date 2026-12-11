@@ -175,7 +175,9 @@ class TestFailedTextWarningLog:
         self, mock_db, prod_report_data, caplog
     ):
         """test_failed_text_logged_in_full_at_warning."""
-        bad_text = "Win rate was 1.62% this period. " + "x" * 5000
+        # Cue-less invented figure: no sentence cues any metric, so repair
+        # stays out and the failure (plus the full-text log) stands.
+        bad_text = "Quantum flux was 1.62% this period. " + "x" * 5000
         with patch(
             "app.services.reports.report_ai_service._call_ai",
             new_callable=AsyncMock,

@@ -1132,7 +1132,45 @@ class TestSummaryCrossCheck:
         assert "1.0%" in reason
 
     @pytest.mark.asyncio
-    async def test_e2e_bad_summary_fails_closed_like_provider_failure(
+    async def test_e2e_misattributed_figure_corrected_and_accepted(
+        self, mock_db, crosscheck_report_data,
+    ):
+        """A misattributed-but-cued figure is repaired to the accurate value.
+
+        Production incident: the model wrote the change (-$4.09) as the
+        total open loss (-$83.20). The sentence uniquely cues UPNL_ABS,
+        so the server substitutes the accurate total on the first attempt
+        instead of blanking the insights -- and the stored tiers carry
+        exact figures, never [TOKEN] placeholders.
+        """
+        from app.services.reports import report_ai_service as service
+
+        bad_text = (
+            "---SUMMARY---\nAccount ended at $5,000.00. "
+            "Total open loss stands at -$4.09.\n"
+            "---DETAILED---\nTotal open loss: -$4.09."
+        )
+        with patch(
+            "app.services.ai_service.get_ai_client",
+            new_callable=AsyncMock,
+            return_value=MagicMock(),
+        ), patch.object(service, "_call_ai", new_callable=AsyncMock) as mock_call:
+            mock_call.return_value = bad_text
+            result, provider_used = await generate_report_summary(
+                db=mock_db,
+                user_id=1,
+                report_data=crosscheck_report_data,
+                period_label="Jun 29 - Jun 30",
+                provider="groq",
+            )
+        assert "_error" not in result
+        assert provider_used == "groq"
+        assert mock_call.await_count == 1
+        assert "-$83.20" in result["simple"]
+        assert "[UPNL_ABS]" not in result["simple"]
+        assert "-$4.09" not in result["simple"]
+
+    async def test_e2e_invented_figures_fail_closed_like_provider_failure(
         self, mock_db, crosscheck_report_data,
     ):
         """A hallucinating provider is retried then yields the error sentinel."""
@@ -1140,9 +1178,9 @@ class TestSummaryCrossCheck:
         from app.services.reports.report_ai_service import MAX_SUMMARY_ATTEMPTS
 
         bad_text = (
-            "---SUMMARY---\nAccount ended at $5,000.00. "
-            "Total open loss stands at -$4.09.\n"
-            "---DETAILED---\nTotal open loss: -$4.09."
+            "---SUMMARY---\nQuantum flux reached $0.99 "
+            "with 1.62% efficiency.\n"
+            "---DETAILED---\nFlux capped at $0.99."
         )
         with patch(
             "app.services.ai_service.get_ai_client",
