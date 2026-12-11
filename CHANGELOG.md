@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.11] - 2026-12-11
+
+### Fixed
+- Groq asks for at most 900 output tokens per call: its free tier rejects any request above the 1000/min ceiling outright, and our summaries fit comfortably underneath.
+
 ## [v3.70.10] - 2026-12-11
 
 ### Fixed

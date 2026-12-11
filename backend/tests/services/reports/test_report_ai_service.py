@@ -370,7 +370,9 @@ class TestCallAI:
         call_args = mock_client.chat.completions.create.call_args
         # Qwen follows [TOKEN] instructions; the reasoning model freelanced.
         assert call_args.kwargs["model"] == "qwen/qwen3.8-27b"
-        assert call_args.kwargs["max_tokens"] == 4096
+        # Groq free tier rejects requests asking for more than its per-minute
+        # output-token ceiling, so Groq asks small; other providers keep 4096.
+        assert call_args.kwargs["max_tokens"] == 900
 
 
 # ---------------------------------------------------------------------------

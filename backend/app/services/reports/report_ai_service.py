@@ -106,6 +106,10 @@ def _fmt_ai_coverage_pct(pct: float) -> str:
 
 # Max tokens for summary generation (2 tiers with structured markdown sections)
 MAX_SUMMARY_TOKENS = 4096
+# Groq's free tier caps *requested* output tokens per minute (qwen model:
+# 1000 OTPM) and rejects the call outright when max_tokens exceeds it --
+# our summaries fit in ~600, so ask small and stay under the ceiling.
+GROQ_MAX_OUTPUT_TOKENS = 900
 
 # System message for all AI providers — sets the role and output format
 _SYSTEM_MESSAGE = (
@@ -1001,7 +1005,7 @@ async def _call_ai(client, provider: str, prompt: str) -> Optional[str]:
     elif provider == "groq":
         response = await client.chat.completions.create(
             model=REPORT_MODEL_IDS["groq"],
-            max_tokens=MAX_SUMMARY_TOKENS,
+            max_tokens=GROQ_MAX_OUTPUT_TOKENS,
             messages=[
                 {"role": "system", "content": _SYSTEM_MESSAGE},
                 {"role": "user", "content": prompt},
