@@ -48,9 +48,20 @@ export function createOscillatorChart(
     handleScale: false,
   })
 
-  // Set up time scale synchronization with main chart
+  // Set up time scale synchronization with main chart: start aligned with
+  // the main chart's current view (not the library default window), then
+  // track its pans and zooms one-way (sub-panels are not directly
+  // pannable: handleScroll/handleScale are off).
   const syncTimeScale = () => {
     if (mainChartRef.current) {
+      const mainRange = mainChartRef.current.timeScale().getVisibleRange()
+      if (mainRange) {
+        try {
+          chart.timeScale().setVisibleRange(mainRange)
+        } catch {
+          // Chart may not have data yet
+        }
+      }
       mainChartRef.current.timeScale().subscribeVisibleTimeRangeChange((timeRange) => {
         if (chart && timeRange) {
           chart.timeScale().setVisibleRange(timeRange)
