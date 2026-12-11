@@ -5,6 +5,7 @@ import type { CandleData } from '../../../utils/indicators/types'
 import { calculateHeikinAshi } from '../../../utils/indicators/calculations'
 import { addPositionLines } from '../utils/positionLinesRenderer'
 import { addMarkers } from '../utils/chartMarkers'
+import { createViewportMemory, respectUserViewport } from '../../shared/chartViewport'
 
 /**
  * Hook for managing the main chart initialization and rendering
@@ -28,6 +29,9 @@ export function useMainChart(
   const mainSeriesRef = useRef<ISeriesApi<'Candlestick' | 'Bar' | 'Line' | 'Area' | 'Baseline'> | null>(null)
   const positionLinesRef = useRef<ISeriesApi<'Line'>[]>([])
   const isCleanedUpRef = useRef<boolean>(false)
+  // Last viewport WE set: a manual pan/zoom owns the viewport until the
+  // dataset identity (symbol/type) changes or the modal reopens.
+  const viewportMemoryRef = useRef(createViewportMemory())
 
   // Initialize chart
   useEffect(() => {
@@ -179,7 +183,14 @@ export function useMainChart(
       addMarkers(mainSeriesRef.current, position, chartData)
     }
 
-    chartRef.current.timeScale().fitContent()
+    // Fit once per dataset; afterwards follow live data only while the
+    // user has not panned or zoomed -- never yank a manual viewport.
+    // (Sub-panels track the main chart through their own subscription.)
+    respectUserViewport(
+      chartRef.current.timeScale(),
+      `${symbol}|${chartType}|${useHeikinAshi ? 'ha' : 'raw'}`,
+      viewportMemoryRef.current,
+    )
   }, [chartData, chartType, useHeikinAshi, position, symbol])
 
   return {
