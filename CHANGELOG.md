@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.15] - 2026-12-11
+
+### Fixed
+- AI insights can show numbers again. Two faults combined: the server substituted figure tokens before validating, so it flagged its own exact figures and no figure-containing summary could ever pass; and raw-but-correct figures (e.g. the true +$7.02 profit) failed instead of being repaired. Token-cited prose now validates, exact-match raw figures are rewritten as the token and noted in the logs, while invented numbers, unknown tokens, and echo mismatches still fail closed with the cause named.
+
 ## [v3.70.14] - 2026-12-11
 
 ### Fixed

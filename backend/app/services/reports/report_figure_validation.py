@@ -567,6 +567,200 @@ def validate_figures_echo(text: str, report_data: Dict[str, Any]) -> Optional[st
     return None
 
 
+_PROSE_FIGURE_PREFIX = "prose carries a figure:"
+
+_TOLERANCES = {"money": _MONEY_TOLERANCE, "pct": _WIN_RATE_TOLERANCE}
+
+# Words that carry no metric signal when mapping a sentence to a token.
+_CUE_STOPWORDS = frozenset(
+    "a an the and or with by from at on in of to for above below all week "
+    "held this that was were is are it its as so no not just".split()
+)
+
+
+def _stem_cue_word(word: str) -> str:
+    """Crude stemmer so 'ended'/'end' and 'positions'/'position' match.
+
+    Applied identically to sentence and cue words, so over-stemming can
+    only blur distinctions (handled by requiring a unique best score),
+    never invent a match one side does not share.
+    """
+    if len(word) > 5 and word.endswith("ing"):
+        return word[:-3]
+    if len(word) > 4 and word.endswith("ed") and not word.endswith("eed"):
+        return word[:-2]
+    if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us")):
+        return word[:-1]
+    return word
+
+
+def _content_words(text: str) -> List[str]:
+    """Lowercased stemmed content words: digits and stopwords dropped."""
+    return [
+        _stem_cue_word(w)
+        for w in re.findall(r"[a-z0-9]+", text.lower())
+        if not w.isdigit() and w not in _CUE_STOPWORDS
+    ]
+
+
+def _token_cue_texts(report_data: Dict[str, Any]) -> Dict[str, str]:
+    """Cue text per defined token: its description plus the goal name."""
+    values = build_token_values(report_data)
+    goals = _goal_token_source(report_data)
+    cues: Dict[str, str] = {}
+    for token in values:
+        if token.startswith("GOAL"):
+            idx_str, _, suffix = token[4:].partition("_")
+            try:
+                idx = int(idx_str) - 1
+                goal = goals[idx] if 0 <= idx < len(goals) else {}
+                name = goal.get("name", "") if isinstance(goal, dict) else ""
+            except ValueError:
+                name = ""
+            base = _TOKEN_DESCRIPTIONS.get(f"GOAL_{suffix}", "goal figure")
+            cues[token] = f"{base} {name}"
+        else:
+            cues[token] = _TOKEN_DESCRIPTIONS.get(token, "")
+    return cues
+
+
+def _cued_token(
+    sentence: str, kind: str, report_data: Dict[str, Any]
+) -> Optional[str]:
+    """The uniquely cued same-kind token for a sentence, if any.
+
+    Scores defined tokens by shared content words with the sentence;
+    returns the token only on a strict unique maximum of at least one
+    shared word. Ties and cue-less sentences fail closed (None).
+    """
+    words = set(_content_words(sentence))
+    if not words:
+        return None
+    values = build_token_values(report_data)
+    cues = _token_cue_texts(report_data)
+    scored = [
+        (len(words & set(_content_words(cues[token]))), token)
+        for token, (_, _, tkind) in values.items()
+        if tkind == kind and cues.get(token)
+    ]
+    if not scored:
+        return None
+    scored.sort(reverse=True)
+    if scored[0][0] == 0:
+        return None
+    if len(scored) > 1 and scored[1][0] == scored[0][0]:
+        return None
+    return scored[0][1]
+
+
+def repair_matching_raw_figures(
+    tiered: dict, report_data: Dict[str, Any]
+) -> Tuple[dict, List[str]]:
+    """Rewrite raw figures as the [TOKEN] the sentence is about.
+
+    Production: the model writes figures raw instead of as [TOKEN]s --
+    sometimes the TRUE figure ("win rate 100.0%"), sometimes a figure
+    that belongs to another metric ("total open loss stands at -$4.09"
+    when the total is -$83.20). The sentence uniquely cues one defined
+    metric, so the server rewrites the span as that token; the normal
+    substitute-then-validate pipeline then renders the metric's exact
+    value, turning a wrong number into the accurate one. Sentences with
+    no unique cue, invented figures under a unique cue that still fail
+    re-validation, unknown tokens, echo mismatches and W/L counts fail
+    closed as before. Never mutates the input tiers.
+    """
+    token_values = build_token_values(report_data)
+    if not token_values or not isinstance(tiered, dict):
+        return tiered, []
+    repaired = dict(tiered)
+    notes: List[str] = []
+    for key in ("simple", "detailed"):
+        text = repaired.get(key)
+        if not isinstance(text, str) or not text.strip():
+            continue
+        # Mask [TOKEN] spans with equal-length blanks so offsets into the
+        # original hold while placeholders can never match as figures.
+        masked = _TOKEN_RE.sub(lambda m: " " * len(m.group(0)), text)
+        spans: List[Tuple[int, int, float, str]] = []
+        for match in _MONEY_RE.finditer(masked):
+            cited, _ = _parse_money_match(match)
+            if cited is None:
+                continue
+            # The pattern admits leading blanks; the splice must keep
+            # them (the note shows the figure without the padding).
+            lead = len(match.group(0)) - len(match.group(0).lstrip(" "))
+            spans.append((match.start() + lead, match.end(), cited, "money"))
+        for match in _PCT_RE.finditer(masked):
+            try:
+                spans.append(
+                    (match.start(), match.end(), float(match.group("num")), "pct")
+                )
+            except ValueError:
+                continue
+        # Sentence spans with true offsets (split would lose them and
+        # str.find mislocates duplicate sentences).
+        sentences = [
+            (m.start(), m.end(), m.group(0))
+            for m in re.finditer(r"[^.!?\n]+", masked)
+        ]
+        # Reverse offset order; skip spans overlapping an earlier repair so
+        # one region is never rewritten twice.
+        claimed: List[Tuple[int, int]] = []
+        for start, end, cited, kind in sorted(spans, reverse=True):
+            if any(start < cend and cstart < end for cstart, cend in claimed):
+                continue
+            sentence = next(
+                (s for sstart, send, s in sentences if sstart <= start < send),
+                "",
+            )
+            token = _cued_token(sentence, kind, report_data) if sentence else None
+            if token is None:
+                continue
+            number = token_values[token][1]
+            raw_cited = text[start:end]
+            replacement = f"[{token}]"
+            text = text[:start] + replacement + text[end:]
+            # Original coordinates: reverse order means earlier spans are
+            # unaffected by this splice.
+            claimed.append((start, end))
+            if abs(cited - number) <= _TOLERANCES[kind]:
+                notes.append(f"repaired raw {raw_cited} as [{token}]")
+            else:
+                notes.append(
+                    f"corrected {raw_cited} to [{token}] "
+                    f"(={token_values[token][0]})"
+                )
+        repaired[key] = text
+    return repaired, notes
+
+
+def validate_or_repair_summary_figures(
+    tiered: Optional[dict], report_data: Dict[str, Any]
+) -> Tuple[Optional[str], dict, List[str]]:
+    """Validate tiers, repairing exact-match raw figures when possible.
+
+    Returns (failure, tiers_to_keep, repair_notes): failure None means the
+    tiers are valid -- possibly after repair, in which case notes name
+    every substitution. Only the fail-soft prose-figure class is
+    repairable; unknown tokens, echo mismatches and invented figures keep
+    their original failure with no notes. Pure: inputs never mutated.
+    """
+    failure = validate_summary_figures(tiered, report_data)
+    if (
+        failure is None
+        or not failure.startswith(_PROSE_FIGURE_PREFIX)
+        or not isinstance(tiered, dict)
+    ):
+        return failure, tiered if isinstance(tiered, dict) else {}, []
+    repaired, notes = repair_matching_raw_figures(tiered, report_data)
+    if not notes:
+        return failure, tiered, []
+    second = validate_summary_figures(repaired, report_data)
+    if second is not None:
+        return second, tiered, []
+    return None, repaired, notes
+
+
 def _unknown_token_hint(bad: str, report_data: Dict[str, Any]) -> str:
     """Did-you-mean hint for a cited token the report does not define.
 
