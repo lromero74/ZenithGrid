@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.13] - 2026-12-11
+
+### Fixed
+- Sync-preview deltas now name both account ends on every field line (e.g. `ai_provider — Paper Trading: gemini, Coinbase (Primary): groq`) in the goal, schedule, and bot sync dialogs — the same labeled format the link-badge hover already used — so a bare `gemini → groq` line can never read as the direction of change.
+
 ## [v3.70.12] - 2026-12-11
 
 ### Fixed

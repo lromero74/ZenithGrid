@@ -5,7 +5,7 @@ import type { ReportGoal, ReportSchedule } from '../../types'
 import { ModalClose } from '../shared/ModalClose'
 import {
   firstOutOfSyncHoverDelta,
-  formatPreviewDelta,
+  formatHoverDelta,
   getCachedDelta,
   goalPreviewToDelta,
   schedulePreviewToDelta,
@@ -140,6 +140,9 @@ export type SyncSibling = LinkedReportItem & { name: string }
 
 interface SyncModalBase {
   isOpen: boolean
+  // Nullable like the item types; the display helper falls back to
+  // `Account <id>` exactly as it does for the sibling end.
+  sourceAccountId: number | null | undefined
   siblings: SyncSibling[]
   accounts: Account[]
   onClose: () => void
@@ -160,6 +163,7 @@ function SyncReportModal({
   itemName,
   itemKind,
   sourceId,
+  sourceAccountId,
   siblings,
   accounts,
   onClose,
@@ -167,6 +171,7 @@ function SyncReportModal({
   isPending = false,
   fetchPreview,
 }: SyncModalBase & { itemName: string; itemKind: 'goal' | 'schedule'; sourceId: number }) {
+  const sourceAccountName = accountDisplayName(accounts, sourceAccountId)
   const [selected, setSelected] = useState<number[] | null>(null)
   const [typedName, setTypedName] = useState('')
   const [scope, setScope] = useState<ReportSyncScope>('all')
@@ -302,7 +307,17 @@ function SyncReportModal({
                     </p>
                   )
                 }
-                const lines = formatPreviewDelta(toDelta(entry))
+                // Same both-ends-labeled lines as the badge hover: a bare
+                // `a → b` line can never read as the direction of change.
+                const lines = formatHoverDelta(
+                  toDelta(entry),
+                  sourceAccountName,
+                  accountDisplayName(
+                    accounts,
+                    entry.sibling_account_id,
+                    entry.sibling_account_name,
+                  ),
+                )
                 if (lines == null) {
                   return (
                     <p key={id} className="text-slate-300">
@@ -368,7 +383,7 @@ export function SyncGoalModal({
   onSubmit,
   isPending = false,
   fetchPreview,
-}: Omit<SyncModalBase, 'siblings'> & {
+}: Omit<SyncModalBase, 'siblings' | 'sourceAccountId'> & {
   goal: ReportGoal
   siblings: ReportGoal[]
   fetchPreview?: (sourceId: number, scope: ReportSyncScope) => Promise<GoalSyncPreview>
@@ -379,6 +394,7 @@ export function SyncGoalModal({
       itemName={goal.name}
       itemKind="goal"
       sourceId={goal.id}
+      sourceAccountId={goal.account_id}
       siblings={siblings}
       accounts={accounts}
       onClose={onClose}
@@ -398,7 +414,7 @@ export function SyncScheduleModal({
   onSubmit,
   isPending = false,
   fetchPreview,
-}: Omit<SyncModalBase, 'siblings'> & {
+}: Omit<SyncModalBase, 'siblings' | 'sourceAccountId'> & {
   schedule: ReportSchedule
   siblings: ReportSchedule[]
   fetchPreview?: (
@@ -412,6 +428,7 @@ export function SyncScheduleModal({
       itemName={schedule.name}
       itemKind="schedule"
       sourceId={schedule.id}
+      sourceAccountId={schedule.account_id}
       siblings={siblings}
       accounts={accounts}
       onClose={onClose}
