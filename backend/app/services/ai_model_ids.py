@@ -18,11 +18,14 @@ AI_ANALYSIS_MODEL_IDS = {
     "groq": "openai/gpt-oss-120b",
 }
 
-# Model IDs used by report _call_ai().
+# Model IDs used by report _call_ai(). Groq runs the instruction-following
+# Qwen here, not the reasoning model: gpt-oss-120b freelanced raw figures
+# instead of copying [TOKEN]s in 9 straight validated rolls, while
+# qwen/qwen3.8-27b complied on probe. Analysis keeps the stronger model.
 REPORT_MODEL_IDS = {
     "claude": "claude-sonnet-4-5-20250929",
     "openai": "gpt-4o-mini",
     "gemini": "gemini-3.8-flash",
     "grok": "grok-3",
-    "groq": "openai/gpt-oss-120b",
+    "groq": "qwen/qwen3.8-27b",
 }
