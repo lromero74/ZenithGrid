@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.10] - 2026-12-11
+
+### Fixed
+- Groq reports now use `qwen/qwen3.8-27b`, which actually follows the copy-the-token instruction (verified live), instead of `gpt-oss-120b`, which freelanced raw figures in 9 straight validated rolls.
+- Drift-monitor tests establish their own keyless precondition instead of depending on ambient machine state (a dev `.env` with real keys broke them when pytest ran from `backend/`).
+
 ## [v3.70.9] - 2026-12-11
 
 ### Fixed

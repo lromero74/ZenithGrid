@@ -8,6 +8,7 @@ and one trader log line per state change (never per-check spam).
 All provider HTTP is mocked -- no real API calls (network guard enforced).
 """
 
+import contextlib
 import json
 import logging
 from datetime import timedelta
@@ -203,6 +204,24 @@ def _patch_key(provider, value):
     return patch.object(config.settings, attr, value)
 
 
+@contextlib.contextmanager
+def _no_system_keys():
+    """Clear ALL system API keys on app.config.settings.
+
+    The repo's backend/.env on a dev machine may hold real provider keys,
+    which pydantic loads relative to CWD -- so tests asserting "no key
+    anywhere" must establish that precondition themselves instead of
+    depending on ambient state (repo root has no .env, backend/ does).
+    """
+    from app import config
+    attrs = ["anthropic_api_key", "openai_api_key",
+             "gemini_api_key", "grok_api_key", "groq_api_key"]
+    with contextlib.ExitStack() as stack:
+        for attr in attrs:
+            stack.enter_context(patch.object(config.settings, attr, ""))
+        yield
+
+
 class TestRunCheck:
     """End-to-end daily check with mocked HTTP."""
 
@@ -216,12 +235,12 @@ class TestRunCheck:
         entry = result["groq"]
         assert entry["status"] == "degraded"
         assert entry["model_live"] is False
-        assert "openai/gpt-oss-120b" in (entry["reason"] or "")
+        assert "qwen/qwen3.8-27b" in (entry["reason"] or "")
 
     @pytest.mark.asyncio
     async def test_healthy_model_and_no_errors_marks_ok(self, drift_sm):
         from app.services import ai_drift_monitor as m
-        payload = {"data": [{"id": "openai/gpt-oss-120b"}]}
+        payload = {"data": [{"id": "openai/gpt-oss-120b"}, {"id": "qwen/qwen3.8-27b"}]}
         with _patch_key("groq", "sys-key"), \
                 patch.object(m, "_fetch_model_list", new=AsyncMock(return_value=payload)):
             result = await m.run_ai_drift_check_once(session_maker=drift_sm)
@@ -251,7 +270,7 @@ class TestRunCheck:
     async def test_unconfigured_when_no_key_anywhere(self, drift_sm):
         from app.services import ai_drift_monitor as m
         fetch = AsyncMock()
-        with patch.object(m, "_fetch_model_list", fetch):
+        with _no_system_keys(), patch.object(m, "_fetch_model_list", fetch):
             result = await m.run_ai_drift_check_once(session_maker=drift_sm)
         assert result["groq"]["status"] == "unconfigured"
         fetch.assert_not_called()
@@ -267,7 +286,7 @@ class TestRunCheck:
                                         api_key="user-key", is_active=True))
             await db.commit()
         fetch = AsyncMock()
-        with patch.object(m, "_fetch_model_list", fetch):
+        with _no_system_keys(), patch.object(m, "_fetch_model_list", fetch):
             result = await m.run_ai_drift_check_once(session_maker=drift_sm)
         assert result["groq"]["status"] == "ok"  # no errors; model check skipped w/o system key
         assert result["groq"]["model_live"] is None
@@ -276,7 +295,7 @@ class TestRunCheck:
     @pytest.mark.asyncio
     async def test_hard_error_rollup_marks_degraded_despite_live_model(self, drift_sm):
         from app.services import ai_drift_monitor as m
-        payload = {"data": [{"id": "openai/gpt-oss-120b"}]}
+        payload = {"data": [{"id": "openai/gpt-oss-120b"}, {"id": "qwen/qwen3.8-27b"}]}
         with _patch_key("groq", "sys-key"), \
                 patch.object(m, "_fetch_model_list", new=AsyncMock(return_value=payload)):
             await m.record_ai_failure("groq", _exc(404, "model not found"), session_maker=drift_sm)
@@ -289,7 +308,7 @@ class TestRunCheck:
     @pytest.mark.asyncio
     async def test_single_rate_limit_below_threshold_stays_ok(self, drift_sm):
         from app.services import ai_drift_monitor as m
-        payload = {"data": [{"id": "openai/gpt-oss-120b"}]}
+        payload = {"data": [{"id": "openai/gpt-oss-120b"}, {"id": "qwen/qwen3.8-27b"}]}
         with _patch_key("groq", "sys-key"), \
                 patch.object(m, "_fetch_model_list", new=AsyncMock(return_value=payload)):
             await m.record_ai_failure("groq", _exc(429, "slow"), session_maker=drift_sm)
@@ -300,7 +319,7 @@ class TestRunCheck:
     async def test_state_change_logs_once_then_silent_on_steady(self, drift_sm, caplog):
         from app.services import ai_drift_monitor as m
         payload_missing = {"data": [{"id": "something-else"}]}
-        payload_ok = {"data": [{"id": "openai/gpt-oss-120b"}]}
+        payload_ok = {"data": [{"id": "openai/gpt-oss-120b"}, {"id": "qwen/qwen3.8-27b"}]}
 
         def _groq_transitions():
             return [r for r in caplog.records if "provider 'groq' status" in r.message]
@@ -335,7 +354,7 @@ class TestRunCheck:
     @pytest.mark.asyncio
     async def test_status_persisted_to_settings(self, drift_sm):
         from app.services import ai_drift_monitor as m
-        payload = {"data": [{"id": "openai/gpt-oss-120b"}]}
+        payload = {"data": [{"id": "openai/gpt-oss-120b"}, {"id": "qwen/qwen3.8-27b"}]}
         with _patch_key("groq", "sys-key"), \
                 patch.object(m, "_fetch_model_list", new=AsyncMock(return_value=payload)):
             await m.run_ai_drift_check_once(session_maker=drift_sm)
