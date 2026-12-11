@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.12] - 2026-12-11
+
+### Fixed
+- When AI insights fail their own accuracy check, the retry now tells the model exactly which numbers were wrong instead of blindly rolling again — fewer dead "AI checked its own math and failed" reports.
+- A rate-limited insight run waits about a minute for the free-tier quota to refill and tries once more, instead of failing the whole report on a busy minute.
+
 ## [v3.70.11] - 2026-12-11
 
 ### Fixed

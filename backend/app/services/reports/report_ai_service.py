@@ -7,6 +7,7 @@ the user's own AI provider credentials.
 Returns two tiers (simple, detailed) in a single AI call.
 """
 
+import asyncio
 import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -218,16 +219,46 @@ async def generate_report_summary(
             continue
 
         any_client_obtained = True
-        prompt = _build_summary_prompt(report_data, period_label)
+        base_prompt = _build_summary_prompt(report_data, period_label)
+        rate_limit_waited = False
+        last_validation_reason = None  # never leak one provider's failure into another's retry
 
         for attempt in range(1, MAX_SUMMARY_ATTEMPTS + 1):
+            # Corrective retry: a previous validation failure in this run
+            # tells the model exactly what to fix, instead of blindly
+            # resending the same prompt and hoping for a different roll.
+            if attempt > 1 and last_validation_reason:
+                prompt = (
+                    base_prompt
+                    + "\n\nCORRECTION — your previous attempt failed validation: "
+                    + last_validation_reason
+                    + " Rewrite the summary using ONLY [TOKEN] placeholders "
+                    "for every figure; never write a raw $ amount, % figure, "
+                    "or W/L count in prose."
+                )
+            else:
+                prompt = base_prompt
             try:
                 raw_text = await _call_ai(client, prov, prompt)
             except Exception as e:  # noqa: BLE001 — provider SDK errors are data
                 last_failure = ("provider", _truncate_detail(e))
                 saw_provider_error = True
                 if _is_hard_provider_error(e):
-                    # 401/403/402/404/429/credit error: retrying is pointless.
+                    if classify_ai_error(e) == "rate_limited" and not rate_limit_waited:
+                        # Rate limits (unlike dead keys/credits) are transient:
+                        # free-tier per-minute buckets refill. Wait out one
+                        # bucket and spend a single extra attempt rather than
+                        # failing a whole scheduled run on a busy minute.
+                        rate_limit_waited = True
+                        logger.warning(
+                            "AI summary from %s hit a rate limit; waiting 65s "
+                            "for the bucket to refill before one last attempt",
+                            prov,
+                        )
+                        await asyncio.sleep(65)
+                        continue
+                    # 401/403/402/404/credit error (or an already-waited rate
+                    # limit): retrying is pointless.
                     logger.warning(
                         "AI summary generation failed with %s (not retrying: %s)",
                         prov, classify_ai_error(e),

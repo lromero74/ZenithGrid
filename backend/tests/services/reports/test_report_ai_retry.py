@@ -138,13 +138,13 @@ class TestSameProviderRetry:
 
 
 class TestHardErrorsNeverRetried:
-    """Hard provider errors (429/401/...) fail through with a single call."""
+    """Hard provider errors (401/...) fail through with a single call."""
 
     @pytest.mark.asyncio
-    async def test_hard_429_never_retried_asserts_single_call(
+    async def test_rate_limit_waits_once_then_retries(
         self, mock_db, sample_report_data
     ):
-        """test_hard_429_never_retried_asserts_single_call."""
+        """test_rate_limit_waits_once_then_retries."""
         err = Exception("429 Rate limited")
         err.status_code = 429
         with patch(
@@ -153,9 +153,11 @@ class TestHardErrorsNeverRetried:
         ) as mock_call, patch(
             "app.services.ai_service.get_ai_client",
             new_callable=AsyncMock,
-        ) as mock_get:
+        ) as mock_get, patch(
+            "asyncio.sleep", new_callable=AsyncMock
+        ) as mock_sleep:
             mock_get.return_value = _groq_client()
-            mock_call.side_effect = err
+            mock_call.side_effect = [err, err]
 
             result, provider_used = await generate_report_summary(
                 db=mock_db,
@@ -165,9 +167,44 @@ class TestHardErrorsNeverRetried:
                 provider="groq",
             )
 
-        assert mock_call.call_count == 1
+        # One 65s bucket wait, one retry, then give up -- never a hot loop.
+        assert mock_sleep.call_count == 1
+        assert mock_sleep.call_args[0][0] == 65
+        assert mock_call.call_count == 2
         assert provider_used is None
         assert result["_error"] == "provider_failed"
+
+    @pytest.mark.asyncio
+    async def test_corrective_retry_resends_failures_and_recovers(
+        self, mock_db, sample_report_data
+    ):
+        """test_corrective_retry_resends_failures_and_recovers."""
+        with patch(
+            "app.services.reports.report_ai_service._call_ai",
+            new_callable=AsyncMock,
+        ) as mock_call, patch(
+            "app.services.ai_service.get_ai_client",
+            new_callable=AsyncMock,
+        ) as mock_get:
+            mock_get.return_value = _groq_client()
+            mock_call.side_effect = [BAD_TIERED, GOOD_TIERED]
+
+            result, provider_used = await generate_report_summary(
+                db=mock_db,
+                user_id=1,
+                report_data=sample_report_data,
+                period_label="Jan 1 - Jan 7, 2026",
+                provider="groq",
+            )
+
+        assert provider_used == "groq"
+        assert "_error" not in result
+        assert result["simple"] == "Steady week, gains held across the closed trades."
+        assert mock_call.call_count == 2
+        # _call_ai(client, prov, prompt): the prompt is the 3rd positional.
+        retry_prompt = mock_call.call_args_list[1][0][2]
+        assert "CORRECTION" in retry_prompt
+        assert "1.62%" in retry_prompt or "0.99" in retry_prompt
 
     @pytest.mark.asyncio
     async def test_hard_401_never_retried_asserts_single_call(
