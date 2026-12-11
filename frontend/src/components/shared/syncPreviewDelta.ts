@@ -1,8 +1,9 @@
 /**
- * Shared drift-delta formatting + session cache for the linked-badge hover
- * previews. Badges adapt their own sync-preview entries into
+ * Shared drift-delta formatting + session cache for linked badges and sync
+ * modals. Badges and modals adapt their own sync-preview entries into
  * {@link PreviewDeltaInput} and share this one formatter, so the
- * `field: ours → theirs` lines read the same for goals, schedules and bots.
+ * `field — ours: x, theirs: y` lines read the same for goals, schedules
+ * and bots.
  */
 
 export interface PreviewFieldDiff {
@@ -23,21 +24,6 @@ function fmtValue(value: unknown): string {
   if (value === null || value === undefined) return '—'
   if (typeof value === 'string') return value === '' ? '—' : value
   return String(value)
-}
-
-/**
- * `field: ours → theirs` lines plus added/removed/changed names.
- * Null when the entry is in sync or carries no visible diff.
- */
-export function formatPreviewDelta(input: PreviewDeltaInput): string | null {
-  if (input.in_sync) return null
-  const lines = input.field_diffs.map(
-    (d) => `${d.field}: ${fmtValue(d.source)} → ${fmtValue(d.target)}`,
-  )
-  for (const name of input.added) lines.push(`+ ${name} (added)`)
-  for (const name of input.removed) lines.push(`- ${name} (removed)`)
-  for (const change of input.changed) lines.push(`~ ${change}`)
-  return lines.length > 0 ? lines.join('\n') : null
 }
 
 /**
