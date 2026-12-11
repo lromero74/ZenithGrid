@@ -5,6 +5,7 @@ the validator lives in one focused module; report_ai_service imports the
 shared numeric helpers back (one direction, no cycle).
 """
 
+import difflib
 import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -566,6 +567,35 @@ def validate_figures_echo(text: str, report_data: Dict[str, Any]) -> Optional[st
     return None
 
 
+def _unknown_token_hint(bad: str, report_data: Dict[str, Any]) -> str:
+    """Did-you-mean hint for a cited token the report does not define.
+
+    Production: the model cited [UPNL_TOTAL] (undefined) for the open-loss
+    figure and failed 3/3 corrective rolls on the bare "matches no defined
+    token" reason -- it could not map to [UPNL_ABS] unaided. So name the
+    closest defined tokens (same head segment first, then difflib) with
+    their meanings; the retry block carries this to the model verbatim.
+    Returns "" when nothing is close (a wild invention gets no steer).
+    """
+    defined = list(build_token_values(report_data))
+    if not defined:
+        return ""
+    head = bad.split("_", 1)[0]
+    same_head = [t for t in defined if t != bad and t.split("_", 1)[0] == head]
+    close = same_head + [
+        t for t in difflib.get_close_matches(bad, defined, n=2, cutoff=0.6)
+        if t not in same_head
+    ]
+    suggestions = close[:2]
+    if not suggestions:
+        return ""
+    named = "; ".join(
+        f"[{t}] ({_TOKEN_DESCRIPTIONS.get(t, 'defined figure token')})"
+        for t in suggestions
+    )
+    return f" -- did you mean {named}?"
+
+
 def _substituted_tiered_text(
     tiered: dict, report_data: Dict[str, Any],
 ) -> Tuple[str, str, Dict[str, Tuple[str, float, str]], Optional[str]]:
@@ -590,9 +620,11 @@ def _substituted_tiered_text(
     text = substitute_token_figures(raw, report_data)
     leftover = _TOKEN_RE.search(text)
     if leftover is not None:
+        bad = leftover.group(1)
         return "", "", {}, (
-            f"unknown token: cited [{leftover.group(1)}] matches no defined "
+            f"unknown token: cited [{bad}] matches no defined "
             f"figure token for this report"
+            f"{_unknown_token_hint(bad, report_data)}"
         )
     return text, raw, build_token_values(report_data), None
 

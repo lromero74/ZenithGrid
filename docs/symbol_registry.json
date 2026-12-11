@@ -5681,6 +5681,7 @@
       "_prose_figure_failure",
       "_strip_echo_and_figures_blocks",
       "_substituted_tiered_text",
+      "_unknown_token_hint",
       "build_facts_block",
       "build_token_figures_block",
       "build_token_values",
