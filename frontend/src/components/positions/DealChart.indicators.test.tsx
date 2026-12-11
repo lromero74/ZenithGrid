@@ -27,7 +27,15 @@ vi.mock('lightweight-charts', () => ({
       addBarSeries: series,
       removeSeries: () => {},
       remove: () => {},
-      timeScale: () => ({ fitContent: () => {}, setVisibleRange: () => {} }),
+      timeScale: () => ({
+        fitContent: () => {},
+        setVisibleRange: () => {},
+        scrollToRealTime: () => {},
+        getVisibleLogicalRange: () => null,
+        getVisibleRange: () => null,
+        subscribeVisibleTimeRangeChange: () => {},
+        unsubscribeVisibleTimeRangeChange: () => {},
+      }),
       priceScale: () => ({ applyOptions: () => {} }),
       applyOptions: () => {},
     }

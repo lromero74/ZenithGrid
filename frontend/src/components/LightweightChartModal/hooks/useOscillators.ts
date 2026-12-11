@@ -103,7 +103,13 @@ export function useOscillators(
     })
     oversoldSeries.setData(chartData.map(c => ({ time: c.time as Time, value: oversold })))
 
-    rsiChartRef.current.timeScale().fitContent()
+    // Track the main chart instead of refitting: a manual pan on
+    // the main chart moves this RSI sub-panel with it, so events
+    // stay vertically aligned on every data refresh.
+    const mainRange = mainChartRef.current?.timeScale().getVisibleRange()
+    if (mainRange) {
+      rsiChartRef.current.timeScale().setVisibleRange(mainRange)
+    }
 
     // Cleanup
     return () => {
@@ -180,7 +186,13 @@ export function useOscillators(
     })
     histogramSeries.setData(histogramData)
 
-    macdChartRef.current.timeScale().fitContent()
+    // Track the main chart instead of refitting: a manual pan on
+    // the main chart moves this MACD sub-panel with it, so events
+    // stay vertically aligned on every data refresh.
+    const mainRange = mainChartRef.current?.timeScale().getVisibleRange()
+    if (mainRange) {
+      macdChartRef.current.timeScale().setVisibleRange(mainRange)
+    }
 
     // Cleanup
     return () => {
@@ -267,7 +279,13 @@ export function useOscillators(
     })
     oversoldSeries.setData(chartData.map(c => ({ time: c.time as Time, value: 20 })))
 
-    stochasticChartRef.current.timeScale().fitContent()
+    // Track the main chart instead of refitting: a manual pan on
+    // the main chart moves this Stochastic sub-panel with it, so events
+    // stay vertically aligned on every data refresh.
+    const mainRange = mainChartRef.current?.timeScale().getVisibleRange()
+    if (mainRange) {
+      stochasticChartRef.current.timeScale().setVisibleRange(mainRange)
+    }
 
     // Cleanup
     return () => {
@@ -320,7 +338,13 @@ export function useOscillators(
       title: `ATR(${period})`,
     })
     atrSeries.setData(atrData)
-    atrChartRef.current.timeScale().fitContent()
+    // Track the main chart instead of refitting: a manual pan on
+    // the main chart moves this ATR sub-panel with it, so events
+    // stay vertically aligned on every data refresh.
+    const mainRange = mainChartRef.current?.timeScale().getVisibleRange()
+    if (mainRange) {
+      atrChartRef.current.timeScale().setVisibleRange(mainRange)
+    }
 
     return () => {
       if (atrChartRef.current) {
