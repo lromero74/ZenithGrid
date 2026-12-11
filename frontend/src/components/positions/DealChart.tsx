@@ -188,7 +188,7 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
           params: {
             product_id: selectedPair,
             granularity: timeframe,
-            limit: 300,
+            limit: 1000,
           },
           signal: controller.signal,
         })
@@ -920,6 +920,16 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
       }
       chart.timeScale().subscribeVisibleTimeRangeChange(oscSyncCallback)
       syncCallbacksRef.current.set(indicator.id, oscSyncCallback)
+      // A new sub-panel starts aligned with the main chart's current view
+      // instead of the library default window.
+      const mainRange = chartRef.current?.timeScale().getVisibleRange()
+      if (mainRange) {
+        try {
+          chart.timeScale().setVisibleRange(mainRange)
+        } catch {
+          // Chart may not have data yet
+        }
+      }
       indicatorChartsRef.current.set(indicator.id, chart)
     })
 
