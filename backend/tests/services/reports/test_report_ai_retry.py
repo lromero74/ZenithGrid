@@ -55,7 +55,10 @@ GOOD_TIERED = (
     "---SUMMARY---\nSteady week, gains held across the closed trades.\n"
     "---DETAILED---\nThe win rate above stayed firm; see the block for every figure."
 )
-BAD_TIERED = "---SUMMARY---\nTerrible week, win rate 1.62% and profit $0.99.\n---DETAILED---\nWin rate 1.62%."
+BAD_TIERED = (
+    "---SUMMARY---\nTerrible week, quantum flux $0.99 with 1.62% drift.\n"
+    "---DETAILED---\nFlux drift 1.62%."
+)
 
 
 def _groq_client():
@@ -205,6 +208,89 @@ class TestHardErrorsNeverRetried:
         retry_prompt = mock_call.call_args_list[1][0][2]
         assert "CORRECTION" in retry_prompt
         assert "1.62%" in retry_prompt or "0.99" in retry_prompt
+
+    @pytest.mark.asyncio
+    async def test_matching_raw_figure_repaired_first_try(
+        self, mock_db, sample_report_data, caplog
+    ):
+        """test_matching_raw_figure_repaired_first_try.
+
+        The model wrote the TRUE profit raw ($500 matches PERIOD_PROFIT
+        500.0): the server substitutes the exact text and accepts the
+        summary on the first attempt instead of burning retries on a
+        formatting miss -- and notes the repair.
+        """
+        raw = (
+            "---SUMMARY---\nProfit of $500 on the week.\n"
+            "---DETAILED---\nCosts stayed low."
+        )
+        with patch(
+            "app.services.reports.report_ai_service._call_ai",
+            new_callable=AsyncMock,
+        ) as mock_call, patch(
+            "app.services.ai_service.get_ai_client",
+            new_callable=AsyncMock,
+        ) as mock_get:
+            mock_get.return_value = _groq_client()
+            mock_call.side_effect = [raw]
+
+            with caplog.at_level("WARNING"):
+                result, provider_used = await generate_report_summary(
+                    db=mock_db,
+                    user_id=1,
+                    report_data=sample_report_data,
+                    period_label="Jan 1 - Jan 7, 2026",
+                    provider="groq",
+                )
+
+        assert provider_used == "groq"
+        assert "_error" not in result
+        assert mock_call.call_count == 1
+        assert "$500.00" in result["simple"]
+        assert "auto-repaired" in caplog.text
+        assert "PERIOD_PROFIT" in caplog.text or "ACCT_CHANGE" in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_token_compliant_prose_accepted_with_exact_figures(
+        self, mock_db, sample_report_data
+    ):
+        """test_token_compliant_prose_accepted_with_exact_figures.
+
+        Regression: the service pre-substituted [TOKEN]s before parsing,
+        so validation flagged the server's own exact figures and no
+        figure-containing summary could ever pass. A token-compliant
+        response must be accepted on the first attempt with exact
+        figures stored.
+        """
+        raw = (
+            "---SUMMARY---\nProfit was [PERIOD_PROFIT] this week.\n"
+            "---DETAILED---\nWin rate [WIN_RATE]."
+        )
+        with patch(
+            "app.services.reports.report_ai_service._call_ai",
+            new_callable=AsyncMock,
+        ) as mock_call, patch(
+            "app.services.ai_service.get_ai_client",
+            new_callable=AsyncMock,
+        ) as mock_get:
+            mock_get.return_value = _groq_client()
+            mock_call.side_effect = [raw]
+
+            result, provider_used = await generate_report_summary(
+                db=mock_db,
+                user_id=1,
+                report_data=sample_report_data,
+                period_label="Jan 1 - Jan 7, 2026",
+                provider="groq",
+            )
+
+        assert provider_used == "groq"
+        assert "_error" not in result
+        assert mock_call.call_count == 1
+        assert "+$500.00" in result["simple"]
+        assert "71.4%" in result["detailed"]
+        assert "[PERIOD_PROFIT]" not in result["simple"]
+        assert "[WIN_RATE]" not in result["detailed"]
 
     @pytest.mark.asyncio
     async def test_hard_401_never_retried_asserts_single_call(
@@ -611,12 +697,18 @@ class TestFiguresEchoValidation:
         tiered = {"simple": text, "detailed": None}
         assert validate_summary_figures(tiered, sample_report_data) is None
 
-    def test_genuine_win_rate_hallucination_still_fails(
+    def test_cueless_figure_hallucination_still_fails(
         self, sample_report_data
     ):
-        """test_genuine_win_rate_hallucination_still_fails."""
+        """test_cueless_figure_hallucination_still_fails.
+
+        A raw figure no sentence cues to a metric cannot be repaired --
+        there is nothing to map it to -- so it fails closed naming the
+        snippet. (A miscued figure whose sentence DOES cue a metric is
+        corrected to that metric's exact value instead.)
+        """
         sample_report_data["win_rate"] = 100.0
-        tiered = {"simple": BAD_TIERED, "detailed": None}
+        tiered = {"simple": "Quantum flux drift hit 1.62%.", "detailed": None}
         reason = validate_summary_figures(tiered, sample_report_data)
         assert reason is not None
         assert "prose carries a figure" in reason
