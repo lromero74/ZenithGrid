@@ -79,39 +79,42 @@ class TestFactsBlock:
     the smuggled figure.
     """
 
-    def test_facts_block_contains_exact_sentences_for_fixture(
+    def test_facts_block_contains_token_sentences_for_fixture(
         self, prod_report_data
     ):
-        """test_facts_block_contains_exact_sentences_for_fixture."""
+        """test_facts_block_contains_token_sentences_for_fixture."""
         block = build_facts_block(prod_report_data)
         assert "COPY the sentence" in block
         assert (
-            "Open positions changed -$4.09 in value this period; "
-            "total open-position loss stands at -$85.90." in block
+            "Open positions changed «UPNL_CHG» in value this period; "
+            "total open-position loss stands at «UPNL_ABS»." in block
         )
-        assert "Win rate was 100.0% (74W/0L, 74 total trades)." in block
-        assert "Realized trading profit was +$7.02." in block
         assert (
-            "Net deposits were -$1.85 "
+            "Win rate was «WIN_RATE» («WINS»W/«LOSSES»L, "
+            "«TOTAL_TRADES» total trades)." in block
+        )
+        assert "Realized trading profit was «PERIOD_PROFIT»." in block
+        assert (
+            "Net deposits were «NET_DEPOSITS» "
             "(unexplained residual, no transfer records)." in block
         )
-        assert "Goal 'Cover bills' coverage is 1% (behind target)." in block
+        assert "Goal 'Cover bills' coverage is «GOAL_COV_PCT» (behind target)." in block
+        # No raw figures anywhere in the FACTS block -- nothing to lift.
+        assert "$4.09" not in block
+        assert "100.0%" not in block
 
-    def test_facts_sentence_in_prose_fails(self, prod_report_data):
-        """test_facts_sentence_in_prose_fails."""
+    def test_token_sentence_in_prose_passes(self, prod_report_data):
+        """test_token_sentence_in_prose_passes."""
         block = build_facts_block(prod_report_data)
         copied = "\n".join(
             line for line in block.splitlines() if line.startswith("Win rate")
         )
-        assert copied
+        assert "«WIN_RATE»" in copied
         tiered = {"simple": copied, "detailed": None}
-        reason = validate_summary_figures(tiered, prod_report_data)
-        assert reason is not None
-        assert "prose carries a figure" in reason
-        assert "100.0%" in reason
+        assert validate_summary_figures(tiered, prod_report_data) is None
 
-    def test_all_facts_sentences_in_prose_fail(self, prod_report_data):
-        """test_all_facts_sentences_in_prose_fail."""
+    def test_all_token_sentences_in_prose_pass(self, prod_report_data):
+        """test_all_token_sentences_in_prose_pass."""
         block = build_facts_block(prod_report_data)
         sentences = [
             line for line in block.splitlines()
@@ -120,9 +123,7 @@ class TestFactsBlock:
         assert len(sentences) >= 5
         for sentence in sentences:
             tiered = {"simple": sentence, "detailed": None}
-            reason = validate_summary_figures(tiered, prod_report_data)
-            assert reason is not None
-            assert "prose carries a figure" in reason
+            assert validate_summary_figures(tiered, prod_report_data) is None
 
 
 class TestProductionFailuresStillFail:
