@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.19] - 2026-12-11
+
+### Fixed
+- Charts can pan back through 1000 candles again: the backend now stitches server-side 300-candle windows (Coinbase rejects wider windows), guarded by tests that fail against single-request fetching, and the frontend requests 1000 again.
+
 ## [v3.70.18] - 2026-12-11
 
 ### Fixed
