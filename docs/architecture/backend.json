@@ -173,7 +173,7 @@
     {
       "file": "routers/transfers_router.py",
       "prefix": "/api/transfers",
-      "purpose": "Deposit/withdrawal tracking: sync transfers from Coinbase, list with filtering, manual entry, summary stats. GET /api/transfers/summary and GET /api/transfers/recent-summary now aggregate in SQL (GROUP BY + SUM) instead of loading all rows into Python. v2.168.10: the GET read endpoints use accessible_account_ids from app.services.account.account_access so shared-account members (manager and shadow roles) can view transfer history, summary, and the dashboard recent-transfers widget for accounts shared with them, not just the account owner."
+      "purpose": "Deposit/withdrawal tracking: sync transfers from Coinbase, list with filtering, manual entry, summary stats. GET /api/transfers/summary and GET /api/transfers/recent-summary now aggregate in SQL (GROUP BY + SUM) instead of loading all rows into Python. v2.168.10: the GET read endpoints use accessible_account_ids from app.services.account.account_access so shared-account members (manager and shadow roles) can view transfer history, summary, and the dashboard recent-transfers widget for accounts shared with them, not just the account owner. v3.70.22: recent-summary accepts an optional account_id validated against accessible_account_ids (404 otherwise); omitted keeps the all-accounts aggregate."
     },
     {
       "file": "routers/alert_rules_router.py",

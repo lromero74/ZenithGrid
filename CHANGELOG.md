@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.22] - 2026-12-12
+
+### Fixed
+- Dashboard deposit note is now scoped to the selected account: the recent-summary endpoint accepts an optional account id (validated against accounts you can access) instead of always summing every account.
+- Toggling a bot on/off refreshes the dashboard list immediately instead of waiting up to 30s for the next poll.
+- An unreadable saved projection basis falls back to 7d instead of being sent verbatim.
+
+### Security
+- Same fix as above: cross-account transfer totals no longer leak into another account's dashboard note.
+
 ## [v3.70.21] - 2026-12-12
 
 ### Fixed
