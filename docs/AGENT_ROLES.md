@@ -648,10 +648,17 @@ exits — no planner sees another's spec in round one. The orchestrator
 then diffs the specs. Identical substance: proceed on either copy (keep
 both on file). Discrepancies: one bounded convergence round, with all
 round-one specs attached and the conflicts named; planners reconcile to a
-single spec, and whatever still disagrees is decided by the orchestrator
-with the reasons recorded — never by quiet majority. At most one
-convergence round; an unresolved panel goes to the human with the open
-points, not into a third round.
+single spec. Whatever still disagrees after that round is decided by this
+rule, never by quiet majority: the orchestrator decides methodological
+and format disputes (wording, structure, which proposal's text to keep),
+scope-neutral tie-breaks inside the approved spend, and conflicts where
+one side contradicts the room's existing contracts — with reasons
+recorded. Everything else goes to the human: scope expansion beyond the
+brief, extra spend (more consults), provider/model choice disputes,
+anything touching prod safety, money, or human-gated actions, and any
+disagreement that challenges the orchestrator's own prior decision. At
+most one convergence round; an unresolved panel goes to the human with
+the open points, not into a third round.
 
 Recall (orchestrator-owned decision, no human permission needed to ask,
 human word needed to spend): recall when tickets fail verification three
