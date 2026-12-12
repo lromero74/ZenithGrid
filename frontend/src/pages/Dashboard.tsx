@@ -38,6 +38,20 @@ const MarketSentimentCards = lazy(() =>
 
 const DEFERRED_DASHBOARD_QUERIES_DELAY_MS = 2000
 
+const PROJECTION_BASES = ['7d', '14d', '30d', '3m', '6m', '1y', 'all'] as const
+type ProjectionBasis = (typeof PROJECTION_BASES)[number]
+
+/** Stored projection-basis pref, validated like parseRateBasis; garbage/missing -> '7d'. */
+function parseProjectionBasis(raw: string | null | undefined): ProjectionBasis {
+  return (PROJECTION_BASES as readonly string[]).includes(raw ?? '')
+    ? (raw as ProjectionBasis)
+    : '7d'
+}
+
+function formatCrypto(amount: number | undefined | null, decimals: number = 8): string {
+  return (amount ?? 0).toFixed(decimals)
+}
+
 type Page = 'dashboard' | 'bots' | 'positions' | 'portfolio' | 'charts' | 'strategies' | 'settings'
 
 interface DashboardProps {
@@ -62,8 +76,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   })
   useEffect(() => { try { localStorage.setItem('zenith-show-stopped-bots', String(showStoppedBots)) } catch { /* ignored */ } }, [showStoppedBots])
 
-  const [projectionBasis, setProjectionBasis] = useState<string>(() => {
-    try { return localStorage.getItem('zenith-bots-projection-basis') || '7d' } catch { return '7d' }
+  const [projectionBasis, setProjectionBasis] = useState<ProjectionBasis>(() => {
+    try { return parseProjectionBasis(localStorage.getItem('zenith-bots-projection-basis')) } catch { return '7d' }
   })
   useEffect(() => { try { localStorage.setItem('zenith-bots-projection-basis', projectionBasis) } catch { /* ignored */ } }, [projectionBasis])
 
@@ -252,7 +266,6 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   // Same basis as the straight row now: one shared tooltip.
   const compTitle = rateTitle
 
-  const formatCrypto = (amount: number | undefined | null, decimals: number = 8) => (amount ?? 0).toFixed(decimals)
   const formatCurrency = formatUsd
 
   return (
@@ -445,7 +458,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                       <span>Portfolio Totals</span>
                       <select
                         value={projectionBasis}
-                        onChange={(e) => setProjectionBasis(e.target.value)}
+                        onChange={(e) => setProjectionBasis(parseProjectionBasis(e.target.value))}
                         className="bg-slate-700 text-xs text-slate-300 px-2 py-1 rounded border border-slate-600 font-normal"
                         title="Projection basis period"
                       >
@@ -709,8 +722,6 @@ const BotCard = memo(function BotCard({
     enabled: deferredQueriesEnabled && bot.is_active,
   })
 
-  const formatCrypto = (amount: number | undefined | null, decimals: number = 8) => (amount ?? 0).toFixed(decimals)
-
   const handleToggleBot = async (e: React.MouseEvent) => {
     e.stopPropagation()
     try {
@@ -721,6 +732,7 @@ const BotCard = memo(function BotCard({
       }
       // Refresh bot data without full page reload
       queryClient.invalidateQueries({ queryKey: ['bots'] })
+      queryClient.invalidateQueries({ queryKey: ['dashboard-bots'] })
       queryClient.invalidateQueries({ queryKey: ['bot-stats', bot.id] })
     } catch (err) {
       addToast({ type: 'error', title: 'Bot Toggle Failed', message: `${err}` })

@@ -83,6 +83,7 @@ describe('Dashboard startup query deferral', () => {
   beforeEach(() => {
     vi.useRealTimers()
     vi.clearAllMocks()
+    localStorage.removeItem('zenith-bots-projection-basis')
 
     vi.mocked(useAccount).mockReturnValue({
       selectedAccount: {
@@ -337,4 +338,35 @@ describe('Dashboard startup query deferral', () => {
     expect(screen.queryByText('(+0.81%)')).not.toBeInTheDocument()
     localStorage.removeItem('zenith-projected-rate-basis')
   }, 8000)
+
+  test('stop toggle invalidates the dashboard-bots list so it refetches without the 30s poll (T2)', async () => {
+    vi.mocked(botsApi.stop).mockResolvedValue(undefined as never)
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    const stopButton = await screen.findByRole('button', { name: /Stop/ })
+    await waitFor(() => {
+      expect(botsApi.getAll).toHaveBeenCalledTimes(1)
+    })
+    fireEvent.click(stopButton)
+    await waitFor(() => {
+      expect(botsApi.stop).toHaveBeenCalledWith(101)
+      expect(botsApi.getAll).toHaveBeenCalledTimes(2)
+    }, { timeout: 4000 })
+  }, 8000)
+
+  test('garbage stored projectionBasis falls back to 7d; a valid stored value is kept (T2)', async () => {
+    localStorage.setItem('zenith-bots-projection-basis', 'garbage')
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    await waitFor(() => {
+      expect(botsApi.getAll).toHaveBeenCalledWith('7d', 7)
+    })
+    expect(botsApi.getAll).not.toHaveBeenCalledWith('garbage', 7)
+  })
+
+  test('valid stored projectionBasis is preserved (T2)', async () => {
+    localStorage.setItem('zenith-bots-projection-basis', '30d')
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    await waitFor(() => {
+      expect(botsApi.getAll).toHaveBeenCalledWith('30d', 7)
+    })
+  })
 })
