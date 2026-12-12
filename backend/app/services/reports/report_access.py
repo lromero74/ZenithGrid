@@ -16,6 +16,24 @@ from app.models import Account, Report, ReportGoal, ReportSchedule, User
 from app.services.account.account_access import accessible_accounts_filter, manager_account_ids
 
 
+def accessible_goal_filter(current_user_id: int):
+    """SQLAlchemy filter clause matching goals the user can read.
+
+    Owner OR observer/manager of the owner's account — the same predicate
+    the single-goal fetch enforces, so list and preview sibling queries
+    cannot return rows the direct read would 404 on.
+    """
+    return or_(
+        ReportGoal.user_id == current_user_id,
+        ReportGoal.user_id.in_(
+            select(Account.user_id).where(
+                accessible_accounts_filter(current_user_id),
+                Account.user_id != current_user_id,
+            )
+        ),
+    )
+
+
 async def get_accessible_goal(
     db: AsyncSession, goal_id: int, current_user_id: int,
 ) -> ReportGoal:
@@ -23,15 +41,7 @@ async def get_accessible_goal(
     result = await db.execute(
         select(ReportGoal).where(
             ReportGoal.id == goal_id,
-            or_(
-                ReportGoal.user_id == current_user_id,
-                ReportGoal.user_id.in_(
-                    select(Account.user_id).where(
-                        accessible_accounts_filter(current_user_id),
-                        Account.user_id != current_user_id,
-                    )
-                ),
-            ),
+            accessible_goal_filter(current_user_id),
         )
     )
     goal = result.scalar_one_or_none()

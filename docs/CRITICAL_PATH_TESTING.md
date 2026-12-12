@@ -48,17 +48,21 @@ scan. There is no import edge from the changed module to these tests, so the
 import graph alone would miss them regardless of how thorough it is.
 
 `scripts/test_paths.toml` has an `[[aggregate]]` table for exactly this: each
-entry is `{ globs = [...], tests = [...] }`. Any changed path matching an
-aggregate's globs adds its `tests` to the backend selection, on top of
-whatever the import graph and the ordered `[[rule]]` table already picked
-(including for `backend/app/**` python, which today goes only through the
-import graph). Currently declared:
+entry is `{ globs = [...], tests = [...], suite = ... }` (`suite` defaults to
+`backend`). Any changed path matching an aggregate's globs adds its `tests`
+to that suite's selection, on top of whatever the import graph and the
+ordered `[[rule]]` table already picked (including for `backend/app/**`
+python, which today goes only through the import graph). Currently declared:
 
 - `backend/app/**` → `test_file_sizes.py`, `test_import_graph.py`,
   `test_auth_dependencies.py` (its `test_cached_dep_never_guards_writes`
   walks every app module for a decorator pattern).
 - `backend/app/**` + `scripts/symbol_registry.py` + `docs/symbol_registry.json`
   → `test_symbol_registry.py`.
+- `frontend/src/**` → `src/test/fileSizes.test.ts` (suite `frontend`): the
+  size test walks the tree instead of importing it, so `vitest related`
+  can never select it on its own. Named explicitly, `related` self-selects
+  it.
 
 Some tests that scan broadly are *not* declared, because they're already
 reached correctly: `test_pagination_bounds.py`, `test_reports_router*.py`, and

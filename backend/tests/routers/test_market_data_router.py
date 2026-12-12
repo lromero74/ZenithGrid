@@ -408,7 +408,10 @@ class TestGetCandlesPaging:
         assert mock_coinbase.get_candles.await_count == 4
         windows = [c.kwargs for c in mock_coinbase.get_candles.call_args_list]
         for w in windows:
-            assert w["end"] - w["start"] == 300 * step
+            # Windows never span more than 300 candles; the last one is
+            # sized to the 100 candles still needed, not a full 300.
+            assert w["end"] - w["start"] <= 300 * step
+        assert windows[-1]["end"] - windows[-1]["start"] == 100 * step
         for prev, cur in zip(windows, windows[1:]):
             assert cur["end"] <= prev["start"]
         candles = result["candles"]
@@ -420,8 +423,14 @@ class TestGetCandlesPaging:
         assert times[-1] == int(pages[0][0]["start"])
 
     @pytest.mark.asyncio
-    async def test_paging_stops_when_history_runs_out(self):
-        """A short page ends paging early instead of forcing empty calls."""
+    async def test_paging_continues_past_short_page(self):
+        """A short page is a hole, not run-out: the walk continues.
+
+        Contract change (audit): previously a 50-candle page stopped the
+        walk and dropped all older history. Now only empty windows (or the
+        limit/page budget) end the walk; genuinely exhausted history
+        returns empty pages until the budget runs out.
+        """
         from app.routers.market_data_router import get_candles, _candle_cache
 
         _candle_cache._cache.clear()
@@ -430,6 +439,8 @@ class TestGetCandlesPaging:
         mock_coinbase.get_candles = AsyncMock(side_effect=[
             _page_newest_first(newest, 300),
             _page_newest_first(newest - 300 * 300, 50),
+            [],
+            [],
         ])
 
         result = await get_candles(
@@ -437,7 +448,7 @@ class TestGetCandlesPaging:
             coinbase=mock_coinbase,
         )
 
-        assert mock_coinbase.get_candles.await_count == 2
+        assert mock_coinbase.get_candles.await_count == 4
         assert len(result["candles"]) == 350
 
     @pytest.mark.asyncio
@@ -1047,3 +1058,75 @@ class TestGetCandlesGapFill:
         )
         assert [c["time"] for c in result["candles"]] == [1700000060, 1700000120, 1700000180]
         assert all(c["volume"] != 0 for c in result["candles"])
+
+
+class TestFetchNativeCandlesPaged:
+    """Deep-history paging walks past holes and sizes windows to need."""
+
+    @pytest.mark.asyncio
+    async def test_short_page_does_not_stop_walk(self):
+        """A short page is a hole, not the end of history.
+
+        Regression: a mid-walk page with 47 candles (exchange hole)
+        stopped the backwards walk, dropping all older history. The walk
+        must continue past short pages; only an empty page run-out or the
+        limit stops it.
+        """
+        from app.routers.market_data_router import _fetch_native_candles_paged
+
+        seconds, end = 300, 1_700_000_000
+        newest = [_native_candle(end - seconds * (k + 1), 1.0) for k in range(300)]
+        hole_oldest = end - seconds * 301 - seconds * 47
+        hole = [_native_candle(hole_oldest + seconds * k, 1.0) for k in range(47)][::-1]
+        older_end = hole_oldest - seconds
+        older = [_native_candle(older_end - seconds * (k + 1), 1.0) for k in range(300)]
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(side_effect=[newest, hole, older])
+
+        result = await _fetch_native_candles_paged(
+            mock_coinbase, "BTC-USD", "FIVE_MINUTE", seconds, end, 700,
+        )
+        starts = [int(c["start"]) for c in result]
+        assert starts == sorted(starts)
+        assert len(result) == 300 + 47 + 300
+        assert starts[0] == older_end - seconds * 300
+        assert mock_coinbase.get_candles.await_count == 3
+
+    @pytest.mark.asyncio
+    async def test_empty_page_skips_window_and_continues(self):
+        """An empty window is the extreme hole: skip it, keep walking."""
+        from app.routers.market_data_router import _fetch_native_candles_paged
+
+        seconds, end = 300, 1_700_000_000
+        newest = [_native_candle(end - seconds * (k + 1), 1.0) for k in range(300)]
+        older_end = end - seconds * 301 - seconds * 300
+        older = [_native_candle(older_end - seconds * (k + 1), 1.0) for k in range(100)]
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(side_effect=[newest, [], older])
+
+        result = await _fetch_native_candles_paged(
+            mock_coinbase, "BTC-USD", "FIVE_MINUTE", seconds, end, 700,
+        )
+        assert len(result) == 400
+        assert mock_coinbase.get_candles.await_count == 3
+
+    @pytest.mark.asyncio
+    async def test_small_limit_requests_small_first_window(self):
+        """A 50-candle ask must not pull a 300-candle first window."""
+        from app.routers.market_data_router import _fetch_native_candles_paged
+
+        seconds, end = 300, 1_700_000_000
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(
+            return_value=[_native_candle(end - seconds * (k + 1), 1.0) for k in range(50)]
+        )
+
+        result = await _fetch_native_candles_paged(
+            mock_coinbase, "BTC-USD", "FIVE_MINUTE", seconds, end, 50,
+        )
+        assert len(result) == 50
+        _, kwargs = mock_coinbase.get_candles.await_args
+        assert kwargs["start"] == end - seconds * 50
+        assert kwargs["end"] == end

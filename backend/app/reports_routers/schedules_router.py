@@ -7,7 +7,7 @@ dependencies, and error paths are unchanged; only the module moved.
 from typing import Dict, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -214,6 +214,16 @@ async def schedule_sync_preview(
             ReportSchedule.link_group_id == source.link_group_id,
             ReportSchedule.user_id == source.user_id,
             ReportSchedule.id != source.id,
+            # Read-scoped rows, not group-membership rows: a sibling on an
+            # account the viewer cannot read must not appear in the preview
+            # (the sync path re-checks each target with get_writable_schedule;
+            # preview is a read and uses the read predicate).
+            or_(
+                ReportSchedule.user_id == current_user.id,
+                ReportSchedule.account_id.in_(
+                    await accessible_account_ids(db, current_user.id)
+                ),
+            ),
         )
     )
     siblings = list(sib_res.scalars().all())

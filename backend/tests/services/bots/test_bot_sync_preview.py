@@ -226,3 +226,78 @@ class TestBotSyncScope:
 
         with pytest.raises(ValueError, match="no items"):
             await sync_bot_config(db_session, bot, scope="items")
+
+
+class TestBotSyncPreviewSiblingAccess:
+    """Preview siblings are read-scoped rows, not group-membership rows."""
+
+    @pytest.mark.asyncio
+    async def test_preview_excludes_sibling_on_inaccessible_account(
+        self, db_session
+    ):
+        from app.bot_routers.bot_link_router import (
+            BotLinkRequest,
+            bot_sync_preview,
+            link_bot_to_account,
+        )
+        from app.models.sharing import AccountMembership
+
+        owner = await _make_user(db_session, "bprev_own@example.com")
+        live = await _make_account(db_session, owner.id, "Live")
+        paper = await _make_account(db_session, owner.id, "Paper", paper=True)
+        paper2 = await _make_account(db_session, owner.id, "Paper2", paper=True)
+        src = await _make_bot(db_session, owner.id, live.id, name="Live Bot")
+        hidden = await link_bot_to_account(
+            bot_id=src.id, body=BotLinkRequest(target_account_id=paper.id),
+            db=db_session, current_user=owner,
+        )
+        await link_bot_to_account(
+            bot_id=src.id, body=BotLinkRequest(target_account_id=paper2.id),
+            db=db_session, current_user=owner,
+        )
+        sib2_res = await db_session.execute(
+            select(Bot.id).where(
+                Bot.link_group_id == src.link_group_id, Bot.account_id == paper2.id,
+            )
+        )
+        sib2_id = sib2_res.scalar_one()
+
+        mgr = await _make_user(db_session, "bprev_mgr@example.com")
+        db_session.add_all([
+            AccountMembership(
+                account_id=live.id, user_id=mgr.id, role="manager", expires_at=None,
+            ),
+            AccountMembership(
+                account_id=paper2.id, user_id=mgr.id, role="manager", expires_at=None,
+            ),
+        ])
+        await db_session.flush()
+
+        # The manager reads the live source fine and sees the granted
+        # Paper2 sibling, but the Paper sibling sits on an account they
+        # cannot read: preview must name the former and neither the row
+        # nor identifying metadata of the latter.
+        preview = await bot_sync_preview(
+            bot_id=src.id, target_bot_id=None, scope="all",
+            db=db_session, current_user=mgr,
+        )
+        assert set(preview) == {sib2_id}
+        assert preview[sib2_id]["sibling_account_name"] == "Paper2"
+        with pytest.raises(HTTPException) as exc:
+            await bot_sync_preview(
+                bot_id=src.id, target_bot_id=hidden["id"],
+                db=db_session, current_user=mgr,
+            )
+        assert exc.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_preview_stranger_cannot_read_source(self, db_session):
+        from app.bot_routers.bot_link_router import bot_sync_preview
+
+        _, bot, _ = await _linked_pair(db_session, "bprev_stranger@example.com")
+        stranger = await _make_user(db_session, "bprev_stranger2@example.com")
+        with pytest.raises(HTTPException) as exc:
+            await bot_sync_preview(
+                bot_id=bot.id, db=db_session, current_user=stranger,
+            )
+        assert exc.value.status_code == 404

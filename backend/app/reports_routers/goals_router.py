@@ -24,6 +24,7 @@ from app.models import (
 )
 from app.services.account.account_access import accessible_accounts_filter
 from app.services.reports.report_access import (
+    accessible_goal_filter,
     get_accessible_goal,
     get_writable_goal,
 )
@@ -581,6 +582,9 @@ async def goal_sync_preview(
             ReportGoal.link_group_id == source.link_group_id,
             ReportGoal.user_id == source.user_id,
             ReportGoal.id != source.id,
+            # Same read predicate the direct goal fetch enforces: a
+            # legacy mixed-user group must not leak across users.
+            accessible_goal_filter(current_user.id),
         )
     )
     siblings = list(res.scalars().all())

@@ -33,6 +33,14 @@ export function useOscillators(
   const stochasticChartRef = useRef<IChartApi | null>(null)
   const atrChartRef = useRef<IChartApi | null>(null)
 
+  // Factory cleanup refs: each holds the chart-removal PLUS main-chart
+  // unsubscribe for its type. Bare .remove() leaves the subscription
+  // behind, so removal paths must call these instead.
+  const rsiCleanupRef = useRef<(() => void) | null>(null)
+  const macdCleanupRef = useRef<(() => void) | null>(null)
+  const stochasticCleanupRef = useRef<(() => void) | null>(null)
+  const atrCleanupRef = useRef<(() => void) | null>(null)
+
   // Check which indicators are enabled
   const hasRSI = useMemo(() => indicators.some(ind => ind.type === 'rsi'), [indicators])
   const hasMACD = useMemo(() => indicators.some(ind => ind.type === 'macd'), [indicators])
@@ -45,7 +53,8 @@ export function useOscillators(
     if (!rsiIndicator || !rsiContainerRef.current || chartData.length === 0) {
       // Clean up if RSI was removed
       if (rsiChartRef.current) {
-        rsiChartRef.current.remove()
+        rsiCleanupRef.current?.()
+        rsiCleanupRef.current = null
         rsiChartRef.current = null
       }
       return
@@ -53,13 +62,14 @@ export function useOscillators(
 
     // Create RSI chart if it doesn't exist
     if (!rsiChartRef.current) {
-      const { chartInstance, syncTimeScale } = createOscillatorChart(
+      const { chartInstance, cleanup, syncTimeScale } = createOscillatorChart(
         rsiContainerRef,
         mainChartRef,
         isCleanedUpRef
       )
       if (chartInstance) {
         rsiChartRef.current = chartInstance
+        rsiCleanupRef.current = cleanup
         syncTimeScale()
       }
     }
@@ -127,7 +137,8 @@ export function useOscillators(
     if (!macdIndicator || !macdContainerRef.current || chartData.length === 0) {
       // Clean up if MACD was removed
       if (macdChartRef.current) {
-        macdChartRef.current.remove()
+        macdCleanupRef.current?.()
+        macdCleanupRef.current = null
         macdChartRef.current = null
       }
       return
@@ -135,13 +146,14 @@ export function useOscillators(
 
     // Create MACD chart if it doesn't exist
     if (!macdChartRef.current) {
-      const { chartInstance, syncTimeScale } = createOscillatorChart(
+      const { chartInstance, cleanup, syncTimeScale } = createOscillatorChart(
         macdContainerRef,
         mainChartRef,
         isCleanedUpRef
       )
       if (chartInstance) {
         macdChartRef.current = chartInstance
+        macdCleanupRef.current = cleanup
         syncTimeScale()
       }
     }
@@ -210,7 +222,8 @@ export function useOscillators(
     if (!stochasticIndicator || !stochasticContainerRef.current || chartData.length === 0) {
       // Clean up if Stochastic was removed
       if (stochasticChartRef.current) {
-        stochasticChartRef.current.remove()
+        stochasticCleanupRef.current?.()
+        stochasticCleanupRef.current = null
         stochasticChartRef.current = null
       }
       return
@@ -218,13 +231,14 @@ export function useOscillators(
 
     // Create Stochastic chart if it doesn't exist
     if (!stochasticChartRef.current) {
-      const { chartInstance, syncTimeScale } = createOscillatorChart(
+      const { chartInstance, cleanup, syncTimeScale } = createOscillatorChart(
         stochasticContainerRef,
         mainChartRef,
         isCleanedUpRef
       )
       if (chartInstance) {
         stochasticChartRef.current = chartInstance
+        stochasticCleanupRef.current = cleanup
         syncTimeScale()
       }
     }
@@ -303,20 +317,22 @@ export function useOscillators(
     const atrIndicator = indicators.find(ind => ind.type === 'atr')
     if (!atrIndicator || !atrContainerRef.current || chartData.length === 0) {
       if (atrChartRef.current) {
-        atrChartRef.current.remove()
+        atrCleanupRef.current?.()
+        atrCleanupRef.current = null
         atrChartRef.current = null
       }
       return
     }
 
     if (!atrChartRef.current) {
-      const { chartInstance, syncTimeScale } = createOscillatorChart(
+      const { chartInstance, cleanup, syncTimeScale } = createOscillatorChart(
         atrContainerRef,
         mainChartRef,
         isCleanedUpRef
       )
       if (chartInstance) {
         atrChartRef.current = chartInstance
+        atrCleanupRef.current = cleanup
         syncTimeScale()
       }
     }

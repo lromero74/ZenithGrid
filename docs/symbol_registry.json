@@ -5618,6 +5618,7 @@
   "backend/app/services/reports/report_access.py": {
     "classes": {},
     "functions": [
+      "accessible_goal_filter",
       "get_accessible_goal",
       "get_writable_goal",
       "get_writable_schedule",

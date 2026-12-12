@@ -208,4 +208,46 @@ describe('LightweightChartModal viewport', () => {
     expect(mainChart().getRange()).toEqual({ from: 10, to: 60 })
     expect(sub.getRange()).toEqual({ from: 10, to: 60 })
   })
+
+  test('an RSI sub-panel added after a pan starts aligned with it', async () => {
+    await mountModal({ ...basePosition })
+
+    // The user pans first, while no sub-panel exists yet.
+    mainChart().userPan(10, 60)
+
+    // Then they add RSI: the new panel must open on the same view,
+    // not the library default window.
+    addRSI()
+    const sub = await waitFor(() => {
+      const found = createdCharts.slice(1)[0]
+      expect(found).toBeDefined()
+      return found!
+    })
+    expect(sub.getRange()).toEqual({ from: 10, to: 60 })
+  })
+
+  test('a removed RSI sub-panel stops tracking the main chart', async () => {
+    await mountModal({ ...basePosition })
+    addRSI()
+    const sub = await waitFor(() => {
+      const found = createdCharts.slice(1)[0]
+      expect(found).toBeDefined()
+      return found!
+    })
+
+    // Pan the main chart: the sub-panel follows through the subscription.
+    mainChart().userPan(10, 60)
+    await waitFor(() => expect(sub.getRange()).toEqual({ from: 10, to: 60 }))
+
+    // Toggle RSI off through the picker: the chart is removed and its
+    // main-chart subscription must go with it.
+    fireEvent.click(screen.getByText(/indicators \(\d+\)/i))
+    fireEvent.click(screen.getByRole('button', { name: /Relative Strength Index \(RSI\)/ }))
+    await waitFor(() => expect(screen.getByText(/indicators \(0\)/i)).toBeDefined())
+
+    // A later pan must not reach the removed panel.
+    mainChart().userPan(20, 70)
+    await waitFor(() => expect(mainChart().getRange()).toEqual({ from: 20, to: 70 }))
+    expect(sub.getRange()).toEqual({ from: 10, to: 60 })
+  })
 })

@@ -42,6 +42,11 @@ _MONEY_PAT = (
     r"(?P<num>\d[\d,]*(?:\.\d{1,2})?)(?!\d|\.\d|[kKmMbB])(?(lparen)\))"
 )
 _MONEY_RE = re.compile(_MONEY_PAT)
+# SI-suffixed money ("$4k", "$2.5M"): the trailing guard on _MONEY_PAT
+# deliberately rejects these (matching "4" of "$4k" would misread the
+# magnitude), so they need their own check -- a suffixed figure is still
+# a raw figure and prose may not carry one.
+_MONEY_SI_RE = re.compile(r"\(?\s*[+-]?\s*\$\s*[+-]?\s*\d[\d,]*(?:\.\d+)?\s*[kKmMbB]\b")
 _PCT_RE = re.compile(r"(?P<num>\d+(?:\.\d+)?)\s*%")
 _WL_RE = re.compile(r"(?P<w>\d+)\s*W\s*/\s*(?P<l>\d+)\s*L")
 
@@ -222,6 +227,8 @@ def _prose_figure_failure(prose: str) -> Optional[str]:
             candidates.append((match.start(), match.end(), f"cited {raw}"))
     for match in _PCT_RE.finditer(prose):
         candidates.append((match.start(), match.end(), f"cited {match.group('num')}%"))
+    for match in _MONEY_SI_RE.finditer(prose):
+        candidates.append((match.start(), match.end(), f"cited {match.group(0).strip()}"))
     for match in _WL_RE.finditer(prose):
         w_l = f"{match.group('w')}W/{match.group('l')}L"
         candidates.append((match.start(), match.end(), f"cited {w_l}"))
@@ -692,11 +699,22 @@ def repair_matching_raw_figures(
             spans.append((match.start() + lead, match.end(), cited, "money"))
         for match in _PCT_RE.finditer(masked):
             try:
-                spans.append(
-                    (match.start(), match.end(), float(match.group("num")), "pct")
-                )
+                cited = float(match.group("num"))
             except ValueError:
                 continue
+            # A minus immediately left (modulo blanks) belongs to the
+            # figure: "-75%" cites -75, and the repair span must consume
+            # the minus. Without this, repair rewrote only "75%" leaving
+            # "-[TOKEN]", which renders a false negative ("-100.0%")
+            # while validation stays green.
+            start = match.start()
+            j = start - 1
+            while j >= 0 and masked[j] == " ":
+                j -= 1
+            if j >= 0 and masked[j] == "-":
+                cited = -cited
+                start = j
+            spans.append((start, match.end(), cited, "pct"))
         # Sentence spans with true offsets (split would lose them and
         # str.find mislocates duplicate sentences).
         sentences = [

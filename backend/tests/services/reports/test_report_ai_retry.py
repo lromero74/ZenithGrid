@@ -178,6 +178,45 @@ class TestHardErrorsNeverRetried:
         assert result["_error"] == "provider_failed"
 
     @pytest.mark.asyncio
+    async def test_rate_limit_on_last_attempt_never_sleeps(
+        self, mock_db, sample_report_data
+    ):
+        """test_rate_limit_on_last_attempt_never_sleeps.
+
+        Regression: two empties then a 429 on the final attempt slept 65s
+        with no attempts left, recorded no provider failure, and reported
+        a validation failure with empty detail. A rate limit on the last
+        attempt must fail fast as a provider error carrying the 429 detail.
+        """
+        err = Exception("429 Rate limited")
+        err.status_code = 429
+        with patch(
+            "app.services.reports.report_ai_service._call_ai",
+            new_callable=AsyncMock,
+        ) as mock_call, patch(
+            "app.services.ai_service.get_ai_client",
+            new_callable=AsyncMock,
+        ) as mock_get, patch(
+            "asyncio.sleep", new_callable=AsyncMock
+        ) as mock_sleep:
+            mock_get.return_value = _groq_client()
+            mock_call.side_effect = ["", "", err]
+
+            result, provider_used = await generate_report_summary(
+                db=mock_db,
+                user_id=1,
+                report_data=sample_report_data,
+                period_label="Jan 1 - Jan 7, 2026",
+                provider="groq",
+            )
+
+        assert mock_call.call_count == 3
+        assert mock_sleep.call_count == 0
+        assert provider_used is None
+        assert result["_error"] == "provider_failed"
+        assert "429" in str(result.get("detail", ""))
+
+    @pytest.mark.asyncio
     async def test_corrective_retry_resends_failures_and_recovers(
         self, mock_db, sample_report_data
     ):

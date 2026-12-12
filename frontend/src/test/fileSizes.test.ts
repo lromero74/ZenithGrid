@@ -18,8 +18,11 @@ const DATA_EXEMPT = new Set([
 ])
 
 // Tracked debt: split order and seams recorded in docs/TECH_DEBT.md.
-// Empty: every source file fits the base cap. Add an entry only with a queued split.
-const RATCHETED: Record<string, number> = {}
+// Reports.tsx is pinned at its 2026-12-12 length pending the queued tab
+// split; add an entry only with a queued split.
+const RATCHETED: Record<string, number> = {
+  'pages/Reports.tsx': 1456,
+}
 
 const srcRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 

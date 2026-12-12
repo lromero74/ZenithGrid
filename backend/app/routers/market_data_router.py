@@ -192,9 +192,12 @@ async def _fetch_native_candles_paged(
 ) -> list:
     """Fetch up to `limit` candles ending at `end_time`, oldest-first returned.
 
-    Walks backwards from `end_time` in <=300-candle windows, stitching
-    pages oldest-first, deduping boundary overlaps, stopping early when a
-    page comes back short (history ran out). Returns ascending candles
+    Walks backwards from `end_time` in <=300-candle windows sized to the
+    candles still needed, stitching pages oldest-first and deduping
+    boundary overlaps. A short page is a hole (no-trade gap), not the end
+    of history, so the walk continues past it -- even an empty window is
+    skipped rather than stopping the walk. Only the limit (or the page
+    budget it implies) stops the walk. Returns ascending candles
     (exchange returns them newest-first).
     """
     pages = max(1, -(-limit // _NATIVE_PAGE_SIZE))
@@ -202,22 +205,29 @@ async def _fetch_native_candles_paged(
     seen: set = set()
     end = end_time
     for _ in range(pages):
-        start = end - seconds * _NATIVE_PAGE_SIZE
+        # Ask only for what is still needed: a 50-candle ask must not
+        # pull a 300-candle first window.
+        window = min(_NATIVE_PAGE_SIZE, limit - len(stitched))
+        start = end - seconds * window
         chunk = await coinbase.get_candles(
             product_id=product_id, start=start, end=end, granularity=interval
         )
         if not chunk:
-            break
+            # Empty window: skip it and keep walking -- it may be a hole
+            # with older history behind it. Progress is guaranteed: the
+            # skipped window lies strictly behind the new end.
+            end = start - seconds
+            continue
         chunk = sorted(chunk, key=lambda c: int(c["start"]))
         fresh = [c for c in chunk if int(c["start"]) not in seen]
         for c in fresh:
             seen.add(int(c["start"]))
         stitched = fresh + stitched
-        if len(chunk) < _NATIVE_PAGE_SIZE:
-            break
         if len(stitched) >= limit:
             break
-        end = int(chunk[0]["start"]) - seconds
+        # min() guards an exchange that ignores the window: end must move
+        # strictly backwards every iteration so the walk always terminates.
+        end = min(int(chunk[0]["start"]), end) - seconds
     return stitched[-limit:] if len(stitched) > limit else stitched
 
 
