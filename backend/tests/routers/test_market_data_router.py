@@ -361,6 +361,128 @@ class TestGetCandles:
         mock_coinbase.get_candles.assert_awaited_once()
 
 
+def _page_newest_first(newest_ts, count, step=300, base=1.0):
+    """Exchange-order page: newest candle first, string fields like prod."""
+    return [
+        {
+            "start": str(newest_ts - i * step),
+            "open": str(base + 0.001 * i),
+            "high": str(base + 0.002 * i),
+            "low": str(base - 0.001 * i),
+            "close": str(base + 0.0015 * i),
+            "volume": "100",
+        }
+        for i in range(count)
+    ]
+
+
+class TestGetCandlesPaging:
+    """Deep history pages backwards in <=300-candle windows.
+
+    Regression: requesting limit=1000 in one window made Coinbase answer
+    400, which the endpoint turned into a 500 that blanked every chart.
+    Windows must never span more than 300 candles.
+    """
+
+    @pytest.mark.asyncio
+    async def test_limit_above_300_pages_in_300_candle_windows(self):
+        """limit=1000 fetches four contiguous non-overlapping windows."""
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+        step = 300
+        newest = 1_700_089_700
+        pages = [
+            _page_newest_first(newest - k * 300 * step, 300)
+            for k in range(3)
+        ] + [_page_newest_first(newest - 3 * 300 * step, 100)]
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(side_effect=pages)
+
+        result = await get_candles(
+            product_id="ETH-BTC", granularity="FIVE_MINUTE", limit=1000,
+            coinbase=mock_coinbase,
+        )
+
+        assert mock_coinbase.get_candles.await_count == 4
+        windows = [c.kwargs for c in mock_coinbase.get_candles.call_args_list]
+        for w in windows:
+            assert w["end"] - w["start"] == 300 * step
+        for prev, cur in zip(windows, windows[1:]):
+            assert cur["end"] <= prev["start"]
+        candles = result["candles"]
+        assert len(candles) == 1000
+        times = [c["time"] for c in candles]
+        assert times == sorted(times)
+        assert len(set(times)) == 1000
+        assert times[0] == int(pages[3][-1]["start"])
+        assert times[-1] == int(pages[0][0]["start"])
+
+    @pytest.mark.asyncio
+    async def test_paging_stops_when_history_runs_out(self):
+        """A short page ends paging early instead of forcing empty calls."""
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+        newest = 1_700_089_700
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(side_effect=[
+            _page_newest_first(newest, 300),
+            _page_newest_first(newest - 300 * 300, 50),
+        ])
+
+        result = await get_candles(
+            product_id="ETH-BTC", granularity="FIVE_MINUTE", limit=1000,
+            coinbase=mock_coinbase,
+        )
+
+        assert mock_coinbase.get_candles.await_count == 2
+        assert len(result["candles"]) == 350
+
+    @pytest.mark.asyncio
+    async def test_overlapping_boundary_candle_deduped(self):
+        """A boundary candle returned in two windows appears once."""
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+        newest = 1_700_089_700
+        page1 = _page_newest_first(newest, 300)
+        page2 = _page_newest_first(newest - 299 * 300, 300)
+        assert page2[0]["start"] == page1[-1]["start"]
+
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(side_effect=[page1, page2])
+
+        result = await get_candles(
+            product_id="ETH-BTC", granularity="FIVE_MINUTE", limit=600,
+            coinbase=mock_coinbase,
+        )
+
+        times = [c["time"] for c in result["candles"]]
+        assert len(times) == len(set(times)) == 599
+        assert times == sorted(times)
+
+    @pytest.mark.asyncio
+    async def test_limit_within_300_makes_single_request(self):
+        """Small limits keep the previous single-request behavior."""
+        from app.routers.market_data_router import get_candles, _candle_cache
+
+        _candle_cache._cache.clear()
+        mock_coinbase = MagicMock()
+        mock_coinbase.get_candles = AsyncMock(
+            return_value=_page_newest_first(1_700_089_700, 10)
+        )
+
+        result = await get_candles(
+            product_id="ETH-BTC", granularity="FIVE_MINUTE", limit=10,
+            coinbase=mock_coinbase,
+        )
+
+        mock_coinbase.get_candles.assert_awaited_once()
+        assert len(result["candles"]) == 10
+
+
 # =============================================================================
 # GET /api/product-precision/{product_id}
 # =============================================================================

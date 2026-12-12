@@ -177,6 +177,50 @@ async def get_prices_batch(products: str, coinbase: CoinbaseClient = Depends(get
         raise HTTPException(status_code=500, detail="An internal error occurred")
 
 
+# Coinbase answers at most ~300 candles per request window (wider windows
+# 400), so deep history pages backwards in <=300-candle windows.
+_NATIVE_PAGE_SIZE = 300
+
+
+async def _fetch_native_candles_paged(
+    coinbase: CoinbaseClient,
+    product_id: str,
+    interval: str,
+    seconds: int,
+    end_time: int,
+    limit: int,
+) -> list:
+    """Fetch up to `limit` candles ending at `end_time`, oldest-first returned.
+
+    Walks backwards from `end_time` in <=300-candle windows, stitching
+    pages oldest-first, deduping boundary overlaps, stopping early when a
+    page comes back short (history ran out). Returns ascending candles
+    (exchange returns them newest-first).
+    """
+    pages = max(1, -(-limit // _NATIVE_PAGE_SIZE))
+    stitched: list = []
+    seen: set = set()
+    end = end_time
+    for _ in range(pages):
+        start = end - seconds * _NATIVE_PAGE_SIZE
+        chunk = await coinbase.get_candles(
+            product_id=product_id, start=start, end=end, granularity=interval
+        )
+        if not chunk:
+            break
+        chunk = sorted(chunk, key=lambda c: int(c["start"]))
+        fresh = [c for c in chunk if int(c["start"]) not in seen]
+        for c in fresh:
+            seen.add(int(c["start"]))
+        stitched = fresh + stitched
+        if len(chunk) < _NATIVE_PAGE_SIZE:
+            break
+        if len(stitched) >= limit:
+            break
+        end = int(chunk[0]["start"]) - seconds
+    return stitched[-limit:] if len(stitched) > limit else stitched
+
+
 @router.get("/candles")
 @with_caller(CALLER_ROUTER)
 async def get_candles(
@@ -260,20 +304,18 @@ async def get_candles(
             formatted_candles = aggregated[-effective_limit:] if len(aggregated) > effective_limit else aggregated
 
         else:
-            # Native interval - fetch directly
+            # Native interval - page backwards so no single window spans
+            # more than ~300 candles (Coinbase 400s wider windows).
             seconds = native_intervals.get(interval, 300)
             end_time = int(time.time())
-            start_time = end_time - (seconds * limit)
-
-            candles = await coinbase.get_candles(
-                product_id=product_id, start=start_time, end=end_time, granularity=interval
+            candles = await _fetch_native_candles_paged(
+                coinbase, product_id, interval, seconds, end_time, limit
             )
 
-            # Coinbase returns candles in reverse chronological order
             # Format: {"start": timestamp, "low": str, "high": str, "open": str, "close": str, "volume": str}
             # Fill quiet-period holes (buckets with no trades are omitted by
             # the exchange) so thin pairs render a continuous chart.
-            candles = fill_candle_gaps(list(reversed(candles)), seconds, limit)
+            candles = fill_candle_gaps(candles, seconds, limit)
             formatted_candles = []
             for candle in candles:  # Already chronological after the fill above
                 formatted_candles.append(
