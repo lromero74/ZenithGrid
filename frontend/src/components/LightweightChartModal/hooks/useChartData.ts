@@ -29,7 +29,7 @@ export function useChartData(
           params: {
             product_id: symbol,
             granularity: timeframe,
-            limit: 1000,
+            limit: 300,
           },
           signal: controller.signal,
         })

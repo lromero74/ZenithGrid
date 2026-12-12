@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.18] - 2026-12-11
+
+### Fixed
+- Revert the 1000-candle chart history: Coinbase rejects any single request window over ~300 candles with a 400, which broke every chart data load. Charts are back on 300 while deeper history is reworked as server-side stitching.
+
 ## [v3.70.17] - 2026-12-11
 
 ### Fixed
