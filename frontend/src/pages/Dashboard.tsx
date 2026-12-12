@@ -146,8 +146,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
 
   // Fetch recent deposit/withdrawal summary for deposit note
   const { data: transferSummary } = useQuery({
-    queryKey: ['transfer-recent-summary'],
-    queryFn: () => transfersApi.getRecentSummary(),
+    queryKey: ['transfer-recent-summary', selectedAccount?.id],
+    queryFn: () => transfersApi.getRecentSummary(selectedAccount?.id),
     enabled: deferredQueriesEnabled,
     staleTime: 300000, // 5 minutes
     refetchOnWindowFocus: false,
