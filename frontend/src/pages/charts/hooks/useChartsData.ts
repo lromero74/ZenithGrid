@@ -95,7 +95,7 @@ export function useChartsData(
             params: {
               product_id: selectedPair,
               granularity: selectedInterval,
-              limit: 1000,
+              limit: 300,
             },
             signal: controller.signal,
           }
