@@ -746,6 +746,96 @@ class TestSharedAccountRecentSummary:
         assert result["transfers"] == []
 
 
+class TestRecentSummaryAccountScoping:
+    """GET /api/transfers/recent-summary?account_id= scopes to ONE account."""
+
+    async def _two_accounts(self, db_session, tag):
+        user = User(email=f"rs_{tag}@example.com", hashed_password="x", is_active=True)
+        db_session.add(user)
+        await db_session.flush()
+        acct_a = Account(user_id=user.id, name="A", type="cex", exchange="coinbase", is_active=True)
+        acct_b = Account(user_id=user.id, name="B", type="cex", exchange="coinbase", is_active=True)
+        db_session.add_all([acct_a, acct_b])
+        await db_session.flush()
+        db_session.add_all([
+            AccountTransfer(
+                user_id=user.id, account_id=acct_a.id, transfer_type="deposit",
+                amount=1000.0, currency="USD", amount_usd=1000.0,
+                occurred_at=utcnow() - timedelta(days=2), source="coinbase_api",
+            ),
+            AccountTransfer(
+                user_id=user.id, account_id=acct_b.id, transfer_type="deposit",
+                amount=50.0, currency="USD", amount_usd=50.0,
+                occurred_at=utcnow() - timedelta(days=2), source="coinbase_api",
+            ),
+        ])
+        await db_session.flush()
+        return user, acct_a, acct_b
+
+    @pytest.mark.asyncio
+    async def test_scoped_to_account_b_excludes_account_a_deposits(self, db_session):
+        """Same user, two accounts: account_id=B must not include A's deposits."""
+        from app.routers.transfers_router import get_recent_summary
+
+        user, _a, acct_b = await self._two_accounts(db_session, "scope")
+        result = await get_recent_summary(account_id=acct_b.id, db=db_session, current_user=user)
+        assert result["last_30d_net_deposits_usd"] == 50.0
+        assert result["last_30d_deposit_count"] == 1
+        assert len(result["transfers"]) == 1
+
+    @pytest.mark.asyncio
+    async def test_no_account_id_still_aggregates_all_accounts(self, db_session):
+        """Backward compat: omitting account_id keeps the all-accounts total."""
+        from app.routers.transfers_router import get_recent_summary
+
+        user, _a, _b = await self._two_accounts(db_session, "noparam")
+        result = await get_recent_summary(db=db_session, current_user=user)
+        assert result["last_30d_net_deposits_usd"] == 1050.0
+        assert result["last_30d_deposit_count"] == 2
+
+    @pytest.mark.asyncio
+    async def test_unreadable_account_is_rejected(self, db_session):
+        """Security: another user's account id must be 404, not an empty/leaky result."""
+        from fastapi import HTTPException
+        from app.routers.transfers_router import get_recent_summary
+
+        _owner, acct_a, _b = await self._two_accounts(db_session, "idor_owner")
+        stranger = User(email="rs_idor_stranger@example.com", hashed_password="x", is_active=True)
+        db_session.add(stranger)
+        await db_session.flush()
+        with pytest.raises(HTTPException) as exc_info:
+            await get_recent_summary(account_id=acct_a.id, db=db_session, current_user=stranger)
+        assert exc_info.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_nonexistent_account_is_rejected(self, db_session):
+        """Failure: an unknown account id is 404."""
+        from fastapi import HTTPException
+        from app.routers.transfers_router import get_recent_summary
+
+        user, _a, _b = await self._two_accounts(db_session, "unknown")
+        with pytest.raises(HTTPException) as exc_info:
+            await get_recent_summary(account_id=999999, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_shared_member_can_scope_to_shared_account(self, db_session):
+        """Happy path: a member may scope to an account shared with them."""
+        from app.routers.transfers_router import get_recent_summary
+
+        owner, acct_a, _b = await self._two_accounts(db_session, "shared")
+        member = User(email="rs_shared_member@example.com", hashed_password="x", is_active=True)
+        db_session.add(member)
+        await db_session.flush()
+        db_session.add(AccountMembership(
+            account_id=acct_a.id, user_id=member.id, role="shadow",
+            invited_by_user_id=owner.id, expires_at=None,
+        ))
+        await db_session.flush()
+        result = await get_recent_summary(account_id=acct_a.id, db=db_session, current_user=member)
+        assert result["last_30d_net_deposits_usd"] == 1000.0
+
+
 class TestSharedAccountTransferSummary:
     """GET /api/transfers/summary honors shared-account membership."""
 

@@ -83,6 +83,7 @@ describe('Dashboard startup query deferral', () => {
   beforeEach(() => {
     vi.useRealTimers()
     vi.clearAllMocks()
+    localStorage.removeItem('zenith-bots-projection-basis')
 
     vi.mocked(useAccount).mockReturnValue({
       selectedAccount: {
@@ -181,6 +182,50 @@ describe('Dashboard startup query deferral', () => {
       expect(botsApi.getStats).toHaveBeenCalledWith(101)
     }, { timeout: 4000 })
   }, 5000)
+
+  test('recent deposit summary is requested for the selected account and refetched on switch', async () => {
+    const liveAccount = (id: number) => ({
+      selectedAccount: { id, name: `Live ${id}`, type: 'cex', is_paper_trading: false },
+    }) as unknown as ReturnType<typeof useAccount>
+    vi.mocked(useAccount).mockReturnValue(liveAccount(7))
+
+    const wrapper = createWrapper()
+    const { rerender } = render(<Dashboard onNavigate={vi.fn()} />, { wrapper })
+
+    await waitFor(() => {
+      expect(transfersApi.getRecentSummary).toHaveBeenCalledWith(7)
+    }, { timeout: 4000 })
+
+    vi.mocked(useAccount).mockReturnValue(liveAccount(8))
+    rerender(<Dashboard onNavigate={vi.fn()} />)
+
+    await waitFor(() => {
+      expect(transfersApi.getRecentSummary).toHaveBeenCalledWith(8)
+    }, { timeout: 4000 })
+  }, 10000)
+
+  test('does not show account A deposit note after switching to account B', async () => {
+    const liveAccount = (id: number) => ({
+      selectedAccount: { id, name: `Live ${id}`, type: 'cex', is_paper_trading: false },
+    }) as unknown as ReturnType<typeof useAccount>
+    vi.mocked(transfersApi.getRecentSummary).mockImplementation((async (accountId?: number) => ({
+      last_30d_net_deposits_usd: accountId === 7 ? 1234 : 0,
+    })) as never)
+    vi.mocked(useAccount).mockReturnValue(liveAccount(7))
+
+    const wrapper = createWrapper()
+    const { rerender } = render(<Dashboard onNavigate={vi.fn()} />, { wrapper })
+    await waitFor(() => {
+      expect(screen.getByText(/1,234\.00 deposited/)).toBeInTheDocument()
+    }, { timeout: 4000 })
+
+    vi.mocked(useAccount).mockReturnValue(liveAccount(8))
+    rerender(<Dashboard onNavigate={vi.fn()} />)
+
+    await waitFor(() => {
+      expect(screen.queryByText(/1,234\.00 deposited/)).not.toBeInTheDocument()
+    }, { timeout: 4000 })
+  }, 10000)
 
   test('keeps prop guard status deferred and gated to prop-firm accounts', async () => {
     vi.mocked(useAccount).mockReturnValue({
@@ -293,4 +338,35 @@ describe('Dashboard startup query deferral', () => {
     expect(screen.queryByText('(+0.81%)')).not.toBeInTheDocument()
     localStorage.removeItem('zenith-projected-rate-basis')
   }, 8000)
+
+  test('stop toggle invalidates the dashboard-bots list so it refetches without the 30s poll (T2)', async () => {
+    vi.mocked(botsApi.stop).mockResolvedValue(undefined as never)
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    const stopButton = await screen.findByRole('button', { name: /Stop/ })
+    await waitFor(() => {
+      expect(botsApi.getAll).toHaveBeenCalledTimes(1)
+    })
+    fireEvent.click(stopButton)
+    await waitFor(() => {
+      expect(botsApi.stop).toHaveBeenCalledWith(101)
+      expect(botsApi.getAll).toHaveBeenCalledTimes(2)
+    }, { timeout: 4000 })
+  }, 8000)
+
+  test('garbage stored projectionBasis falls back to 7d; a valid stored value is kept (T2)', async () => {
+    localStorage.setItem('zenith-bots-projection-basis', 'garbage')
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    await waitFor(() => {
+      expect(botsApi.getAll).toHaveBeenCalledWith('7d', 7)
+    })
+    expect(botsApi.getAll).not.toHaveBeenCalledWith('garbage', 7)
+  })
+
+  test('valid stored projectionBasis is preserved (T2)', async () => {
+    localStorage.setItem('zenith-bots-projection-basis', '30d')
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    await waitFor(() => {
+      expect(botsApi.getAll).toHaveBeenCalledWith('30d', 7)
+    })
+  })
 })

@@ -202,6 +202,9 @@ export const transfersApi = {
   delete: (id: number) => api.delete<{ detail: string }>(`/transfers/${id}`).then(r => r.data),
   getSummary: (params?: { start?: string; end?: string; account_id?: number }) =>
     api.get<{ net_deposits_usd: number; total_deposits_usd: number; total_withdrawals_usd: number; deposit_count: number; withdrawal_count: number }>('/transfers/summary', { params }).then(r => r.data),
-  getRecentSummary: () =>
-    api.get<TransferRecentSummary>('/transfers/recent-summary').then(r => r.data),
+  getRecentSummary: (accountId?: number) =>
+    (accountId === undefined
+      ? api.get<TransferRecentSummary>('/transfers/recent-summary')
+      : api.get<TransferRecentSummary>('/transfers/recent-summary', { params: { account_id: accountId } })
+    ).then(r => r.data),
 };
