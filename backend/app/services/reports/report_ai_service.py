@@ -187,11 +187,17 @@ async def _run_provider_attempts(
         except Exception as e:  # noqa: BLE001 — provider SDK errors are data
             failure = ("provider", _truncate_detail(e))
             if _is_hard_provider_error(e):
-                if classify_ai_error(e) == "rate_limited" and not rate_limit_waited:
+                if (
+                    classify_ai_error(e) == "rate_limited"
+                    and not rate_limit_waited
+                    and attempt < MAX_SUMMARY_ATTEMPTS
+                ):
                     # Rate limits (unlike dead keys/credits) are transient:
                     # free-tier per-minute buckets refill. Wait out one
                     # bucket and spend a single extra attempt rather than
-                    # failing a whole scheduled run on a busy minute.
+                    # failing a whole scheduled run on a busy minute. Never
+                    # wait on the last attempt -- no attempts remain, so the
+                    # sleep is pure delay before an identical outcome.
                     rate_limit_waited = True
                     logger.warning(
                         "AI summary from %s hit a rate limit; waiting 65s "

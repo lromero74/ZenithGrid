@@ -195,6 +195,11 @@ async def bot_sync_preview(
             Bot.link_group_id == source_bot.link_group_id,
             Bot.user_id == source_bot.user_id,
             Bot.id != source_bot.id,
+            # Read-scoped rows, not group-membership rows: a sibling on an
+            # account the viewer cannot read must not appear in the preview
+            # (the sync path already resolves targets through the write
+            # filter; preview is a read and uses the read filter).
+            await accessible_bot_filter(db, current_user.id),
         )
     )
     siblings = list(sib_res.scalars().all())

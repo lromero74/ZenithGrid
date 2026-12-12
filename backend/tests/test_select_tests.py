@@ -104,7 +104,17 @@ class TestPathRules:
 
     def test_frontend_change_selects_related_vitest_files(self, sel, repo):
         plan = sel.plan_for(["frontend/src/utils/newsHelpers.ts"], root=repo)
-        assert plan.suites["frontend"] == ["src/utils/newsHelpers.ts"]
+        assert plan.suites["frontend"] == [
+            "src/test/fileSizes.test.ts",
+            "src/utils/newsHelpers.ts",
+        ]
+
+    def test_frontend_source_change_selects_size_test(self, sel, repo):
+        # The size test walks the tree instead of importing it, so `vitest
+        # related` can never select it on its own: any frontend source
+        # change must add it explicitly.
+        plan = sel.plan_for(["frontend/src/pages/Reports.tsx"], root=repo)
+        assert "src/test/fileSizes.test.ts" in plan.suites["frontend"]
 
     def test_rust_change_selects_the_cargo_suite(self, sel, repo):
         plan = sel.plan_for(["backend-rs/src/stream/pipeline.rs"], root=repo)
@@ -272,8 +282,9 @@ class TestDiscoveryGuard:
         backend = REPO_ROOT / "backend"
         missing = []
         for agg in toml.get("aggregate", []):
+            root = REPO_ROOT / sel.SUITE_DIRS.get(agg.get("suite", "backend"), "backend")
             for t in agg["tests"]:
-                if not (backend / t).exists():
+                if not (root / t).exists():
                     missing.append(t)
         for t in toml.get("exempt", {}):
             if not (backend / t).exists():

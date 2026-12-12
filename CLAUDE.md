@@ -337,7 +337,7 @@ Use `/shipit` or follow the equivalent steps below for the full process. No sepa
    - Update `docs/architecture/index.json` version field
 3. Commit with all code + all documentation updates together
 4. Step 0: `python3 scripts/check_release_lineage.py <branch>` must print `lineage OK`. Merge to `release/v3.x` (--no-ff) for v3 releases (see Release Lines), then forward-merge `release/v3.x` into `main`
-5. **Tag BEFORE deploy** — version is read live from git tags
+5. **Tag BEFORE deploy** — version is read live from git tags. Tag the `release/v3.x` merge commit itself (the exact commit approved for shipment), never the `main` forward-merge; verify with `git log --oneline --decorate -1 vX.Y.Z` before pushing. Shipped tags are immutable — a misplaced tag stays, the process is fixed going forward.
 6. Push `release/v3.x`, `main`, and the tag
 7. Deploy to **fedora.local** (production since 2026-11-21) using [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md):
    - Use `ssh fedora.local`; deploy the exact tag (`git fetch --tags origin && git checkout vX.Y.Z`; `git describe --tags --exact-match` must match) with `python3 deployment/zgctl.py deploy vX.Y.Z --yes`, or the manual tagged procedure in DEPLOYMENT.md.

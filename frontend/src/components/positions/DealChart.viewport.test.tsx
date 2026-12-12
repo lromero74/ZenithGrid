@@ -14,7 +14,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 const viewport = { from: 0, to: 99 }
 const viewportCalls = { fitContent: 0, scrollToRealTime: 0, setData: 0 }
 
-const createdCharts: { id: string; fire: (range: { from: number; to: number }) => void; setRange: (from: number, to: number) => void; getRange: () => { from: number; to: number } }[] = []
+const createdCharts: {
+  id: string
+  fire: (range: { from: number; to: number }) => void
+  setRange: (from: number, to: number) => void
+  getRange: () => { from: number; to: number }
+  userPan: (from: number, to: number) => void
+  sets: () => number
+}[] = []
 
 vi.mock('lightweight-charts', () => ({
   createChart: (container: Element) => {
@@ -27,6 +34,7 @@ vi.mock('lightweight-charts', () => ({
       removePriceLine: () => {},
     })
     let range = { from: 0, to: 99 }
+    let sets = 0
     const subs = new Set<(r: { from: number; to: number } | null) => void>()
     const fire = (r: { from: number; to: number }) => {
       subs.forEach((cb) => cb({ ...r }))
@@ -56,6 +64,7 @@ vi.mock('lightweight-charts', () => ({
       getVisibleLogicalRange: () => ({ ...range }),
       getVisibleRange: () => ({ ...range }),
       setVisibleRange: (r: { from: number; to: number }) => {
+        sets += 1
         range = { from: r.from, to: r.to }
         fire(range)
       },
@@ -79,6 +88,7 @@ vi.mock('lightweight-charts', () => ({
         fire(range)
       },
       getRange: () => ({ ...range }),
+      sets: () => sets,
     })
     return api
   },
@@ -263,6 +273,30 @@ describe('DealChart viewport', () => {
     await waitFor(() =>
       expect(mainChart().getRange()).toEqual({ from: 5, to: 55 })
     )
+  })
+
+  test('a removed sub-panel stops receiving pans', async () => {
+    seedRSI()
+    const { refreshChart } = await mountChart({ ...basePosition })
+    await waitFor(() => expect(subCharts().length).toBeGreaterThan(0))
+    const sub = subCharts()[0]
+
+    // Pan with the sub-panel present: it follows.
+    mainChart().userPan(10, 60)
+    await waitFor(() => expect(sub.getRange()).toEqual({ from: 10, to: 60 }))
+    const setsAfterFollow = sub.sets()
+    expect(setsAfterFollow).toBeGreaterThan(0)
+
+    // Remove the indicator through its chip button.
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Remove Relative Strength Index (RSI)' })
+    )
+    await refreshChart()
+
+    // A later pan must not reach the removed panel.
+    mainChart().userPan(20, 70)
+    await waitFor(() => expect(mainChart().getRange()).toEqual({ from: 20, to: 70 }))
+    expect(sub.sets()).toBe(setsAfterFollow)
   })
 
   test('a sub-panel added later starts aligned with the panned main chart', async () => {

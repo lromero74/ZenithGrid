@@ -259,6 +259,65 @@ class TestTokenSubstitution:
         assert "did you mean" not in reason
 
 
+class TestProseFigureSign:
+    """A leading minus belongs to the cited figure: the repair span eats it."""
+
+    def test_negated_pct_repair_consumes_minus(self, prod_9x9_data):
+        """test_negated_pct_repair_consumes_minus.
+
+        Regression: "Win rate was -75%" was repaired to "-[WIN_RATE]"
+        (span covered only "75%"), which renders the false claim
+        "-100.0%" while validation stays green. The minus belongs to the
+        cited figure, so the repair span must consume it and the rendered
+        text must carry the token's true sign.
+        """
+        tiered = {
+            "simple": "Win rate was -75% this period.",
+            "detailed": None,
+        }
+        failure, repaired, notes = validate_or_repair_summary_figures(
+            tiered, prod_9x9_data
+        )
+        assert failure is None
+        assert repaired["simple"] == "Win rate was [WIN_RATE] this period."
+        assert "corrected -75% to [WIN_RATE]" in notes[0]
+
+    def test_negative_token_matches_negated_cite(self, prod_9x9_data):
+        """test_negative_token_matches_negated_cite."""
+        tiered = {
+            "simple": "Total open loss stands at -$85.90 right now.",
+            "detailed": None,
+        }
+        failure, repaired, notes = validate_or_repair_summary_figures(
+            tiered, prod_9x9_data
+        )
+        assert failure is None
+        assert "[UPNL_ABS]" in repaired["simple"]
+        assert any("UPNL_ABS" in note for note in notes)
+
+
+class TestProseFigureSuffix:
+    """SI-suffixed figures ($4k) are figures and must fail, never pass."""
+
+    def test_si_suffix_money_figure_fails_closed(self, prod_9x9_data):
+        """test_si_suffix_money_figure_fails_closed.
+
+        Regression: "$4k" slipped through validation entirely (the money
+        pattern rejects the k-suffix, so no figure was ever seen) and a
+        compliant-looking summary with a raw figure shipped.
+        """
+        tiered = {
+            "simple": "Realized trading profit was $4k this period.",
+            "detailed": None,
+        }
+        failure, _repaired, notes = validate_or_repair_summary_figures(
+            tiered, prod_9x9_data
+        )
+        assert failure is not None
+        assert "4k" in failure
+        assert notes == []
+
+
 class TestProseFigureRepair:
     """Exact-match raw figures are repaired, not failed.
 

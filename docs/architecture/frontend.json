@@ -702,7 +702,7 @@
         },
         {
           "file": "components/positions/DealChart.tsx",
-          "purpose": "Buy/sell history visualization within position; safety order price lines rendered via createPriceLine O(d) instead of addLineSeries+setData O(d\u00d7n); tracks active lines in soPriceLinesRef; imports LineStyle from lightweight-charts. v3.11.0: draws grace SO trigger lines and markers in amber to distinguish them from standard safety order levels. v3.40.0: draws locked ATR safety_order_plan.targets when present. v3.41.0: chart ATR indicator is a separate pane (calculateATR + isOscillatorIndicator); period + color settings via positions/IndicatorModals."
+          "purpose": "Buy/sell history visualization within position; safety order price lines rendered via createPriceLine O(d) instead of addLineSeries+setData O(d\u00d7n); tracks active lines in soPriceLinesRef; imports LineStyle from lightweight-charts. v3.11.0: draws grace SO trigger lines and markers in amber to distinguish them from standard safety order levels. v3.40.0: draws locked ATR safety_order_plan.targets when present. v3.41.0: chart ATR indicator is a separate pane (calculateATR + isOscillatorIndicator); period + color settings via positions/IndicatorModals. v3.70.21: removeIndicator unsubscribes the sub-panel from the synced group before removing it, so later pans never reach a removed panel."
         },
         {
           "file": "components/positions/IndicatorModals.tsx",
@@ -782,7 +782,7 @@
         },
         {
           "file": "components/LightweightChartModal/hooks/useOscillators.ts",
-          "purpose": "Manage oscillator sub-charts (RSI, MACD, Stochastic, ATR). v3.41.0: ATR pane uses calculateATR (Wilder, period 14 default) with period + color from indicator settings."
+          "purpose": "Manage oscillator sub-charts (RSI, MACD, Stochastic, ATR). v3.41.0: ATR pane uses calculateATR (Wilder, period 14 default) with period + color from indicator settings. v3.70.21: removal paths call the factory cleanup (unsubscribes the main-chart subscription, then removes the chart) instead of bare chart.remove(), so toggling an oscillator off leaves no dead subscription."
         },
         {
           "file": "components/LightweightChartModal/utils/chartMarkers.ts",
@@ -790,7 +790,7 @@
         },
         {
           "file": "components/LightweightChartModal/utils/oscillatorChartFactory.ts",
-          "purpose": "Factory for oscillator charts"
+          "purpose": "Factory for oscillator charts. v3.70.21: cleanup() unsubscribes the main-chart visible-range subscription before removing the chart (a bare remove() leaves the subscription behind); the sync handler is also guarded so a late pan cannot throw on a removed chart."
         },
         {
           "file": "components/LightweightChartModal/utils/positionLinesRenderer.ts",
@@ -1388,6 +1388,10 @@
     {
       "file": "utils/ttsRetry.ts",
       "purpose": "TTS retry/error classification used by useTTSSync and ArticleReaderContext. Exports isRetryableTtsStatus (429/500/503), ttsErrorMessageForStatus, and isTransientTtsError. Callers retry Microsoft/busy blips and must not persist Broken on a service blip. Added in v3.41.1."
+    },
+    {
+      "file": "components/shared/chartViewport.ts",
+      "purpose": "v3.70.21: shared viewport memory (ViewportMemory/respectUserViewport: fit once, then follow live data only until the user pans) and one synced-chart group per panel set (useSyncedTimeScales subscribe/unsubscribe/clear with an async echo guard; syncVisibleRangeToAll fans one panel's pan/zoom out to the rest). Unsubscribing stops delivery; callers own chart creation/removal."
     }
   ]
 }

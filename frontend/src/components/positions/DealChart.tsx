@@ -360,6 +360,9 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
 
   // Remove indicator
   const removeIndicator = (indicatorId: string) => {
+    // Stop sync first: the sub-panel's subscription outlives the chart
+    // otherwise, so every later pan still hits a removed panel.
+    syncedCharts.unsubscribe(indicatorId)
     const series = indicatorSeriesRef.current.get(indicatorId)
     if (series) {
       series.forEach(s => {
@@ -1106,6 +1109,8 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
                 </button>
                 <button
                   onClick={() => removeIndicator(indicator.id)}
+                  title={`Remove ${indicator.name}`}
+                  aria-label={`Remove ${indicator.name}`}
                   className="text-slate-400 hover:text-red-400 transition-colors"
                 >
                   <X size={12} />

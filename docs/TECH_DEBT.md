@@ -11,9 +11,9 @@ its current length (it may shrink, never grow). When a split lands, lower
 (never raise) its ceiling in `RATCHETED`, and delete the entry once the file
 fits the base cap.
 
-Nothing queued — every frontend source file fits the base cap (2026-09-24).
-A new oversized file gets a row here (file, lines, seam, split order) and a
-matching `RATCHETED` entry.
+| File | Seam and split order |
+|---|---|
+| `frontend/src/pages/Reports.tsx` (1456 lines, pinned 2026-12-12) | One `Reports()` component with three tab renderers: goals (~597-879), schedules (~880-1033), history (~1034-1456). Split order: shared helpers (`formatDate`, status badges, account labels) into `pages/reports/shared.tsx` first, then extract `GoalsTab`, `SchedulesTab`, `HistoryTab` in that order; delete this row and the `RATCHETED` entry when the file fits the base cap. |
 
 ## Dated deadlines
 

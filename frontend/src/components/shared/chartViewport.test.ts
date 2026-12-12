@@ -169,6 +169,33 @@ describe('useSyncedTimeScales', () => {
     })
     expect(log).toEqual([])
   })
+
+  test('a removed chart stops receiving pans', () => {
+    // Regression: removeIndicator deleted the chart and its component-map
+    // entry without unsubscribing the hook, so every later pan still hit
+    // the removed panel. Unsubscribing must end delivery immediately.
+    const logA: string[] = []
+    const logB: string[] = []
+    const { result } = renderHook(() => useSyncedTimeScales())
+    const a = stubChart(logA)
+    const b = stubChart(logB)
+    act(() => {
+      result.current.subscribe('a', a)
+      result.current.subscribe('b', b)
+    })
+    act(() => {
+      result.current.syncFrom('a', { from: 0, to: 50 })
+    })
+    expect(logB).toEqual(['set'])
+    act(() => {
+      result.current.unsubscribe('b')
+    })
+    act(() => {
+      result.current.syncFrom('a', { from: 10, to: 60 })
+    })
+    expect(logB).toEqual(['set'])
+    expect(logA).toEqual([])
+  })
 })
 
 describe('syncVisibleRangeToAll', () => {
