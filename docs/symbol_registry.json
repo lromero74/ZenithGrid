@@ -3970,6 +3970,7 @@
   "backend/app/routers/market_data_router.py": {
     "classes": {},
     "functions": [
+      "_fetch_native_candles_paged",
       "get_btc_usd_price",
       "get_candles",
       "get_coinbase",
