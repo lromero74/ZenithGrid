@@ -1,4 +1,4 @@
-import { createChart, ColorType, IChartApi } from 'lightweight-charts'
+import { createChart, ColorType, IChartApi, Time, TimeRangeChangeEventHandler } from 'lightweight-charts'
 import React from 'react'
 
 /**
@@ -48,13 +48,19 @@ export function createOscillatorChart(
     handleScale: false,
   })
 
+  // The main-chart subscription outlives this sub-chart: removing the
+  // chart does not unsubscribe it, so cleanup must do both (in that
+  // order) or every later pan hits a removed panel.
+  let unsubscribeMain: (() => void) | null = null
+
   // Set up time scale synchronization with main chart: start aligned with
   // the main chart's current view (not the library default window), then
   // track its pans and zooms one-way (sub-panels are not directly
   // pannable: handleScroll/handleScale are off).
   const syncTimeScale = () => {
     if (mainChartRef.current) {
-      const mainRange = mainChartRef.current.timeScale().getVisibleRange()
+      const mainChart = mainChartRef.current
+      const mainRange = mainChart.timeScale().getVisibleRange()
       if (mainRange) {
         try {
           chart.timeScale().setVisibleRange(mainRange)
@@ -62,18 +68,37 @@ export function createOscillatorChart(
           // Chart may not have data yet
         }
       }
-      mainChartRef.current.timeScale().subscribeVisibleTimeRangeChange((timeRange) => {
-        if (chart && timeRange) {
-          chart.timeScale().setVisibleRange(timeRange)
+      const handler: TimeRangeChangeEventHandler<Time> = (timeRange) => {
+        if (timeRange) {
+          try {
+            chart.timeScale().setVisibleRange(timeRange)
+          } catch {
+            // Chart may have been removed
+          }
         }
-      })
+      }
+      mainChart.timeScale().subscribeVisibleTimeRangeChange(handler)
+      unsubscribeMain = () => {
+        try {
+          mainChart.timeScale().unsubscribeVisibleTimeRangeChange(handler)
+        } catch {
+          // Already unsubscribed
+        }
+      }
     }
   }
 
-  // Cleanup function to remove the chart
+  // Cleanup function: drop the main-chart subscription first, then remove
+  // the chart. Idempotent: safe to call on an already-cleaned chart.
   const cleanup = () => {
-    if (chart) {
+    if (unsubscribeMain) {
+      unsubscribeMain()
+      unsubscribeMain = null
+    }
+    try {
       chart.remove()
+    } catch {
+      // Chart may have already been removed
     }
   }
 

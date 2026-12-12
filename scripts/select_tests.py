@@ -354,7 +354,7 @@ def plan_for(changed: list[str], *, root: Path = REPO_ROOT, rules: list[dict] | 
     for path in sorted(set(changed)):
         for aggregate in aggregates:
             if any(fnmatch.fnmatchcase(path, glob) for glob in aggregate["globs"]):
-                plan.add("backend", list(aggregate["tests"]))
+                plan.add(aggregate.get("suite", "backend"), list(aggregate["tests"]))
         is_backend_python = path.endswith(".py") and path.startswith(("backend/app/", "backend/tests/"))
         if is_backend_python and path != "backend/tests/conftest.py":
             graph = graph or ImportGraph(root / "backend")

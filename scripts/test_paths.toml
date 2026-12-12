@@ -88,10 +88,11 @@ suites = {}
 # Aggregate tests: assertions over the WHOLE tree (or a scanned subset of it)
 # rather than an import of the changed module, so the import graph can never
 # select them on its own. Any changed path matching `globs` adds `tests` to
-# the backend selection, on top of whatever the import graph/rules already
-# picked. See docs/CRITICAL_PATH_TESTING.md and the discovery guard in
-# backend/tests/test_select_tests.py, which fails if a tree-walking test is
-# neither declared here nor listed in [exempt] with a reason.
+# the selection (`suite`, default "backend"), on top of whatever the import
+# graph/rules already picked. See docs/CRITICAL_PATH_TESTING.md and the
+# discovery guard in backend/tests/test_select_tests.py, which fails if a
+# tree-walking backend test is neither declared here nor listed in [exempt]
+# with a reason.
 
 [[aggregate]]
 # Walks every file/function under backend/app: a file-size or cycle/layering
@@ -99,6 +100,15 @@ suites = {}
 # by ANY app module, not just ones already imported by the changed file.
 globs = ["backend/app/**"]
 tests = ["tests/test_file_sizes.py", "tests/test_import_graph.py", "tests/test_auth_dependencies.py", "tests/test_tz_skew_epoch.py"]
+
+[[aggregate]]
+# Frontend mirror of the file-size aggregate above: the size test walks the
+# tree instead of importing it, so `vitest related` can never select it on
+# its own. Any frontend source change adds it (`vitest related`
+# self-selects an explicitly named test file).
+globs = ["frontend/src/**"]
+suite = "frontend"
+tests = ["src/test/fileSizes.test.ts"]
 
 [[aggregate]]
 # Re-derives the symbol registry snapshot live from backend/app plus the

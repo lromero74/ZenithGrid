@@ -611,3 +611,132 @@ class TestSyncPreviewSiblingIdentity:
         diff = schedule_sync_diff(sched_row, sched_row)
         assert diff["sibling_account_id"] == live.id
         assert diff["sibling_account_name"] == f"Account {live.id}"
+
+
+class TestSyncPreviewSiblingAccess:
+    """Preview siblings are read-scoped rows, not group-membership rows."""
+
+    @pytest.mark.asyncio
+    async def test_schedule_preview_excludes_sibling_on_inaccessible_account(
+        self, db_session
+    ):
+        from app.models import ReportSchedule
+        from app.models.sharing import AccountMembership
+        from app.reports_routers.schedules_router import schedule_sync_preview
+
+        owner, live, paper = await _seed_user_accounts(db_session, "sprev_mgr@example.com")
+        paper3 = Account(user_id=owner.id, name="Paper3", type="cex", exchange="paper",
+                         is_paper_trading=True, is_active=True)
+        db_session.add(paper3)
+        await db_session.flush()
+        goal = await create_goal(
+            body=GoalCreate(name="G", target_type="balance", target_currency="USD",
+                            target_value=5.0, time_horizon_months=12,
+                            account_id=live.id),
+            db=db_session, current_user=owner,
+        )
+        sched = await create_schedule(
+            body=ScheduleCreate(name="Weekly", schedule_type="weekly", schedule_days=[0],
+                                period_window="full_prior", account_id=live.id, recipients=[],
+                                goal_ids=[goal["id"]]),
+            db=db_session, current_user=owner,
+        )
+        await copy_goal_to_account(
+            goal_id=goal["id"],
+            body=GoalCopyRequest(target_account_ids=[paper.id, paper3.id], link=True,
+                                 schedule_ids=[sched["id"]], link_schedules=True),
+            db=db_session, current_user=owner,
+        )
+        # copied_schedules reports only the first target's schedules; the
+        # second target's clone is found by group + account.
+        src_row = await db_session.get(ReportSchedule, sched["id"])
+        sib_res = await db_session.execute(
+            select(ReportSchedule.id).where(
+                ReportSchedule.link_group_id == src_row.link_group_id,
+                ReportSchedule.account_id == paper3.id,
+            )
+        )
+        paper3_sched_id = sib_res.scalar_one()
+        hidden_res = await db_session.execute(
+            select(ReportSchedule.id).where(
+                ReportSchedule.link_group_id == src_row.link_group_id,
+                ReportSchedule.account_id == paper.id,
+            )
+        )
+        hidden_sched_id = hidden_res.scalar_one()
+
+        obs = User(email="sprev_mgr2@example.com", hashed_password="x", is_active=True)
+        db_session.add(obs)
+        await db_session.flush()
+        db_session.add_all([
+            AccountMembership(
+                account_id=live.id, user_id=obs.id, role="observer", expires_at=None,
+            ),
+            AccountMembership(
+                account_id=paper3.id, user_id=obs.id, role="observer", expires_at=None,
+            ),
+        ])
+        await db_session.flush()
+
+        # The observer reads the live source fine and sees the granted
+        # Paper3 sibling, but the Paper sibling sits on an account they
+        # cannot read: preview must name the former and neither the row
+        # nor identifying metadata of the latter.
+        preview = await schedule_sync_preview(
+            schedule_id=sched["id"], target_schedule_id=None, scope="all",
+            db=db_session, current_user=obs,
+        )
+        assert set(preview) == {paper3_sched_id}
+        assert preview[paper3_sched_id]["sibling_account_name"] == "Paper3"
+        with pytest.raises(HTTPException) as exc:
+            await schedule_sync_preview(
+                schedule_id=sched["id"], target_schedule_id=hidden_sched_id,
+                db=db_session, current_user=obs,
+            )
+        assert exc.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_goal_preview_excludes_foreign_user_goal_in_mixed_group(
+        self, db_session
+    ):
+        """A legacy mixed-user link group must not leak across users.
+
+        Link-target validation now blocks cross-user groups, but a group
+        created before that check (or written directly) shares one
+        link_group_id across two owners: preview by one owner must not
+        name the other's goal.
+        """
+        from app.reports_routers.goals_router import goal_sync_preview
+
+        user, live, paper = await _seed_user_accounts(db_session, "gprev_mix@example.com")
+        src = await create_goal(
+            body=GoalCreate(name="Mine", target_type="balance", target_currency="USD",
+                            target_value=5.0, time_horizon_months=12,
+                            account_id=live.id, link_account_ids=[paper.id]),
+            db=db_session, current_user=user,
+        )
+        src_row = await db_session.get(ReportGoal, src["id"])
+
+        stranger, stranger_live, _ = await _seed_user_accounts(db_session, "gprev_mix2@example.com")
+        foreign = await create_goal(
+            body=GoalCreate(name="Theirs", target_type="balance", target_currency="USD",
+                            target_value=9.0, time_horizon_months=12,
+                            account_id=stranger_live.id),
+            db=db_session, current_user=stranger,
+        )
+        foreign_row = await db_session.get(ReportGoal, foreign["id"])
+        # Simulate the legacy mixed group: same link_group_id, other owner.
+        foreign_row.link_group_id = src_row.link_group_id
+        await db_session.flush()
+
+        preview = await goal_sync_preview(
+            goal_id=src["id"], target_goal_id=None, scope="all",
+            db=db_session, current_user=user,
+        )
+        assert foreign["id"] not in preview
+        with pytest.raises(HTTPException) as exc:
+            await goal_sync_preview(
+                goal_id=src["id"], target_goal_id=foreign["id"],
+                db=db_session, current_user=user,
+            )
+        assert exc.value.status_code == 404

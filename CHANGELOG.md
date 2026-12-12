@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.21] - 2026-12-12
+
+### Fixed
+- Chart sub-panels fully detach on removal: deleting an indicator from a deal chart or toggling one off in the chart modal unsubscribes it first, so later pans never reach a removed panel.
+- Deep history pages past exchange holes: short or empty candle windows no longer stop the walk early, and small requests pull right-sized windows instead of full 300-candle ones.
+- Report AI fails fast on a last-attempt rate limit: no 65-second sleep with no attempts left; the result is a provider error carrying the 429 detail. Negated figures (like "-75%") now repair without leaving a stray minus sign in front of the corrected value.
+
+### Security
+- Linked sync previews (bots, goals, schedules) no longer name siblings on accounts you cannot read: ungranted siblings contribute neither their row nor identifying metadata, while granted ones still show.
+
 ## [v3.70.20] - 2026-12-12
 
 ### Fixed
