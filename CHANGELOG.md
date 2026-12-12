@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v3.70.20] - 2026-12-12
+
+### Fixed
+- Deal-card chart cleanup: the cross-panel sync wiring moved into a shared `useSyncedTimeScales` hook covered by unit tests, bringing the component back under the file-size cap with no behavior change (all 30 chart tests green).
+
 ## [v3.70.19] - 2026-12-11
 
 ### Fixed
