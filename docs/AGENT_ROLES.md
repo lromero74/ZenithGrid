@@ -1,8 +1,9 @@
 # Agent roles and contracts
 
 Every seat in a room has exactly one role: `orchestrator`, `coder`,
-`reviewer` or `standby`. The advisor is deliberately not a seat or role (see
-Advisor below). **A room has exactly one orchestrator, ever.** The
+`reviewer` or `standby`. The planner and the advisor are deliberately not
+seats or roles (see Planner and Advisor below): they are on-demand consults
+that exit when done. **A room has exactly one orchestrator, ever.** The
 role map lives in the room's `ROLES` file
 (`~/agent-bridge/rooms/<room>/ROLES`), maintained by the orchestrator with
 the agent-bridge skill's seats script:
@@ -500,6 +501,13 @@ is enforced:
 6. **Reviewer diversity is free at these prices** (Sol 6.1 and Sonnet 5.5 cost the
    same per token): keep at least two families on every panel above the docs tier;
    panel mode enforces the family count at check-in of the verdicts.
+7. **Planner tier is frontier-only, on demand.** One consult per feature
+   (or one per panel member plus at most one convergence round) plus logged
+   recalls (see Planner); never a standing seat, never in the day-to-day
+   loop. Staff the cheapest listed planner model the human approves; record
+   model and cost per consult like advisor consults. The tier table itself
+   is re-derived weekly by model check plus web search (SEAT_PROFILES.md
+   "Weekly model check"); staff from the table's current date, not memory.
 
 
 ## Coder
@@ -587,6 +595,93 @@ The reviewer must:
    never sit on a pending review. Post findings and the verdict addressed to the
    author, naming the exact sha.
 
+## Planner (start-of-feature consult, not a seat)
+
+Purpose: turn high-level requirements into a strict execution spec once,
+up front, so day-to-day work never pays frontier-tier rates per loop. The
+planner runs at the start of a feature (or when work goes badly off track),
+then exits. It never holds a claim, owes no review, and takes no ROLES
+entry — same lifecycle as the advisor, but its output is a binding plan,
+not advice.
+
+Who: the orchestrator calls it with the human's agreement (a feature start
+is a spend decision); the human may also call it directly. Record every
+consult (task, spec path and version, model, cost) in the room log/handoff,
+the same as advisor consults.
+
+Single planner or panel: engaging the planner always starts with one
+question to the human — one planner (and which model), or a panel of
+planners from different providers (e.g. Claude plus Muse and/or OpenAI,
+drawn from the tier table in SEAT_PROFILES.md). Default is single; the
+panel is for system architecture, tricky dependencies, and rescues, where
+one frontier model reasoning alone is the risk. The human's answer also
+approves the multiplied cost up front (one consult per planner, plus any
+recall). The same ask applies to recalls.
+
+Engage the planner when a feature is new (new endpoints, new cross-system
+behavior, new data model) or when day-to-day work has gone badly off track
+(see Recall below). Do NOT engage it for bug fixes with a settled
+expected behavior, small refactors, or anything one normal turn can handle.
+
+Input (from the orchestrator, compact and self-contained like an advisor
+brief): the requirement in the human's words, the relevant file interfaces
+as they exist today, hard constraints (release line, prod rules, budget),
+and what "done" means to the human.
+
+Output (one versioned spec file, e.g. `<room>/plan/<task>.md`): goal;
+file interfaces per ticket (exactly which files each ticket may touch —
+this becomes the coder's touch list); ticket breakdown in dependency order;
+per-ticket acceptance (tests first, gates, how to verify); shared
+invariants (account_id scoping, one source of truth, registry checks);
+explicit bounds for orchestrator deviation (reorder/split tickets and
+substitute equivalent implementations inside the named files: yes; change
+file interfaces, add shared contracts, or expand scope: no); rollback
+notes. No transcripts, no open questions left for the coder to guess at.
+
+Binding status: the spec binds the orchestrator's ticket briefs. Inside
+the stated bounds the orchestrator decides alone and does not re-consult.
+Outside them it recalls the planner (new consult, spec v2) or asks the
+human — never silently stretches the spec.
+
+Panel convergence: each planner works the same brief independently and
+exits — no planner sees another's spec in round one. The orchestrator
+then diffs the specs. Identical substance: proceed on either copy (keep
+both on file). Discrepancies: one bounded convergence round, with all
+round-one specs attached and the conflicts named; planners reconcile to a
+single spec. Whatever still disagrees after that round is decided by this
+rule, never by quiet majority: the orchestrator decides methodological
+and format disputes (wording, structure, which proposal's text to keep),
+scope-neutral tie-breaks inside the approved spend, and conflicts where
+one side contradicts the room's existing contracts — with reasons
+recorded. Everything else goes to the human: scope expansion beyond the
+brief, extra spend (more consults), provider/model choice disputes,
+anything touching prod safety, money, or human-gated actions, and any
+disagreement that challenges the orchestrator's own prior decision. At
+most one convergence round; an unresolved panel goes to the human with
+the open points, not into a third round.
+
+Recall (orchestrator-owned decision, no human permission needed to ask,
+human word needed to spend): recall when tickets fail verification three
+times with no new hypothesis, when implementation proves the spec's file
+interfaces wrong, or when the spec contradicts a human instruction. The
+recall brief carries the failure evidence, not the whole history. Each
+recall is a new frontier-tier consult and is logged with its cost.
+
+Cost: frontier tier only (see the tier table in SEAT_PROFILES.md), one
+consult per feature plus recalls. No standing planner seat, no warm
+planner, no planner in the day-to-day loop.
+
+Not the escalation seat: escalation (`claude-escalation`, a real seat)
+does hands-on rescue inside the current plan; a planner recall rewrites
+the plan itself. Stuck loop with a sound plan → escalation seat. Stuck
+loop because the plan is wrong → planner recall, spec v2.
+
+How it runs: Claude planner-tier models go through `advise.sh` exactly
+like advisor consults (read-only tools, no prod, higher `--max-usd` agreed
+with the human first — a full spec costs more than the $3 advisor default).
+Other providers' planner models have no launcher yet; until one exists the
+human drives those consults by hand outside the room tooling.
+
 ## Advisor (on-demand consult, not a seat)
 
 Purpose: a strong model for the few judgments where being wrong is expensive,
@@ -664,17 +759,17 @@ Coming back is an explicit act: the orchestrator reassigns the seat to
 
 ## Succession and who may do what
 
-| Action | Orchestrator | Coder | Reviewer | Standby |
-|---|---|---|---|---|
-| Write code for a claimed item | no (delegates) | yes | no | no |
-| Review | yes (cross-review) | no | yes | no |
-| Merge, tag | yes | no | no | no |
-| Deploy, restart prod | yes, per CLAUDE.md rules | no | no | no |
-| Assign work, staff seats | yes | no | no | no |
-| Clean up own worktrees/branches/resources | yes | yes (after merge) | yes (after verdict) | yes |
-| Audit everyone's contract compliance and cleanup | yes | no | no | no |
-| Release another seat's claims | only with the human's word | no | no | no |
-| Request an advisor consult | yes | no | no | no |
+| Action | Orchestrator | Coder | Reviewer | Standby | Planner (consult) |
+|---|---|---|---|---|---|
+| Write code for a claimed item | no (delegates) | yes | no | no | no (writes the spec, never the implementation) |
+| Review | yes (cross-review) | no | yes | no | no |
+| Merge, tag | yes | no | no | no | no |
+| Deploy, restart prod | yes, per CLAUDE.md rules | no | no | no | no |
+| Assign work, staff seats | yes | no | no | no | no |
+| Clean up own worktrees/branches/resources | yes | yes (after merge) | yes (after verdict) | yes | n/a (no worktree; the spec file is the room record, kept) |
+| Audit everyone's contract compliance and cleanup | yes | no | no | no | no |
+| Release another seat's claims | only with the human's word | no | no | no | no |
+| Request an advisor consult | yes | no | no | no | no |
 
 ## Standard room seat model (Louis, 2026-10-31)
 
