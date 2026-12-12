@@ -6,6 +6,55 @@ For orchestrators. Read [AGENT_ROLES.md](AGENT_ROLES.md) (contracts, cost discip
 aggregators for the others (re-check before relying on them). "Tested" means it was used
 this way in the zenithgrid room; "untested" means recommended, not yet tried.
 
+## Model tiers by role, all providers (2026-12-11, from the human's table)
+
+Staffing reference for the three seats: planner (frontier reasoning, one
+consult per feature), orchestrator/reviewer (balanced workhorse), worker
+(fast high-volume execution). Prices are per million tokens
+(input/output) as supplied — re-check before relying on them. Gaps are
+marked, not guessed: confirm the missing prices with the human before
+staffing those cells. "Tested" elsewhere in this file means it was used
+this way in the zenithgrid room; tier-table entries are recommendations
+until tried.
+
+| Role | Meta Muse | Anthropic Claude | OpenAI GPT | Google Gemini | How the tier is used |
+|---|---|---|---|---|---|
+| Planner / Architect | Muse Wonder (or Wonder Full) | Claude Fable 5.2 (or Opus 5.5) | GPT-6.2 Astra (or GPT-6.3 Astra) | Gemini 4 Carbon | Frontier reasoning ($4/$20 for Carbon & Opus 5.5; $8/$40 for Fable 5.2 & GPT-6.2 Astra; Wonder (Full) and GPT-6.3 Astra prices not in table — confirm). Reserved strictly for system architecture, tricky dependencies, and rescuing stuck loops. |
+| Orchestrator / Reviewer | Muse Spark 1.3 | Claude Sonnet 5.5 | GPT-6.2 Sol | Gemini 4 Neon (or Hydrogen) | Balanced workhorse ($1.50/$7.50 for Hydrogen; $2/$10 for Neon, Sonnet 5.5, & Sol). Manages subagents, reviews diffs, checks UI screenshots/videos, handles medium-complexity logic. |
+| Worker / Subagent | Muse Ember 1.1 | Claude Haiku 5.5 | GPT-6 Luna | Gemini 3.8 Flash (or 3.5 Flash-Lite) | Fast, high-volume execution ($0.07–$0.75 input per MTok, per-model split not in table — confirm). Parallel file edits, boilerplate, test suites across large codebases. |
+
+Planner consults run through `advise.sh` like advisor consults for the
+Claude planner models (`--model fable`, higher `--max-usd` agreed with the
+human first — a full spec costs more than the $3 advisor default; brief
+discipline is identical: compact, self-contained, no transcripts). Other
+providers' planner models have no launcher yet; until one exists the human
+drives those consults by hand outside the room tooling.
+
+### Weekly model check (policy, 2026-12-12)
+
+The tier table above rots: providers ship new flagships and reprice
+regularly. At least once per calendar week the orchestrator re-derives
+the appropriate model in each family for each role and reports it in the
+room (one line: checked vs changed, plus the table's new date).
+
+1. **Method: model check plus web search.** Per provider family, search
+   for the current recommended coding model at each tier (frontier
+   reasoning, balanced workhorse, fast high-volume execution) and current
+   per-MTok input/output pricing — the provider's pricing page where
+   reachable, otherwise reputable aggregators (note the source; never
+   present an aggregator's number as the provider's).
+2. **Change only on material difference.** Replace a cell only for a new
+   flagship that supersedes the listed model for that role, a
+   deprecation/removal, or a price change that inverts the value order.
+   Noise is not a reason; a no-change week is recorded as "checked, no
+   change" with the date.
+3. **New seats and new consults only.** A table change never swaps the
+   model under an active seat mid-claim, an open panel, or a running
+   consult. Announce changes in the room before staffing from them.
+4. **Log it.** Room log entry with the date, sources checked, and the
+   per-cell decision (keep or swap, and why); update the table and its
+   date in the same change.
+
 ## Adding any seat (all families)
 
 1. Pick the role (coder, reviewer) and the cheapest competent family for the task
