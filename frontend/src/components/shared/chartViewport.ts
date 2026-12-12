@@ -10,6 +10,8 @@
  * identity change (pair/timeframe/type) or a fresh mount.
  */
 
+import { useCallback, useMemo, useRef } from 'react'
+
 export interface ViewportMemory {
   fitKey: string | null
   from: number
@@ -39,6 +41,105 @@ function capture(
     memory.to = range.to
     memory.valid = true
   }
+}
+
+/**
+ * A synced chart group: subscribe charts by id and every pan/zoom on one
+ * is fanned out to the rest, with an internal guard (released async, as on
+ * the charts page) swallowing the echo instead of looping. A chart with
+ * no data yet is skipped, not fatal.
+ */
+export interface SyncedTimeScales {
+  subscribe(id: string, chart: { timeScale(): ViewportSyncTimeScale }): void
+  unsubscribe(id: string): void
+  syncFrom(sourceId: string, timeRange: { from: unknown; to: unknown } | null): void
+  clear(): void
+}
+
+export interface ViewportSyncTimeScale {
+  setVisibleRange(range: { from: unknown; to: unknown }): void
+  subscribeVisibleTimeRangeChange(callback: (range: { from: unknown; to: unknown } | null) => void): void
+  unsubscribeVisibleTimeRangeChange(callback: (range: { from: unknown; to: unknown } | null) => void): void
+}
+
+/**
+ * Owns one panel group's sync wiring (registry + echo guard + per-chart
+ * subscriptions). Replaces hand-rolled isSyncingRef/syncCallbacksRef pairs:
+ * the group fits in one hook, and the guard lives next to the fan-out it
+ * protects. Unsubscribing a chart stops its updates; clear() drops the
+ * whole group without touching the charts themselves (callers still own
+ * creation and removal).
+ */
+export function useSyncedTimeScales(): SyncedTimeScales {
+  const stateRef = useRef<{
+    syncing: boolean
+    charts: Map<string, { timeScale(): ViewportSyncTimeScale }>
+    callbacks: Map<string, (range: { from: unknown; to: unknown } | null) => void>
+  } | null>(null)
+  if (stateRef.current === null) {
+    stateRef.current = { syncing: false, charts: new Map(), callbacks: new Map() }
+  }
+
+  const syncFrom = useCallback((sourceId: string, timeRange: { from: unknown; to: unknown } | null) => {
+    const state = stateRef.current
+    if (state === null || state.syncing || timeRange === null) return
+    state.syncing = true
+    try {
+      const targets = new Map<string, { timeScale(): Pick<ViewportSyncTimeScale, 'setVisibleRange'> }>()
+      state.charts.forEach((chart, id) => {
+        if (id !== sourceId) targets.set(id, chart)
+      })
+      syncVisibleRangeToAll(sourceId, timeRange, targets)
+    } finally {
+      setTimeout(() => {
+        if (stateRef.current !== null) stateRef.current.syncing = false
+      }, 0)
+    }
+  }, [])
+
+  const subscribe = useCallback((id: string, chart: { timeScale(): ViewportSyncTimeScale }) => {
+    const state = stateRef.current
+    if (state === null) return
+    state.charts.set(id, chart)
+    const callback = (timeRange: { from: unknown; to: unknown } | null) => syncFrom(id, timeRange)
+    state.callbacks.set(id, callback)
+    chart.timeScale().subscribeVisibleTimeRangeChange(callback)
+  }, [syncFrom])
+
+  const unsubscribe = useCallback((id: string) => {
+    const state = stateRef.current
+    if (state === null) return
+    const chart = state.charts.get(id)
+    const callback = state.callbacks.get(id)
+    if (chart !== undefined && callback !== undefined) {
+      try {
+        chart.timeScale().unsubscribeVisibleTimeRangeChange(callback)
+      } catch {
+        // Already unsubscribed
+      }
+    }
+    state.charts.delete(id)
+    state.callbacks.delete(id)
+  }, [])
+
+  const clear = useCallback(() => {
+    const state = stateRef.current
+    if (state === null) return
+    state.callbacks.forEach((callback, id) => {
+      const chart = state.charts.get(id)
+      if (chart !== undefined) {
+        try {
+          chart.timeScale().unsubscribeVisibleTimeRangeChange(callback)
+        } catch {
+          // Already unsubscribed
+        }
+      }
+    })
+    state.charts.clear()
+    state.callbacks.clear()
+  }, [])
+
+  return useMemo(() => ({ subscribe, unsubscribe, syncFrom, clear }), [subscribe, unsubscribe, syncFrom, clear])
 }
 
 /**

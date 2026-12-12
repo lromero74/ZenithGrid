@@ -1,8 +1,10 @@
+import { act, renderHook } from '@testing-library/react'
 import { describe, test, expect, vi } from 'vitest'
 import {
   createViewportMemory,
   respectUserViewport,
   syncVisibleRangeToAll,
+  useSyncedTimeScales,
 } from './chartViewport'
 
 function makeTimeScale(initial: { from: number; to: number } | null = null) {
@@ -101,6 +103,71 @@ describe('respectUserViewport', () => {
     expect(ts.fitContent).toHaveBeenCalledTimes(1)
     respectUserViewport(ts, 'BTC|15m|cdl', memory)
     expect(ts.scrollToRealTime).not.toHaveBeenCalled()
+  })
+})
+
+describe('useSyncedTimeScales', () => {
+  function stubChart(log: string[]) {
+    const subs = new Set<(r: unknown) => void>()
+    const timeScale = {
+      setVisibleRange: (r: unknown) => {
+        log.push('set')
+        subs.forEach((cb) => cb(r))
+      },
+      subscribeVisibleTimeRangeChange: (cb: (r: unknown) => void) => {
+        subs.add(cb)
+      },
+      unsubscribeVisibleTimeRangeChange: (cb: (r: unknown) => void) => {
+        subs.delete(cb)
+      },
+    }
+    return { timeScale: () => timeScale }
+  }
+
+  test('a pan on one chart reaches every other subscribed chart', () => {
+    const log: string[] = []
+    const { result } = renderHook(() => useSyncedTimeScales())
+    const a = stubChart(log)
+    const b = stubChart(log)
+    act(() => {
+      result.current.subscribe('a', a)
+      result.current.subscribe('b', b)
+    })
+    act(() => {
+      result.current.syncFrom('a', { from: 1, to: 2 })
+    })
+    // Only b received the fan-out (one setVisibleRange, then its echo
+    // was swallowed by the guard instead of looping back to a).
+    expect(log).toEqual(['set'])
+  })
+
+  test('unsubscribed charts stop receiving syncs', () => {
+    const log: string[] = []
+    const { result } = renderHook(() => useSyncedTimeScales())
+    const a = stubChart(log)
+    const b = stubChart(log)
+    act(() => {
+      result.current.subscribe('a', a)
+      result.current.subscribe('b', b)
+      result.current.unsubscribe('b')
+    })
+    log.length = 0
+    act(() => {
+      result.current.syncFrom('a', { from: 1, to: 2 })
+    })
+    expect(log).toEqual([])
+  })
+
+  test('a null range syncs nothing', () => {
+    const log: string[] = []
+    const { result } = renderHook(() => useSyncedTimeScales())
+    act(() => {
+      result.current.subscribe('a', stubChart(log))
+    })
+    act(() => {
+      result.current.syncFrom('a', null)
+    })
+    expect(log).toEqual([])
   })
 })
 
