@@ -1796,6 +1796,17 @@ describe('transfersApi', () => {
     expect(api.get).toHaveBeenCalledWith('/transfers/recent-summary')
     expect(result.last_30d_net_deposits_usd).toBe(500)
   })
+
+  test('getRecentSummary passes account_id when scoped to an account', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: { last_30d_net_deposits_usd: 50, transfers: [] },
+    })
+
+    await transfersApi.getRecentSummary(2)
+    expect(api.get).toHaveBeenCalledWith('/transfers/recent-summary', {
+      params: { account_id: 2 },
+    })
+  })
 })
 
 describe('positionsApi untradable positions', () => {

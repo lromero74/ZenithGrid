@@ -182,6 +182,50 @@ describe('Dashboard startup query deferral', () => {
     }, { timeout: 4000 })
   }, 5000)
 
+  test('recent deposit summary is requested for the selected account and refetched on switch', async () => {
+    const liveAccount = (id: number) => ({
+      selectedAccount: { id, name: `Live ${id}`, type: 'cex', is_paper_trading: false },
+    }) as unknown as ReturnType<typeof useAccount>
+    vi.mocked(useAccount).mockReturnValue(liveAccount(7))
+
+    const wrapper = createWrapper()
+    const { rerender } = render(<Dashboard onNavigate={vi.fn()} />, { wrapper })
+
+    await waitFor(() => {
+      expect(transfersApi.getRecentSummary).toHaveBeenCalledWith(7)
+    }, { timeout: 4000 })
+
+    vi.mocked(useAccount).mockReturnValue(liveAccount(8))
+    rerender(<Dashboard onNavigate={vi.fn()} />)
+
+    await waitFor(() => {
+      expect(transfersApi.getRecentSummary).toHaveBeenCalledWith(8)
+    }, { timeout: 4000 })
+  }, 10000)
+
+  test('does not show account A deposit note after switching to account B', async () => {
+    const liveAccount = (id: number) => ({
+      selectedAccount: { id, name: `Live ${id}`, type: 'cex', is_paper_trading: false },
+    }) as unknown as ReturnType<typeof useAccount>
+    vi.mocked(transfersApi.getRecentSummary).mockImplementation((async (accountId?: number) => ({
+      last_30d_net_deposits_usd: accountId === 7 ? 1234 : 0,
+    })) as never)
+    vi.mocked(useAccount).mockReturnValue(liveAccount(7))
+
+    const wrapper = createWrapper()
+    const { rerender } = render(<Dashboard onNavigate={vi.fn()} />, { wrapper })
+    await waitFor(() => {
+      expect(screen.getByText(/1,234\.00 deposited/)).toBeInTheDocument()
+    }, { timeout: 4000 })
+
+    vi.mocked(useAccount).mockReturnValue(liveAccount(8))
+    rerender(<Dashboard onNavigate={vi.fn()} />)
+
+    await waitFor(() => {
+      expect(screen.queryByText(/1,234\.00 deposited/)).not.toBeInTheDocument()
+    }, { timeout: 4000 })
+  }, 10000)
+
   test('keeps prop guard status deferred and gated to prop-firm accounts', async () => {
     vi.mocked(useAccount).mockReturnValue({
       selectedAccount: {

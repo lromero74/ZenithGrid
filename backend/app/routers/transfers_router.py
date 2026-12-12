@@ -255,27 +255,34 @@ async def get_transfer_summary(
 
 @router.get("/recent-summary")
 async def get_recent_summary(
+    account_id: Optional[int] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> dict:
     """
     Quick summary for the dashboard — last 30 days of transfers.
 
-    Used for:
-    - Deposit note below projection table
-    - Account value chart annotations
+    Used for the deposit note below the projection table. Pass account_id to
+    scope to one account the caller can access (404 otherwise); omit it for
+    the all-accounts aggregate.
     """
     cutoff = utcnow() - timedelta(days=30)
     acc_ids = await accessible_account_ids(db, current_user.id)
 
+    filters = [
+        or_(
+            AccountTransfer.user_id == current_user.id,
+            AccountTransfer.account_id.in_(acc_ids),
+        ),
+        AccountTransfer.occurred_at >= cutoff,
+    ]
+    if account_id is not None:
+        if account_id not in acc_ids:
+            raise HTTPException(status_code=404, detail="Account not found")
+        filters.append(AccountTransfer.account_id == account_id)
+
     result = await db.execute(
-        select(AccountTransfer).where(
-            or_(
-                AccountTransfer.user_id == current_user.id,
-                AccountTransfer.account_id.in_(acc_ids),
-            ),
-            AccountTransfer.occurred_at >= cutoff,
-        ).order_by(AccountTransfer.occurred_at.desc())
+        select(AccountTransfer).where(*filters).order_by(AccountTransfer.occurred_at.desc())
     )
     transfers = result.scalars().all()
 
