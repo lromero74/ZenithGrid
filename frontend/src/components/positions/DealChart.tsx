@@ -188,7 +188,7 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
           params: {
             product_id: selectedPair,
             granularity: timeframe,
-            limit: 1000,
+            limit: 300,
           },
           signal: controller.signal,
         })
