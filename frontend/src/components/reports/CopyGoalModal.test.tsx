@@ -176,3 +176,11 @@ describe('CopyGoalModal live-risk acknowledgement', () => {
     ).not.toBeDisabled()
   })
 })
+
+test('keeps controls reachable in a short landscape viewport', () => {
+  renderModal()
+  const dialog = screen.getByRole('dialog', { name: 'Copy Goal' })
+  expect(dialog).toHaveClass('max-h-full', 'flex-col')
+  expect(screen.getByRole('group', { name: 'Copy or link mode' }).parentElement)
+    .toHaveClass('overflow-y-auto')
+})

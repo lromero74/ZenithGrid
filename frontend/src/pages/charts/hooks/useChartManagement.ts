@@ -74,7 +74,7 @@ export function useChartManagement(
           horzLines: { color: '#334155' },
         },
         width: chartContainerRef.current.clientWidth,
-        height: 500,
+        height: chartContainerRef.current.clientHeight,
         timeScale: {
           timeVisible: true,
           secondsVisible: false,
@@ -142,8 +142,9 @@ export function useChartManagement(
       // sidebar toggles, layout changes, etc.), keeping the chart correctly sized.
       resizeObserver = new ResizeObserver((entries) => {
         const width = Math.floor(entries[0]?.contentRect.width ?? 0)
-        if (width > 0 && chartRef.current && !isCleanedUpRef.current) {
-          chartRef.current.applyOptions({ width })
+        const height = Math.floor(entries[0]?.contentRect.height ?? 0)
+        if (width > 0 && height > 0 && chartRef.current && !isCleanedUpRef.current) {
+          chartRef.current.applyOptions({ width, height })
         }
       })
       resizeObserver.observe(chartContainerRef.current)

@@ -324,7 +324,10 @@ function Charts() {
         )}
 
         {latestCandle && <CandleSummary pair={selectedPair} candle={latestCandle} />}
-        <div ref={chartContainerRef} className={latestCandle ? '' : 'hidden'} />
+        <div
+          ref={chartContainerRef}
+          className={latestCandle ? 'h-[min(500px,75dvh)]' : 'hidden'}
+        />
       </div>
 
       {/* Oscillator Indicator Panels */}

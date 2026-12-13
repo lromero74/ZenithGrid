@@ -78,16 +78,21 @@ export function CopyGoalModal({
 
   return (
     <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
-      <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-lg shadow-2xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="copy-goal-title"
+        className="flex flex-col w-full max-w-md max-h-full bg-slate-800 border border-slate-700 rounded-lg shadow-2xl"
+      >
         <div className="flex items-center justify-between p-4 border-b border-slate-700">
           <div className="flex items-center gap-2">
             <ArrowRightLeft className="w-4 h-4 text-purple-400" />
-            <h3 className="text-base font-semibold text-white">Copy Goal</h3>
+            <h3 id="copy-goal-title" className="text-base font-semibold text-white">Copy Goal</h3>
           </div>
           <ModalClose onClose={onClose} label="Close copy goal dialog" />
         </div>
 
-        <div className="p-4 space-y-4">
+        <div className="min-h-0 overflow-y-auto p-4 space-y-4">
           <div
             role="group"
             aria-label="Copy or link mode"
@@ -234,7 +239,7 @@ export function CopyGoalModal({
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 p-4 border-t border-slate-700">
+        <div className="flex flex-wrap items-center justify-end gap-2 p-4 border-t border-slate-700">
           <button
             type="button"
             onClick={onClose}
