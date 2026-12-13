@@ -5,7 +5,7 @@
  * starts at breakeven, so the amber underneath shows through). Loss-side
  * rendering under fx is unchanged; fx-inactive rendering is byte-identical.
  */
-import { describe, test, expect, afterEach } from 'vitest'
+import { describe, test, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import { PriceBar } from './PriceBar'
 
@@ -43,7 +43,13 @@ const fills = (container: HTMLElement, color: string) =>
 const enable = () =>
   localStorage.setItem('pricebar-effects', JSON.stringify({ enabled: true }))
 
+// Cover the no-context fallback while checking the fee overlay DOM in jsdom.
+beforeEach(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+})
+
 afterEach(() => {
+  vi.restoreAllMocks()
   cleanup()
   localStorage.clear()
 })

@@ -53,6 +53,10 @@ export function calculateEMA(data: number[], period: number): (number | null)[] 
   return result
 }
 
+function isValidPeriod(period: number): boolean {
+  return Number.isSafeInteger(period) && period > 0
+}
+
 /**
  * Calculate Relative Strength Index (RSI)
  * @param data Array of price values
@@ -60,41 +64,26 @@ export function calculateEMA(data: number[], period: number): (number | null)[] 
  * @returns Array of RSI values (null for insufficient data points)
  */
 export function calculateRSI(data: number[], period: number = 14): (number | null)[] {
-  const result: (number | null)[] = []
+  const result = Array<number | null>(data.length).fill(null)
+  if (!isValidPeriod(period) || data.length <= period) return result
 
-  if (data.length < period + 1) {
-    return data.map(() => null)
-  }
-
-  const changes: number[] = []
+  // Match IndicatorCalculator.calculate_rsi on every prefix, including the latest close.
+  let gain = 0
+  let loss = 0
   for (let i = 1; i < data.length; i++) {
-    changes.push(data[i] - data[i - 1])
-  }
-
-  const gains = changes.map(c => c > 0 ? c : 0)
-  const losses = changes.map(c => c < 0 ? -c : 0)
-
-  let avgGain = gains.slice(0, period).reduce((a, b) => a + b, 0) / period
-  let avgLoss = losses.slice(0, period).reduce((a, b) => a + b, 0) / period
-
-  result.push(null) // First value
-  for (let i = 0; i < period; i++) {
-    result.push(null)
-  }
-
-  for (let i = period; i < changes.length; i++) {
-    if (avgLoss === 0) {
-      result.push(100)
+    const delta = data[i] - data[i - 1]
+    if (i <= period) {
+      gain += Math.max(delta, 0)
+      loss += Math.max(-delta, 0)
+      if (i < period) continue
+      gain /= period
+      loss /= period
     } else {
-      const rs = avgGain / avgLoss
-      const rsi = 100 - (100 / (1 + rs))
-      result.push(rsi)
+      gain = (gain * (period - 1) + Math.max(delta, 0)) / period
+      loss = (loss * (period - 1) + Math.max(-delta, 0)) / period
     }
-
-    avgGain = (avgGain * (period - 1) + gains[i]) / period
-    avgLoss = (avgLoss * (period - 1) + losses[i]) / period
+    result[i] = loss === 0 ? 100 : 100 - 100 / (1 + gain / loss)
   }
-
   return result
 }
 
@@ -205,6 +194,10 @@ export function calculateStochastic(
   kPeriod: number = 14,
   dPeriod: number = 3
 ): StochasticResult {
+  const dLine = Array<number | null>(closes.length).fill(null)
+  if (!isValidPeriod(kPeriod) || kPeriod > closes.length) {
+    return { k: dLine.slice(), d: dLine }
+  }
   const kLine: (number | null)[] = []
 
   // Use monotonic deques for O(N) sliding window max/min
@@ -248,18 +241,11 @@ export function calculateStochastic(
     }
   }
 
-  const kValues = kLine.filter(v => v !== null) as number[]
-  const dSMA = calculateSMA(kValues, dPeriod)
-
-  const dLine: (number | null)[] = []
-  let dIndex = 0
-  for (let i = 0; i < kLine.length; i++) {
-    if (kLine[i] !== null && i >= kPeriod - 1 + dPeriod - 1) {
-      dLine.push(dSMA[dIndex] ?? null)
-      dIndex++
-    } else {
-      dLine.push(null)
-    }
+  // SMA already includes its own warmup. Offset only for missing K samples.
+  if (isValidPeriod(dPeriod) && dPeriod <= closes.length - kPeriod + 1) {
+    const offset = kPeriod - 1
+    const averages = calculateSMA(kLine.slice(offset) as number[], dPeriod)
+    for (let i = 0; i < averages.length; i++) dLine[offset + i] = averages[i]
   }
 
   return { k: kLine, d: dLine }

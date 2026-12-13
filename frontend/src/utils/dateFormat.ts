@@ -1,35 +1,29 @@
+// Reuse locale data across table rows. The browser chooses the local zone at page load.
+const calendar = { year: 'numeric', month: '2-digit', day: '2-digit' } as const
+const clock = { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' } as const
+const fullTime = { ...clock, second: '2-digit' } as const
+const dateTime = new Intl.DateTimeFormat('en-US', { ...calendar, ...fullTime })
+const dateOnly = new Intl.DateTimeFormat('en-US', { ...calendar, timeZoneName: 'short' })
+const timeOnly = new Intl.DateTimeFormat('en-US', fullTime)
+const compact = new Intl.DateTimeFormat('en-US', { ...calendar, ...clock, year: '2-digit' })
+
+export function parseUtcDate(date: string): number {
+  // Server timestamps without an explicit offset are UTC.
+  const zoned = /z$|[+-]\d{2}:?\d{2}$/i.test(date)
+  return Date.parse(zoned ? date : `${date}Z`)
+}
+
+function formatTimestamp(formatter: Intl.DateTimeFormat, date: Date | string | number): string {
+  const ms = typeof date === 'string' ? parseUtcDate(date) : new Date(date).getTime()
+  return Number.isFinite(ms) ? formatter.format(ms) : 'Invalid Date'
+}
+
 /**
  * Format a date/timestamp to include timezone information
  * Shows both date, time, and timezone (e.g., "11/16/2025, 3:45:30 PM EST")
  */
 export function formatDateTime(date: Date | string | number): string {
-  let d: Date
-
-  if (typeof date === 'string') {
-    // If string doesn't end with 'Z' or timezone offset, assume it's UTC and append 'Z'
-    const dateStr = date.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(date) ? date : date + 'Z'
-    d = new Date(dateStr)
-  } else if (typeof date === 'number') {
-    d = new Date(date)
-  } else {
-    d = date
-  }
-
-  return d.toLocaleString('en-US', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    timeZoneName: 'short', // Shows "EST", "PST", etc.
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-  })
-}
-
-export function parseUtcDate(date: string): number {
-  const normalized = date.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(date) ? date : `${date}Z`
-  return Date.parse(normalized)
+  return formatTimestamp(dateTime, date)
 }
 
 /**
@@ -37,15 +31,7 @@ export function parseUtcDate(date: string): number {
  * (e.g., "11/16/2025 EST")
  */
 export function formatDate(date: Date | string | number): string {
-  const d = typeof date === 'string' || typeof date === 'number' ? new Date(date) : date
-
-  return d.toLocaleString('en-US', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    timeZoneName: 'short',
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-  })
+  return formatTimestamp(dateOnly, date)
 }
 
 /**
@@ -53,15 +39,7 @@ export function formatDate(date: Date | string | number): string {
  * (e.g., "3:45:30 PM EST")
  */
 export function formatTime(date: Date | string | number): string {
-  const d = typeof date === 'string' || typeof date === 'number' ? new Date(date) : date
-
-  return d.toLocaleString('en-US', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    timeZoneName: 'short',
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-  })
+  return formatTimestamp(timeOnly, date)
 }
 
 /**
@@ -81,33 +59,13 @@ export function formatApproxDuration(seconds: number): string {
  * Format a duration from a start date to now (or to an end date)
  * Shows "Xd Yh Zm" format (e.g., "17d 4h 32m" or "2h 15m")
  */
-export function formatDuration(startDate: Date | string | number, endDate?: Date | string | number): string {
-  let start: Date
-  let end: Date
-
-  if (typeof startDate === 'string') {
-    const dateStr = startDate.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(startDate) ? startDate : startDate + 'Z'
-    start = new Date(dateStr)
-  } else if (typeof startDate === 'number') {
-    start = new Date(startDate)
-  } else {
-    start = startDate
-  }
-
-  if (endDate) {
-    if (typeof endDate === 'string') {
-      const dateStr = endDate.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(endDate) ? endDate : endDate + 'Z'
-      end = new Date(dateStr)
-    } else if (typeof endDate === 'number') {
-      end = new Date(endDate)
-    } else {
-      end = endDate
-    }
-  } else {
-    end = new Date()
-  }
-
-  const diffMs = end.getTime() - start.getTime()
+export function formatDuration(
+  startDate: Date | string | number,
+  endDate: Date | string | number = Date.now()
+): string {
+  const start = typeof startDate === 'string' ? parseUtcDate(startDate) : Number(startDate)
+  const end = typeof endDate === 'string' ? parseUtcDate(endDate) : Number(endDate)
+  const diffMs = end - start
   const diffMinutes = Math.floor(diffMs / (1000 * 60))
   const diffHours = Math.floor(diffMs / (1000 * 60 * 60))
   const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24))
@@ -128,27 +86,7 @@ export function formatDuration(startDate: Date | string | number, endDate?: Date
  * (e.g., "11/16/25 3:45 PM EST")
  */
 export function formatDateTimeCompact(date: Date | string | number): string {
-  let d: Date
-
-  if (typeof date === 'string') {
-    // If string doesn't end with 'Z' or timezone offset, assume it's UTC and append 'Z'
-    const dateStr = date.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(date) ? date : date + 'Z'
-    d = new Date(dateStr)
-  } else if (typeof date === 'number') {
-    d = new Date(date)
-  } else {
-    d = date
-  }
-
-  return d.toLocaleString('en-US', {
-    year: '2-digit',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZoneName: 'short',
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
-  })
+  return formatTimestamp(compact, date)
 }
 
 /**

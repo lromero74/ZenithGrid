@@ -81,12 +81,13 @@ describe('calculateEMA', () => {
 
 describe('calculateRSI', () => {
   test('happy path with rising then falling prices', () => {
-    // 16 values = 15 changes, period 14 → first RSI at index 15
+    // 16 values = 15 changes, period 14 → first RSI at index 14
     const data = [44, 44.34, 44.09, 43.61, 44.33, 44.83, 45.10, 45.42, 45.84, 46.08,
       45.89, 46.03, 45.61, 46.28, 46.28, 46.00]
     const result = calculateRSI(data, 14)
-    // First period+1 values should be null
-    for (let i = 0; i <= 14; i++) expect(result[i]).toBeNull()
+    // First period values should be null
+    for (let i = 0; i < 14; i++) expect(result[i]).toBeNull()
+    expect(result[14]).toBeGreaterThan(result[15]!)
     // RSI should be a number between 0 and 100
     const rsiValue = result[15]
     expect(rsiValue).not.toBeNull()
@@ -358,5 +359,34 @@ describe('calculateHeikinAshi', () => {
       mkCandle(100 + i, 110 + i, 90 + i, 105 + i, i)
     )
     expect(calculateHeikinAshi(candles)).toHaveLength(10)
+  })
+})
+
+describe('chart candle alignment', () => {
+  test('RSI matches Python calculate_rsi on successive prefixes including reversal', () => {
+    expect(calculateRSI([1, 2, 3, 2, 3], 2)).toEqual([null, null, 100, 50, 75])
+  })
+
+  test('RSI includes the first full window', () => {
+    expect(calculateRSI([3, 2], 1)).toEqual([null, 0])
+  })
+
+  test('D averages the latest K samples starting at the first complete window', () => {
+    const result = calculateStochastic([10, 10, 10, 10], [0, 0, 0, 0], [1, 2, 4, 8], 2, 2)
+    expect(result.k).toEqual([null, 20, 40, 80])
+    expect(result.d).toEqual([null, null, 30, 60])
+  })
+
+  test('period one gives identical K and D', () => {
+    const { k, d } = calculateStochastic([4, 5], [0, 0], [2, 4], 1, 1)
+    expect(d).toEqual(k)
+  })
+
+  test.each([0, -1, 1.5, NaN, Infinity])('invalid period %s yields gaps', period => {
+    const data = [1, 2]
+    const gaps = [null, null]
+    expect(calculateRSI(data, period)).toEqual(gaps)
+    expect(calculateStochastic(data, data, data, period, 1)).toEqual({ k: gaps, d: gaps })
+    expect(calculateStochastic(data, data, data, 1, period).d).toEqual(gaps)
   })
 })

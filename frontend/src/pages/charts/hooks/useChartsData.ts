@@ -1,9 +1,13 @@
+import type { AxiosError } from 'axios'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAccountPortfolio } from '../../../hooks/useAccountPortfolio'
 import { authFetch, api } from '../../../services/api'
 import { getApiErrorMessage, isCanceledRequest } from '../../../utils/apiError'
 import type { CandleData } from '../../../utils/indicators'
+
+const POLL_MS = 30_000
+const MAX_BACKOFF_MS = 15 * 60_000
 
 export function useChartsData(
   selectedPair: string,
@@ -13,6 +17,9 @@ export function useChartsData(
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [dataVersion, setDataVersion] = useState(0)
+  // Keep server cooldowns across pair and interval switches.
+  const retryAt = useRef(0)
+  const backoff = useRef(POLL_MS)
   const lastUpdateRef = useRef<string>('')
   const candleDataRef = useRef<CandleData[]>([])
 
@@ -84,8 +91,10 @@ export function useChartsData(
     let cancelled = false
     const controller = new AbortController()
 
+    let inFlight = false
     const fetchCandles = async () => {
-      if (cancelled) return
+      if (cancelled || inFlight || document.hidden || Date.now() < retryAt.current) return
+      inFlight = true
       setError(null)
 
       try {
@@ -102,6 +111,8 @@ export function useChartsData(
         )
         if (cancelled) return
 
+        backoff.current = POLL_MS
+        retryAt.current = 0
         const { candles, product_id: returnedProductId } = response.data as { candles: CandleData[], product_id?: string }
 
         if (!candles || candles.length === 0) {
@@ -120,15 +131,27 @@ export function useChartsData(
       } catch (err) {
         // Ignore aborts (pair/interval switched) — not a real error.
         if (cancelled || isCanceledRequest(err)) return
+        // The Python route also wraps upstream failures as HTTP 500.
+        const response = (err as AxiosError | undefined)?.response
+        if (response?.status === 429 || (response?.status ?? 0) >= 500) {
+          backoff.current = Math.min(MAX_BACKOFF_MS, backoff.current * 2)
+          const header = response?.headers?.['retry-after']
+          const now = Date.now()
+          const deadline = /^\d+$/.test(header)
+            ? now + Number(header) * 1000
+            : Date.parse(header)
+          retryAt.current = Math.max(now + backoff.current, Number.isFinite(deadline) ? deadline : 0)
+        }
         console.error('Error fetching candles:', err)
         setError(getApiErrorMessage(err, 'Failed to load chart data'))
       } finally {
+        inFlight = false
         if (!cancelled) setLoading(false)
       }
     }
 
     fetchCandles()
-    const interval = setInterval(fetchCandles, 30000)
+    const interval = setInterval(fetchCandles, POLL_MS)
 
     return () => {
       cancelled = true

@@ -1,6 +1,8 @@
-import { describe, test, expect, afterEach } from 'vitest'
+import { describe, test, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, screen, cleanup } from '@testing-library/react'
 import { PriceBar } from './PriceBar'
+
+const putImageData = vi.fn()
 
 const makePosition = (extra: object = {}) =>
   ({
@@ -28,7 +30,21 @@ const props = (price: number, extra: object = {}) => ({
 })
 const enable = () => localStorage.setItem('pricebar-effects', JSON.stringify({ enabled: true }))
 
+// jsdom has no canvas renderer. Exercise the real pixel simulation in memory.
+beforeEach(() => {
+  putImageData.mockClear()
+  const context = {
+    createImageData: (width: number, height: number) => ({
+      width, height, data: new Uint8ClampedArray(width * height * 4),
+    }),
+    putImageData,
+  }
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue(context as unknown as CanvasRenderingContext2D)
+})
+
 afterEach(() => {
+  vi.restoreAllMocks()
   cleanup()
   localStorage.clear()
 })
@@ -48,6 +64,7 @@ describe('PriceBar advanced effects', () => {
     enable()
     const { container } = render(<PriceBar {...props(110)} />)
     const canvas = screen.getByTestId('price-bar-fx')
+    expect(putImageData).toHaveBeenCalled()
     expect(canvas.className).toContain('pointer-events-none')
     expect(container.querySelector('.bg-green-500')).toBeNull()
     const wrap = container.querySelector('.relative.w-full') as HTMLElement

@@ -185,3 +185,19 @@ describe('formatApproxDuration', () => {
     expect(formatApproxDuration(5 * 3600 + 25 * 60)).toBe('about 5 h 25 min')
   })
 })
+
+describe('timestamp consistency', () => {
+  test.each([formatDateTime, formatDateTimeCompact, formatTime, formatDate])(
+    '%s accepts UTC, naive server times, epoch milliseconds and invalid input',
+    format => {
+      const utc = '2026-01-01T02:30:00Z'
+      expect(format(utc.slice(0, -1))).toBe(format(Date.parse(utc)))
+      expect(format('2026-01-01T04:30:00+0200')).toBe(format(utc))
+      expect(format('invalid')).toBe('Invalid Date')
+    }
+  )
+
+  test('epoch zero is a valid duration endpoint', () => {
+    expect(formatDuration(-60000, 0)).toBe('1m')
+  })
+})

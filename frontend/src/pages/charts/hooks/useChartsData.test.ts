@@ -6,7 +6,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest'
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useChartsData } from './useChartsData'
@@ -330,5 +330,52 @@ describe('useChartsData return shape', () => {
     )
 
     expect(result.current.lastUpdateRef.current).toBe('')
+  })
+})
+
+describe('candle request budget', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+  afterEach(() => { vi.useRealTimers() })
+
+  test('skips hidden ticks and resumes without replaying missed polls', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    vi.mocked(api.get).mockResolvedValue({ data: { candles: [] } })
+    const { unmount } = renderHook(() => useChartsData('BTC-USD', '300', null),
+      { wrapper: createWrapper() })
+    await act(() => vi.advanceTimersByTimeAsync(300_000))
+    expect(api.get).not.toHaveBeenCalled()
+    hidden.mockReturnValue(false)
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(api.get).toHaveBeenCalledTimes(1)
+    unmount()
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(api.get).toHaveBeenCalledTimes(1)
+  })
+
+  test('never overlaps a slow poll', async () => {
+    vi.mocked(api.get).mockReturnValue(new Promise(() => {}))
+    renderHook(() => useChartsData('BTC-USD', '300', null), { wrapper: createWrapper() })
+    await act(() => vi.advanceTimersByTimeAsync(120_000))
+    expect(api.get).toHaveBeenCalledTimes(1)
+  })
+
+  test.each([429, 500])('%s cooldown persists across pairs and resets', async status => {
+    vi.mocked(api.get)
+      .mockRejectedValueOnce({ response: { status, headers: { 'retry-after': '90' } } })
+      .mockRejectedValueOnce({ response: { status } })
+      .mockResolvedValue({ data: { candles: [{ time: 1 }] } })
+    const { rerender } = renderHook(pair => useChartsData(pair, '300', null),
+      { initialProps: 'BTC-USD', wrapper: createWrapper() })
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    rerender('ETH-USD')
+    await act(() => vi.advanceTimersByTimeAsync(89_999))
+    expect(api.get).toHaveBeenCalledTimes(1)
+    await act(() => vi.advanceTimersByTimeAsync(120_000))
+    expect(api.get).toHaveBeenCalledTimes(2)
+    await act(() => vi.advanceTimersByTimeAsync(30_001))
+    expect(api.get).toHaveBeenCalledTimes(4)
   })
 })
