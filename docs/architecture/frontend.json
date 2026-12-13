@@ -1041,7 +1041,7 @@
       "charts": [
         {
           "file": "pages/charts/hooks/useChartManagement.ts",
-          "purpose": "Chart instance initialization and lifecycle"
+          "purpose": "Chart instance initialization and lifecycle, including viewport-relative height and rotation resizing"
         },
         {
           "file": "pages/charts/hooks/useChartsData.ts",

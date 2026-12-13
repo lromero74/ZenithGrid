@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Restored archive and parity tooling after a trading model move.
+- Updated Windows installer verification and reduced concurrent compiler memory demand.
+- Added linked goal and schedule status to Rust report responses. Production routing stays unchanged.
+
+## [frontend-v5.0.0-rc.3] - 2026-12-12
+
+### Fixed
+- Tall dialogs scroll from the first control to the last on short screens. Charts fit the available height after rotation.
+- The home-screen app extends the header behind the iPhone status bar and keeps controls inside safe areas.
+- Copy Goal keeps its actions within reach in landscape and stacks its choices on narrow phones.
+
+### Changed
+- Updated frontend routing, redirect handling and build dependencies.
+
 ## [frontend-v5.0.0-rc.2] - 2026-12-12
 
 ### Fixed
