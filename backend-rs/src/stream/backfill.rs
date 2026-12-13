@@ -4,6 +4,8 @@
 //! persists across runs, learned coarse seeds for a prior close, prior-candle
 //! continuity, and coverage proofs for repaired windows.
 
+mod native_history;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
