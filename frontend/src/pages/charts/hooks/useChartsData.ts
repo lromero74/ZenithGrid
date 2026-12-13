@@ -1,3 +1,4 @@
+import { formatDateTime } from '../../../utils/dateFormat'
 import { fetchPublicCandles } from '../../../services/publicCandles'
 import type { AxiosError } from 'axios'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -100,8 +101,24 @@ export function useChartsData(
     const controller = new AbortController()
 
     let inFlight = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let nextPoll = 0
+    const schedulePoll = () => {
+      clearTimeout(timer)
+      if (cancelled || inFlight || document.hidden) return
+      const remaining = Math.max(nextPoll, retryAt.current) - Date.now()
+      if (remaining > 0) {
+        if (retryAt.current > Date.now()) {
+          setLoading(false)
+          setError(`Chart requests paused. Retrying at ${formatDateTime(retryAt.current)}.`)
+        }
+        timer = setTimeout(schedulePoll, Math.min(remaining, MAX_BACKOFF_MS))
+        return
+      }
+      void fetchCandles()
+    }
+
     const fetchCandles = async () => {
-      if (cancelled || inFlight || document.hidden || Date.now() < retryAt.current) return
       inFlight = true
 
       try {
@@ -159,17 +176,22 @@ export function useChartsData(
         setError(getApiErrorMessage(err, 'Failed to load chart data'))
       } finally {
         inFlight = false
-        if (!cancelled) setLoading(false)
+        if (!cancelled) {
+          setLoading(false)
+          nextPoll = Date.now() + POLL_MS
+          schedulePoll()
+        }
       }
     }
 
-    fetchCandles()
-    const interval = setInterval(fetchCandles, POLL_MS)
+    document.addEventListener('visibilitychange', schedulePoll)
+    schedulePoll()
 
     return () => {
       cancelled = true
       controller.abort()
-      clearInterval(interval)
+      document.removeEventListener('visibilitychange', schedulePoll)
+      clearTimeout(timer)
     }
   }, [selectedPair, selectedInterval])
 

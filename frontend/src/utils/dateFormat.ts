@@ -9,6 +9,7 @@ const compact = new Intl.DateTimeFormat('en-US', { ...calendar, ...clock, year: 
 
 export function parseUtcDate(date: string): number {
   // Server timestamps without an explicit offset are UTC.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date)) return Date.parse(date)
   const zoned = /z$|[+-]\d{2}:?\d{2}$/i.test(date)
   return Date.parse(zoned ? date : `${date}Z`)
 }

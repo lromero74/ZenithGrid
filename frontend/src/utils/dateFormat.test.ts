@@ -201,3 +201,13 @@ describe('timestamp consistency', () => {
     expect(formatDuration(-60000, 0)).toBe('1m')
   })
 })
+
+test('passes an ISO calendar date to the native parser without a nonstandard suffix', () => {
+  const parse = vi.spyOn(Date, 'parse')
+  try {
+    expect(formatDate('2026-01-01')).toBe(formatDate(Date.UTC(2026, 0, 1)))
+    expect(parse).toHaveBeenCalledWith('2026-01-01')
+  } finally {
+    parse.mockRestore()
+  }
+})

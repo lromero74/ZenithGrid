@@ -31,6 +31,7 @@ function createWrapper() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(api.get).mockReset()
 
   // Default mock: authFetch returns unsuccessful responses (products/portfolio won't load)
   vi.mocked(authFetch).mockResolvedValue({
@@ -348,7 +349,12 @@ describe('candle request budget', () => {
     await act(() => vi.advanceTimersByTimeAsync(300_000))
     expect(api.get).not.toHaveBeenCalled()
     hidden.mockReturnValue(false)
-    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(api.get).toHaveBeenCalledTimes(1)
+    await act(() => vi.advanceTimersByTimeAsync(29_999))
     expect(api.get).toHaveBeenCalledTimes(1)
     unmount()
     await act(() => vi.advanceTimersByTimeAsync(30_000))
@@ -367,16 +373,20 @@ describe('candle request budget', () => {
       .mockRejectedValueOnce({ response: { status, headers: { 'retry-after': '90' } } })
       .mockRejectedValueOnce({ response: { status } })
       .mockResolvedValue({ data: { candles: [{ time: 1 }] } })
-    const { rerender } = renderHook(pair => useChartsData(pair, '300', null),
+    const { result, rerender } = renderHook(pair => useChartsData(pair, '300', null),
       { initialProps: 'BTC-USD', wrapper: createWrapper() })
     await act(() => vi.advanceTimersByTimeAsync(0))
+    expect(result.current.error).toContain('Retrying at')
     rerender('ETH-USD')
+    expect(result.current.loading).toBe(false)
+    expect(result.current.error).toContain('Retrying at')
     await act(() => vi.advanceTimersByTimeAsync(89_999))
     expect(api.get).toHaveBeenCalledTimes(1)
     await act(() => vi.advanceTimersByTimeAsync(120_000))
     expect(api.get).toHaveBeenCalledTimes(2)
     await act(() => vi.advanceTimersByTimeAsync(30_001))
     expect(api.get).toHaveBeenCalledTimes(4)
+    expect(result.current.error).toBeNull()
   })
 })
 
