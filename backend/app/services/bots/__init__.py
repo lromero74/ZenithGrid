@@ -3,7 +3,6 @@
 from app.services.bots.bot_link_service import (
     BOT_SYNC_FIELDS,
     bots_in_sync_map,
-    cleanup_singleton_bot_group,
     clone_bot_to_account,
     compare_bot_config,
     resolve_bot_sync_targets,
@@ -14,7 +13,6 @@ from app.services.bots.bot_link_service import (
 __all__ = [
     "BOT_SYNC_FIELDS",
     "bots_in_sync_map",
-    "cleanup_singleton_bot_group",
     "clone_bot_to_account",
     "compare_bot_config",
     "resolve_bot_sync_targets",

@@ -4475,7 +4475,6 @@
     "functions": [
       "bot_sync_diff",
       "bots_in_sync_map",
-      "cleanup_singleton_bot_group",
       "clone_bot_to_account",
       "compare_bot_config",
       "resolve_bot_sync_targets",
@@ -5025,6 +5024,12 @@
     "classes": {},
     "functions": [
       "place_limit_close"
+    ]
+  },
+  "backend/app/services/link_groups.py": {
+    "classes": {},
+    "functions": [
+      "detach_lone_survivor"
     ]
   },
   "backend/app/services/loop_health.py": {
@@ -5852,7 +5857,6 @@
       "_schedule_goal_link_groups",
       "account_display_name",
       "cleanup_singleton_goal_group",
-      "cleanup_singleton_schedule_group",
       "clone_goal_to_account",
       "clone_schedule_to_account",
       "compare_goal_fields",
