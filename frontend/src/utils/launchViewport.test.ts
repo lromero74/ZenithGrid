@@ -25,8 +25,15 @@ test.each([
   viewport.content = original
   document.head.append(viewport)
   const change = vi.spyOn(viewport, 'content', 'set')
+  const frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1)
   prepareLaunchViewport()
-  expect(change).toHaveBeenCalledTimes(reset ? 2 : 0)
+  expect(change).toHaveBeenCalledTimes(reset ? 1 : 0)
+  if (reset) {
+    expect(viewport.content).toContain('viewport-fit=contain')
+    frame.mock.calls[0][0](0)
+    expect(viewport.content).toContain('viewport-fit=contain')
+    frame.mock.calls[1][0](16)
+  }
   expect(viewport.content).toBe(original)
 })
 
@@ -47,5 +54,5 @@ test('About preserves launch geometry after the visible area recovers', () => {
   document.head.append(viewport)
   prepareLaunchViewport()
   vi.stubGlobal('innerHeight', 430)
-  expect(viewportSummary()).toContain('launch 932×371 · remeasured · now 932×430')
+  expect(viewportSummary()).toContain('launch 932×371 · layout retry · now 932×430')
 })

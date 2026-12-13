@@ -14,13 +14,12 @@ export function prepareLaunchViewport() {
   const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
   if (!viewport?.content.includes('viewport-fit=cover')) return
   const original = viewport.content
-  try {
-    viewport.content = original.replace('viewport-fit=cover', 'viewport-fit=contain')
-    void document.documentElement.offsetHeight
-  } finally {
-    viewport.content = original
-  }
-  launch += ' · remeasured'
+  viewport.content = original.replace('viewport-fit=cover', 'viewport-fit=contain')
+  // Separate the writes by a rendered frame so WebKit cannot coalesce them.
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => { viewport.content = original })
+  })
+  launch += ' · layout retry'
 }
 
 export function viewportSummary() {
