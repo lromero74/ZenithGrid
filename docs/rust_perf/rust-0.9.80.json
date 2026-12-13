@@ -1,0 +1,2723 @@
+{
+ "tag": "rust-0.9.80",
+ "measured_at": "2026-12-13T21:42:45Z",
+ "ledger": {
+  "routes": 415,
+  "rust": 318,
+  "verified": 318,
+  "api_routes": 414,
+  "nginx_served": 1,
+  "retires_with_python_trader": 9,
+  "portable_remaining": 87
+ },
+ "load": {
+  "requests": 400,
+  "concurrency": 8
+ },
+ "routes": {
+  "/api/": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 8.868,
+    "p95_ms": 10.255,
+    "p99_ms": 11.144,
+    "mean_ms": 8.954,
+    "rps": 886.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.056,
+    "p95_ms": 3.421,
+    "p99_ms": 5.249,
+    "mean_ms": 1.345,
+    "rps": 5497.8
+   }
+  },
+  "/api/account-value/activity": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 88.397,
+    "p95_ms": 95.522,
+    "p99_ms": 108.182,
+    "mean_ms": 88.649,
+    "rps": 89.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 6.113,
+    "p95_ms": 9.21,
+    "p99_ms": 20.742,
+    "mean_ms": 6.612,
+    "rps": 1187.4
+   }
+  },
+  "/api/account-value/history": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 86.114,
+    "p95_ms": 96.873,
+    "p99_ms": 102.059,
+    "mean_ms": 87.252,
+    "rps": 91.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 4.015,
+    "p95_ms": 5.342,
+    "p99_ms": 6.368,
+    "mean_ms": 4.119,
+    "rps": 1907.8
+   }
+  },
+  "/api/account-value/latest": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 63.936,
+    "p95_ms": 72.113,
+    "p99_ms": 88.87,
+    "mean_ms": 64.323,
+    "rps": 123.9
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.186,
+    "p95_ms": 3.132,
+    "p99_ms": 3.809,
+    "mean_ms": 2.246,
+    "rps": 3396.9
+   }
+  },
+  "/api/account/aggregate-value": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 60.306,
+    "p95_ms": 73.733,
+    "p99_ms": 108.681,
+    "mean_ms": 62.471,
+    "rps": 127.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 20.889,
+    "p95_ms": 28.62,
+    "p99_ms": 38.374,
+    "mean_ms": 21.594,
+    "rps": 364.7
+   }
+  },
+  "/api/account/balances": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2402.356,
+    "p95_ms": 2762.74,
+    "p99_ms": 7163.996,
+    "mean_ms": 2581.948,
+    "rps": 3.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.709,
+    "p95_ms": 3.761,
+    "p99_ms": 4.614,
+    "mean_ms": 2.802,
+    "rps": 2779.8
+   }
+  },
+  "/api/account/portfolio": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 47.227,
+    "p95_ms": 53.178,
+    "p99_ms": 219.878,
+    "mean_ms": 50.649,
+    "rps": 157.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.145,
+    "p95_ms": 3.549,
+    "p99_ms": 4.457,
+    "mean_ms": 2.272,
+    "rps": 3340.3
+   }
+  },
+  "/api/accounts": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 92.265,
+    "p95_ms": 101.852,
+    "p99_ms": 271.014,
+    "mean_ms": 96.358,
+    "rps": 82.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.457,
+    "p95_ms": 4.765,
+    "p99_ms": 5.987,
+    "mean_ms": 3.572,
+    "rps": 2188.0
+   }
+  },
+  "/api/accounts/default": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 65.652,
+    "p95_ms": 77.896,
+    "p99_ms": 80.951,
+    "mean_ms": 66.589,
+    "rps": 119.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.732,
+    "p95_ms": 5.482,
+    "p99_ms": 6.404,
+    "mean_ms": 3.878,
+    "rps": 2009.7
+   }
+  },
+  "/api/accounts/{account_id}": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 97.944,
+    "p95_ms": 119.059,
+    "p99_ms": 124.581,
+    "mean_ms": 99.254,
+    "rps": 80.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.426,
+    "p95_ms": 4.518,
+    "p99_ms": 5.315,
+    "mean_ms": 3.488,
+    "rps": 2257.1
+   }
+  },
+  "/api/accounts/{account_id}/auto-buy-settings": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 54.947,
+    "p95_ms": 70.408,
+    "p99_ms": 222.99,
+    "mean_ms": 59.754,
+    "rps": 133.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.257,
+    "p95_ms": 3.106,
+    "p99_ms": 3.745,
+    "mean_ms": 2.307,
+    "rps": 3330.9
+   }
+  },
+  "/api/accounts/{account_id}/blacklist-liquidation-settings": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 58.862,
+    "p95_ms": 64.653,
+    "p99_ms": 105.132,
+    "mean_ms": 59.254,
+    "rps": 134.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.316,
+    "p95_ms": 3.394,
+    "p99_ms": 4.185,
+    "mean_ms": 2.402,
+    "rps": 3225.6
+   }
+  },
+  "/api/accounts/{account_id}/bots": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 394.019,
+    "p95_ms": 484.825,
+    "p99_ms": 522.706,
+    "mean_ms": 357.663,
+    "rps": 22.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 7.862,
+    "p95_ms": 12.517,
+    "p99_ms": 17.784,
+    "mean_ms": 8.321,
+    "rps": 946.7
+   }
+  },
+  "/api/accounts/{account_id}/dust-sweep-settings": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 139.253,
+    "p95_ms": 312.855,
+    "p99_ms": 328.371,
+    "mean_ms": 155.794,
+    "rps": 51.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 14.379,
+    "p95_ms": 20.789,
+    "p99_ms": 23.351,
+    "mean_ms": 14.818,
+    "rps": 527.2
+   }
+  },
+  "/api/accounts/{account_id}/fee-summary": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 51.643,
+    "p95_ms": 60.366,
+    "p99_ms": 97.306,
+    "mean_ms": 52.614,
+    "rps": 150.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.589,
+    "p95_ms": 3.876,
+    "p99_ms": 5.588,
+    "mean_ms": 2.708,
+    "rps": 2876.2
+   }
+  },
+  "/api/accounts/{account_id}/perps-portfolio": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 53.965,
+    "p95_ms": 65.759,
+    "p99_ms": 80.631,
+    "mean_ms": 55.028,
+    "rps": 144.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.24,
+    "p95_ms": 3.12,
+    "p99_ms": 3.617,
+    "mean_ms": 2.303,
+    "rps": 3397.5
+   }
+  },
+  "/api/accounts/{account_id}/portfolio": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 112.051,
+    "p95_ms": 121.683,
+    "p99_ms": 150.515,
+    "mean_ms": 111.631,
+    "rps": 71.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.688,
+    "p95_ms": 17.253,
+    "p99_ms": 19.344,
+    "mean_ms": 13.048,
+    "rps": 606.0
+   }
+  },
+  "/api/accounts/{account_id}/rebalance-settings": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 50.934,
+    "p95_ms": 54.658,
+    "p99_ms": 222.084,
+    "mean_ms": 54.658,
+    "rps": 145.8
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.067,
+    "p95_ms": 3.025,
+    "p99_ms": 4.058,
+    "mean_ms": 2.181,
+    "rps": 3491.3
+   }
+  },
+  "/api/accounts/{account_id}/sharing/invitations": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 57.067,
+    "p95_ms": 64.37,
+    "p99_ms": 100.059,
+    "mean_ms": 57.863,
+    "rps": 137.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.29,
+    "p95_ms": 3.222,
+    "p99_ms": 3.877,
+    "mean_ms": 2.354,
+    "rps": 3289.2
+   }
+  },
+  "/api/accounts/{account_id}/sharing/members": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 58.375,
+    "p95_ms": 72.149,
+    "p99_ms": 75.952,
+    "mean_ms": 60.075,
+    "rps": 132.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.171,
+    "p95_ms": 4.238,
+    "p99_ms": 4.56,
+    "mean_ms": 3.214,
+    "rps": 2450.0
+   }
+  },
+  "/api/accounts/{account_id}/speculative-weights/proposals": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 47.513,
+    "p95_ms": 59.352,
+    "p99_ms": 212.369,
+    "mean_ms": 52.054,
+    "rps": 153.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.452,
+    "p95_ms": 4.084,
+    "p99_ms": 4.909,
+    "mean_ms": 2.606,
+    "rps": 2972.8
+   }
+  },
+  "/api/admin/bans": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 49.538,
+    "p95_ms": 55.193,
+    "p99_ms": 62.077,
+    "mean_ms": 49.981,
+    "rps": 159.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.836,
+    "p95_ms": 3.198,
+    "p99_ms": 3.768,
+    "mean_ms": 1.92,
+    "rps": 4030.2
+   }
+  },
+  "/api/admin/groups": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 91.592,
+    "p95_ms": 108.959,
+    "p99_ms": 285.628,
+    "mean_ms": 95.826,
+    "rps": 83.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.38,
+    "p95_ms": 6.123,
+    "p99_ms": 7.26,
+    "mean_ms": 3.671,
+    "rps": 2110.5
+   }
+  },
+  "/api/admin/permissions": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 55.521,
+    "p95_ms": 71.144,
+    "p99_ms": 98.484,
+    "mean_ms": 57.201,
+    "rps": 139.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.104,
+    "p95_ms": 3.012,
+    "p99_ms": 4.275,
+    "mean_ms": 2.201,
+    "rps": 3569.7
+   }
+  },
+  "/api/admin/roles": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 84.552,
+    "p95_ms": 94.915,
+    "p99_ms": 273.607,
+    "mean_ms": 89.193,
+    "rps": 89.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.957,
+    "p95_ms": 4.1,
+    "p99_ms": 4.797,
+    "mean_ms": 3.024,
+    "rps": 2582.3
+   }
+  },
+  "/api/ai-credentials": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 56.338,
+    "p95_ms": 61.469,
+    "p99_ms": 65.752,
+    "mean_ms": 56.219,
+    "rps": 141.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.521,
+    "p95_ms": 3.77,
+    "p99_ms": 4.682,
+    "mean_ms": 2.637,
+    "rps": 2961.7
+   }
+  },
+  "/api/ai-credentials/status": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 57.251,
+    "p95_ms": 65.946,
+    "p99_ms": 97.508,
+    "mean_ms": 57.958,
+    "rps": 137.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.981,
+    "p95_ms": 4.226,
+    "p99_ms": 4.864,
+    "mean_ms": 3.063,
+    "rps": 2533.4
+   }
+  },
+  "/api/ai-providers": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 49.304,
+    "p95_ms": 80.442,
+    "p99_ms": 257.301,
+    "mean_ms": 54.717,
+    "rps": 144.9
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.94,
+    "p95_ms": 3.109,
+    "p99_ms": 3.714,
+    "mean_ms": 2.022,
+    "rps": 3782.5
+   }
+  },
+  "/api/ai/cost-summary": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 56.442,
+    "p95_ms": 66.389,
+    "p99_ms": 90.3,
+    "mean_ms": 57.168,
+    "rps": 139.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.185,
+    "p95_ms": 3.115,
+    "p99_ms": 3.975,
+    "mean_ms": 2.27,
+    "rps": 3436.8
+   }
+  },
+  "/api/alert-rules": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 54.384,
+    "p95_ms": 60.024,
+    "p99_ms": 69.921,
+    "mean_ms": 54.991,
+    "rps": 144.8
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.014,
+    "p95_ms": 2.999,
+    "p99_ms": 3.817,
+    "mean_ms": 2.1,
+    "rps": 3672.5
+   }
+  },
+  "/api/auth/disposable-domains": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 7.181,
+    "p95_ms": 8.143,
+    "p99_ms": 8.876,
+    "mean_ms": 7.223,
+    "rps": 1098.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 0.987,
+    "p95_ms": 3.132,
+    "p99_ms": 4.697,
+    "mean_ms": 1.223,
+    "rps": 5969.8
+   }
+  },
+  "/api/auth/me": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 47.094,
+    "p95_ms": 72.905,
+    "p99_ms": 214.906,
+    "mean_ms": 52.589,
+    "rps": 151.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.01,
+    "p95_ms": 3.372,
+    "p99_ms": 4.01,
+    "mean_ms": 2.12,
+    "rps": 3610.9
+   }
+  },
+  "/api/auth/mfa/devices": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 50.204,
+    "p95_ms": 59.138,
+    "p99_ms": 69.501,
+    "mean_ms": 51.29,
+    "rps": 155.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.976,
+    "p95_ms": 2.872,
+    "p99_ms": 3.539,
+    "mean_ms": 2.055,
+    "rps": 3732.2
+   }
+  },
+  "/api/auth/preferences/last-seen-history": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 42.622,
+    "p95_ms": 46.702,
+    "p99_ms": 77.632,
+    "mean_ms": 42.926,
+    "rps": 184.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.158,
+    "p95_ms": 2.926,
+    "p99_ms": 3.707,
+    "mean_ms": 2.213,
+    "rps": 3528.5
+   }
+  },
+  "/api/automation/rules": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 61.055,
+    "p95_ms": 67.376,
+    "p99_ms": 70.185,
+    "mean_ms": 61.44,
+    "rps": 129.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.454,
+    "p95_ms": 3.387,
+    "p99_ms": 3.947,
+    "mean_ms": 2.499,
+    "rps": 3102.0
+   }
+  },
+  "/api/blacklist/": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 96.184,
+    "p95_ms": 264.904,
+    "p99_ms": 270.575,
+    "mean_ms": 112.856,
+    "rps": 70.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 5.792,
+    "p95_ms": 8.302,
+    "p99_ms": 10.632,
+    "mean_ms": 5.969,
+    "rps": 1298.5
+   }
+  },
+  "/api/blacklist/ai-provider": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 59.091,
+    "p95_ms": 66.609,
+    "p99_ms": 80.942,
+    "mean_ms": 59.486,
+    "rps": 133.8
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.994,
+    "p95_ms": 3.94,
+    "p99_ms": 4.402,
+    "mean_ms": 3.046,
+    "rps": 2583.4
+   }
+  },
+  "/api/blacklist/categories": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 50.222,
+    "p95_ms": 55.188,
+    "p99_ms": 93.264,
+    "mean_ms": 50.464,
+    "rps": 157.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.976,
+    "p95_ms": 2.941,
+    "p99_ms": 3.393,
+    "mean_ms": 2.071,
+    "rps": 3748.8
+   }
+  },
+  "/api/blacklist/collapse-risk": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 64.096,
+    "p95_ms": 1208.053,
+    "p99_ms": 4069.842,
+    "mean_ms": 215.774,
+    "rps": 37.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.707,
+    "p95_ms": 4.278,
+    "p99_ms": 5.294,
+    "mean_ms": 2.825,
+    "rps": 2736.8
+   }
+  },
+  "/api/blacklist/overrides/": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 50.866,
+    "p95_ms": 63.892,
+    "p99_ms": 90.877,
+    "mean_ms": 52.694,
+    "rps": 151.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.015,
+    "p95_ms": 2.893,
+    "p99_ms": 3.781,
+    "mean_ms": 2.066,
+    "rps": 3753.6
+   }
+  },
+  "/api/bots/rebalancer": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 42.795,
+    "p95_ms": 46.741,
+    "p99_ms": 222.359,
+    "mean_ms": 46.626,
+    "rps": 171.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.221,
+    "p95_ms": 3.359,
+    "p99_ms": 4.103,
+    "mean_ms": 2.284,
+    "rps": 3386.4
+   }
+  },
+  "/api/bots/{bot_id}/decision-logs": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 836.182,
+    "p95_ms": 1358.236,
+    "p99_ms": 1594.316,
+    "mean_ms": 865.409,
+    "rps": 9.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 716.852,
+    "p95_ms": 1162.656,
+    "p99_ms": 1295.201,
+    "mean_ms": 745.366,
+    "rps": 10.2
+   }
+  },
+  "/api/bots/{bot_id}/indicator-logs": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 158.288,
+    "p95_ms": 364.756,
+    "p99_ms": 373.902,
+    "mean_ms": 181.951,
+    "rps": 43.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 8.805,
+    "p95_ms": 18.557,
+    "p99_ms": 23.174,
+    "mean_ms": 10.05,
+    "rps": 777.1
+   }
+  },
+  "/api/bots/{bot_id}/indicator-logs/scan-telemetry": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 118.119,
+    "p95_ms": 305.521,
+    "p99_ms": 342.399,
+    "mean_ms": 145.431,
+    "rps": 54.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 5.11,
+    "p95_ms": 7.94,
+    "p99_ms": 9.797,
+    "mean_ms": 5.44,
+    "rps": 1441.1
+   }
+  },
+  "/api/bots/{bot_id}/indicator-logs/summary": {
+   "python": {
+    "requests": 96,
+    "errors": 304,
+    "p50_ms": 385.322,
+    "p95_ms": 2983.484,
+    "p99_ms": 2999.308,
+    "mean_ms": 600.952,
+    "rps": 0.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.27,
+    "p95_ms": 3.652,
+    "p99_ms": 5.647,
+    "mean_ms": 1.579,
+    "rps": 4669.4
+   }
+  },
+  "/api/bots/{bot_id}/logs": {
+   "python": {
+    "requests": 392,
+    "errors": 8,
+    "p50_ms": 100.83,
+    "p95_ms": 471.425,
+    "p99_ms": 5122.979,
+    "mean_ms": 291.425,
+    "rps": 16.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.257,
+    "p95_ms": 3.697,
+    "p99_ms": 5.88,
+    "mean_ms": 1.586,
+    "rps": 4692.6
+   }
+  },
+  "/api/bots/{bot_id}/scanner-logs": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 10.659,
+    "p95_ms": 12.062,
+    "p99_ms": 12.28,
+    "mean_ms": 10.746,
+    "rps": 741.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.374,
+    "p95_ms": 4.174,
+    "p99_ms": 5.687,
+    "mean_ms": 1.659,
+    "rps": 4625.4
+   }
+  },
+  "/api/bots/{bot_id}/stats": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.216,
+    "p95_ms": 12.596,
+    "p99_ms": 13.052,
+    "mean_ms": 11.279,
+    "rps": 705.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.378,
+    "p95_ms": 3.7,
+    "p99_ms": 5.147,
+    "mean_ms": 1.617,
+    "rps": 4670.0
+   }
+  },
+  "/api/bots/{bot_id}/sync-preview": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 10.757,
+    "p95_ms": 13.46,
+    "p99_ms": 14.492,
+    "mean_ms": 11.181,
+    "rps": 711.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.166,
+    "p95_ms": 3.368,
+    "p99_ms": 4.626,
+    "mean_ms": 1.437,
+    "rps": 5166.5
+   }
+  },
+  "/api/brand": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.278,
+    "p95_ms": 9.855,
+    "p99_ms": 10.127,
+    "mean_ms": 4.677,
+    "rps": 1685.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 0.981,
+    "p95_ms": 2.994,
+    "p99_ms": 4.396,
+    "mean_ms": 1.225,
+    "rps": 6119.1
+   }
+  },
+  "/api/changelog": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.435,
+    "p95_ms": 12.557,
+    "p99_ms": 13.177,
+    "mean_ms": 11.478,
+    "rps": 694.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.36,
+    "p95_ms": 3.61,
+    "p99_ms": 5.245,
+    "mean_ms": 1.604,
+    "rps": 4697.9
+   }
+  },
+  "/api/chat/channels": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 15.147,
+    "p95_ms": 17.433,
+    "p99_ms": 18.472,
+    "mean_ms": 15.214,
+    "rps": 523.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.024,
+    "p95_ms": 3.421,
+    "p99_ms": 4.482,
+    "mean_ms": 1.354,
+    "rps": 5384.1
+   }
+  },
+  "/api/chat/search": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 16.139,
+    "p95_ms": 19.493,
+    "p99_ms": 21.291,
+    "mean_ms": 16.481,
+    "rps": 483.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.168,
+    "p95_ms": 3.788,
+    "p99_ms": 5.41,
+    "mean_ms": 1.511,
+    "rps": 4852.8
+   }
+  },
+  "/api/chat/unread": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 15.533,
+    "p95_ms": 18.57,
+    "p99_ms": 23.921,
+    "mean_ms": 15.949,
+    "rps": 499.9
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.167,
+    "p95_ms": 3.466,
+    "p99_ms": 4.92,
+    "mean_ms": 1.423,
+    "rps": 5042.5
+   }
+  },
+  "/api/coins": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.038,
+    "p95_ms": 3.415,
+    "p99_ms": 4.621,
+    "mean_ms": 3.034,
+    "rps": 2587.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.069,
+    "p95_ms": 3.171,
+    "p99_ms": 4.194,
+    "mean_ms": 1.324,
+    "rps": 5484.6
+   }
+  },
+  "/api/donations": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 16.569,
+    "p95_ms": 21.257,
+    "p99_ms": 22.54,
+    "mean_ms": 16.882,
+    "rps": 472.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.31,
+    "p95_ms": 3.759,
+    "p99_ms": 6.317,
+    "mean_ms": 1.589,
+    "rps": 4594.7
+   }
+  },
+  "/api/donations/goal": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 15.82,
+    "p95_ms": 19.261,
+    "p99_ms": 21.342,
+    "mean_ms": 15.881,
+    "rps": 502.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.04,
+    "p95_ms": 3.236,
+    "p99_ms": 4.713,
+    "mean_ms": 1.372,
+    "rps": 5224.2
+   }
+  },
+  "/api/friends": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 15.793,
+    "p95_ms": 18.565,
+    "p99_ms": 21.092,
+    "mean_ms": 16.037,
+    "rps": 496.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.227,
+    "p95_ms": 3.391,
+    "p99_ms": 5.159,
+    "mean_ms": 1.466,
+    "rps": 5108.3
+   }
+  },
+  "/api/friends/blocked": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 16.721,
+    "p95_ms": 18.492,
+    "p99_ms": 20.237,
+    "mean_ms": 16.778,
+    "rps": 475.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.276,
+    "p95_ms": 3.834,
+    "p99_ms": 5.516,
+    "mean_ms": 1.526,
+    "rps": 4845.2
+   }
+  },
+  "/api/friends/requests": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 15.303,
+    "p95_ms": 17.109,
+    "p99_ms": 19.402,
+    "mean_ms": 15.424,
+    "rps": 516.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.266,
+    "p95_ms": 3.845,
+    "p99_ms": 5.808,
+    "mean_ms": 1.591,
+    "rps": 4654.3
+   }
+  },
+  "/api/friends/requests/sent": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 15.445,
+    "p95_ms": 17.593,
+    "p99_ms": 18.174,
+    "mean_ms": 15.559,
+    "rps": 512.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 0.99,
+    "p95_ms": 3.453,
+    "p99_ms": 5.106,
+    "mean_ms": 1.314,
+    "rps": 5342.8
+   }
+  },
+  "/api/game-history": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 14.736,
+    "p95_ms": 16.923,
+    "p99_ms": 17.088,
+    "mean_ms": 14.967,
+    "rps": 532.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.109,
+    "p95_ms": 3.48,
+    "p99_ms": 5.186,
+    "mean_ms": 1.395,
+    "rps": 5338.5
+   }
+  },
+  "/api/game-history/scores": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 14.885,
+    "p95_ms": 17.912,
+    "p99_ms": 19.588,
+    "mean_ms": 15.178,
+    "rps": 525.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.242,
+    "p95_ms": 3.233,
+    "p99_ms": 4.879,
+    "mean_ms": 1.452,
+    "rps": 5104.7
+   }
+  },
+  "/api/health": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 9.058,
+    "p95_ms": 10.475,
+    "p99_ms": 11.454,
+    "mean_ms": 9.143,
+    "rps": 867.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.01,
+    "p95_ms": 3.009,
+    "p99_ms": 5.004,
+    "mean_ms": 1.285,
+    "rps": 5801.8
+   }
+  },
+  "/api/health/version": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 8.392,
+    "p95_ms": 9.084,
+    "p99_ms": 9.798,
+    "mean_ms": 8.436,
+    "rps": 941.8
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 0.911,
+    "p95_ms": 3.129,
+    "p99_ms": 4.384,
+    "mean_ms": 1.188,
+    "rps": 5932.2
+   }
+  },
+  "/api/invitations/pending": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 14.283,
+    "p95_ms": 18.841,
+    "p99_ms": 19.501,
+    "mean_ms": 14.785,
+    "rps": 538.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.149,
+    "p95_ms": 3.508,
+    "p99_ms": 5.691,
+    "mean_ms": 1.434,
+    "rps": 5090.7
+   }
+  },
+  "/api/market-data": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.379,
+    "p95_ms": 14.721,
+    "p99_ms": 15.967,
+    "mean_ms": 12.579,
+    "rps": 632.9
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.16,
+    "p95_ms": 3.341,
+    "p99_ms": 4.801,
+    "mean_ms": 1.442,
+    "rps": 5053.0
+   }
+  },
+  "/api/market-stream/health": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.148,
+    "p95_ms": 15.288,
+    "p99_ms": 17.186,
+    "mean_ms": 12.46,
+    "rps": 639.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.072,
+    "p95_ms": 3.36,
+    "p99_ms": 5.485,
+    "mean_ms": 1.398,
+    "rps": 5375.9
+   }
+  },
+  "/api/market-stream/warmup": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.614,
+    "p95_ms": 13.73,
+    "p99_ms": 14.578,
+    "mean_ms": 11.809,
+    "rps": 674.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.173,
+    "p95_ms": 3.61,
+    "p99_ms": 4.334,
+    "mean_ms": 1.454,
+    "rps": 5206.5
+   }
+  },
+  "/api/market/btc-usd-price": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.034,
+    "p95_ms": 3.414,
+    "p99_ms": 3.81,
+    "mean_ms": 3.033,
+    "rps": 2586.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 0.92,
+    "p95_ms": 2.689,
+    "p99_ms": 5.365,
+    "mean_ms": 1.154,
+    "rps": 6452.3
+   }
+  },
+  "/api/market/eth-usd-price": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 2.997,
+    "p95_ms": 3.664,
+    "p99_ms": 4.435,
+    "mean_ms": 3.071,
+    "rps": 2553.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.078,
+    "p95_ms": 3.421,
+    "p99_ms": 4.748,
+    "mean_ms": 1.365,
+    "rps": 5485.0
+   }
+  },
+  "/api/news/": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.669,
+    "p95_ms": 16.103,
+    "p99_ms": 18.262,
+    "mean_ms": 13.273,
+    "rps": 600.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 0.978,
+    "p95_ms": 3.105,
+    "p99_ms": 5.791,
+    "mean_ms": 1.245,
+    "rps": 5729.6
+   }
+  },
+  "/api/news/altseason-index": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 14.815,
+    "p95_ms": 19.972,
+    "p99_ms": 20.648,
+    "mean_ms": 15.043,
+    "rps": 530.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.461,
+    "p95_ms": 3.823,
+    "p99_ms": 5.729,
+    "mean_ms": 1.671,
+    "rps": 4440.9
+   }
+  },
+  "/api/news/article-page": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.162,
+    "p95_ms": 18.486,
+    "p99_ms": 21.163,
+    "mean_ms": 13.813,
+    "rps": 576.9
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.073,
+    "p95_ms": 3.296,
+    "p99_ms": 4.479,
+    "mean_ms": 1.357,
+    "rps": 5523.9
+   }
+  },
+  "/api/news/ath": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.394,
+    "p95_ms": 17.137,
+    "p99_ms": 19.711,
+    "mean_ms": 13.089,
+    "rps": 608.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.015,
+    "p95_ms": 3.765,
+    "p99_ms": 5.224,
+    "mean_ms": 1.332,
+    "rps": 5456.2
+   }
+  },
+  "/api/news/btc-block-height": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.856,
+    "p95_ms": 17.42,
+    "p99_ms": 18.748,
+    "mean_ms": 13.158,
+    "rps": 604.8
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.044,
+    "p95_ms": 3.373,
+    "p99_ms": 4.948,
+    "mean_ms": 1.341,
+    "rps": 5412.3
+   }
+  },
+  "/api/news/btc-dominance": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.828,
+    "p95_ms": 13.667,
+    "p99_ms": 14.816,
+    "mean_ms": 11.918,
+    "rps": 667.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.195,
+    "p95_ms": 3.476,
+    "p99_ms": 4.796,
+    "mean_ms": 1.513,
+    "rps": 4934.6
+   }
+  },
+  "/api/news/btc-rsi": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.38,
+    "p95_ms": 13.844,
+    "p99_ms": 15.475,
+    "mean_ms": 12.484,
+    "rps": 638.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.171,
+    "p95_ms": 3.694,
+    "p99_ms": 5.368,
+    "mean_ms": 1.432,
+    "rps": 5312.1
+   }
+  },
+  "/api/news/btc-supply": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.154,
+    "p95_ms": 14.545,
+    "p99_ms": 15.829,
+    "mean_ms": 13.241,
+    "rps": 601.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.263,
+    "p95_ms": 3.695,
+    "p99_ms": 4.811,
+    "mean_ms": 1.534,
+    "rps": 4905.0
+   }
+  },
+  "/api/news/cache-stats": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.783,
+    "p95_ms": 15.285,
+    "p99_ms": 15.949,
+    "mean_ms": 13.783,
+    "rps": 577.9
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.117,
+    "p95_ms": 3.234,
+    "p99_ms": 5.171,
+    "mean_ms": 1.362,
+    "rps": 5434.5
+   }
+  },
+  "/api/news/categories": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.502,
+    "p95_ms": 13.559,
+    "p99_ms": 16.22,
+    "mean_ms": 12.561,
+    "rps": 634.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.112,
+    "p95_ms": 3.288,
+    "p99_ms": 5.022,
+    "mean_ms": 1.392,
+    "rps": 5371.3
+   }
+  },
+  "/api/news/debt-ceiling-history": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.763,
+    "p95_ms": 13.952,
+    "p99_ms": 14.419,
+    "mean_ms": 12.83,
+    "rps": 620.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.122,
+    "p95_ms": 3.701,
+    "p99_ms": 6.591,
+    "mean_ms": 1.475,
+    "rps": 4992.6
+   }
+  },
+  "/api/news/fear-greed": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.379,
+    "p95_ms": 14.323,
+    "p99_ms": 15.124,
+    "mean_ms": 12.528,
+    "rps": 635.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.031,
+    "p95_ms": 3.409,
+    "p99_ms": 4.872,
+    "mean_ms": 1.34,
+    "rps": 5327.5
+   }
+  },
+  "/api/news/hash-rate": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.161,
+    "p95_ms": 14.221,
+    "p99_ms": 17.566,
+    "mean_ms": 12.403,
+    "rps": 642.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.069,
+    "p95_ms": 3.687,
+    "p99_ms": 5.517,
+    "mean_ms": 1.449,
+    "rps": 5014.2
+   }
+  },
+  "/api/news/lightning": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.329,
+    "p95_ms": 15.532,
+    "p99_ms": 16.996,
+    "mean_ms": 13.459,
+    "rps": 591.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.563,
+    "p95_ms": 4.429,
+    "p99_ms": 6.746,
+    "mean_ms": 1.881,
+    "rps": 3976.8
+   }
+  },
+  "/api/news/matching-ids": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.606,
+    "p95_ms": 13.821,
+    "p99_ms": 14.996,
+    "mean_ms": 12.553,
+    "rps": 634.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.075,
+    "p95_ms": 3.557,
+    "p99_ms": 6.034,
+    "mean_ms": 1.397,
+    "rps": 5256.5
+   }
+  },
+  "/api/news/mempool": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.857,
+    "p95_ms": 14.162,
+    "p99_ms": 15.017,
+    "mean_ms": 12.914,
+    "rps": 616.8
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 0.995,
+    "p95_ms": 3.482,
+    "p99_ms": 6.769,
+    "mean_ms": 1.289,
+    "rps": 5540.9
+   }
+  },
+  "/api/news/sources": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.549,
+    "p95_ms": 13.944,
+    "p99_ms": 14.987,
+    "mean_ms": 12.58,
+    "rps": 632.8
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.31,
+    "p95_ms": 4.066,
+    "p99_ms": 5.535,
+    "mean_ms": 1.625,
+    "rps": 4511.3
+   }
+  },
+  "/api/news/stablecoin-mcap": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.915,
+    "p95_ms": 15.296,
+    "p99_ms": 16.989,
+    "mean_ms": 13.215,
+    "rps": 603.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.281,
+    "p95_ms": 3.661,
+    "p99_ms": 5.775,
+    "mean_ms": 1.537,
+    "rps": 4737.9
+   }
+  },
+  "/api/news/total-market-cap": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.414,
+    "p95_ms": 13.697,
+    "p99_ms": 15.499,
+    "mean_ms": 12.473,
+    "rps": 638.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.119,
+    "p95_ms": 3.344,
+    "p99_ms": 5.452,
+    "mean_ms": 1.417,
+    "rps": 5234.3
+   }
+  },
+  "/api/news/tts/voice-subscriptions": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.846,
+    "p95_ms": 14.207,
+    "p99_ms": 14.975,
+    "mean_ms": 12.869,
+    "rps": 618.9
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.173,
+    "p95_ms": 3.424,
+    "p99_ms": 5.38,
+    "mean_ms": 1.397,
+    "rps": 5272.6
+   }
+  },
+  "/api/news/tts/voices": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.613,
+    "p95_ms": 14.175,
+    "p99_ms": 14.802,
+    "mean_ms": 12.704,
+    "rps": 627.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.385,
+    "p95_ms": 3.752,
+    "p99_ms": 5.814,
+    "mean_ms": 1.626,
+    "rps": 4414.1
+   }
+  },
+  "/api/news/us-debt": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.913,
+    "p95_ms": 14.754,
+    "p99_ms": 15.571,
+    "mean_ms": 12.169,
+    "rps": 654.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.295,
+    "p95_ms": 3.781,
+    "p99_ms": 5.37,
+    "mean_ms": 1.577,
+    "rps": 4605.2
+   }
+  },
+  "/api/news/video-sources": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.047,
+    "p95_ms": 16.56,
+    "p99_ms": 20.22,
+    "mean_ms": 13.42,
+    "rps": 593.8
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.309,
+    "p95_ms": 3.951,
+    "p99_ms": 5.467,
+    "mean_ms": 1.599,
+    "rps": 4670.2
+   }
+  },
+  "/api/news/videos": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.654,
+    "p95_ms": 15.677,
+    "p99_ms": 16.727,
+    "mean_ms": 13.774,
+    "rps": 577.9
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.186,
+    "p95_ms": 3.65,
+    "p99_ms": 5.14,
+    "mean_ms": 1.461,
+    "rps": 5004.0
+   }
+  },
+  "/api/order-history/": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 9.803,
+    "p95_ms": 12.239,
+    "p99_ms": 15.306,
+    "mean_ms": 10.084,
+    "rps": 789.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.061,
+    "p95_ms": 3.383,
+    "p99_ms": 4.698,
+    "mean_ms": 1.381,
+    "rps": 5346.5
+   }
+  },
+  "/api/order-history/failed": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 9.966,
+    "p95_ms": 10.913,
+    "p99_ms": 11.593,
+    "mean_ms": 9.977,
+    "rps": 798.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.201,
+    "p95_ms": 3.29,
+    "p99_ms": 4.843,
+    "mean_ms": 1.485,
+    "rps": 4886.2
+   }
+  },
+  "/api/order-history/failed/paginated": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.57,
+    "p95_ms": 15.517,
+    "p99_ms": 19.965,
+    "mean_ms": 12.009,
+    "rps": 663.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.311,
+    "p95_ms": 3.678,
+    "p99_ms": 5.439,
+    "mean_ms": 1.555,
+    "rps": 4704.7
+   }
+  },
+  "/api/order-history/stats": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 10.522,
+    "p95_ms": 11.823,
+    "p99_ms": 13.849,
+    "mean_ms": 10.533,
+    "rps": 756.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.056,
+    "p95_ms": 3.432,
+    "p99_ms": 4.936,
+    "mean_ms": 1.379,
+    "rps": 5208.5
+   }
+  },
+  "/api/paper-trading/balance": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.194,
+    "p95_ms": 13.983,
+    "p99_ms": 14.977,
+    "mean_ms": 12.355,
+    "rps": 645.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.111,
+    "p95_ms": 3.865,
+    "p99_ms": 5.324,
+    "mean_ms": 1.471,
+    "rps": 5089.0
+   }
+  },
+  "/api/performance/summary": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.671,
+    "p95_ms": 13.635,
+    "p99_ms": 17.821,
+    "mean_ms": 11.919,
+    "rps": 667.8
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.168,
+    "p95_ms": 3.816,
+    "p99_ms": 6.109,
+    "mean_ms": 1.497,
+    "rps": 4936.6
+   }
+  },
+  "/api/perps/positions": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.775,
+    "p95_ms": 16.438,
+    "p99_ms": 17.404,
+    "mean_ms": 14.01,
+    "rps": 568.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.348,
+    "p95_ms": 3.878,
+    "p99_ms": 4.993,
+    "mean_ms": 1.644,
+    "rps": 4435.1
+   }
+  },
+  "/api/positions/": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.391,
+    "p95_ms": 13.105,
+    "p99_ms": 13.915,
+    "mean_ms": 11.587,
+    "rps": 687.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.216,
+    "p95_ms": 3.769,
+    "p99_ms": 5.337,
+    "mean_ms": 1.499,
+    "rps": 4852.5
+   }
+  },
+  "/api/positions/ai-opinions": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.351,
+    "p95_ms": 14.258,
+    "p99_ms": 14.679,
+    "mean_ms": 11.667,
+    "rps": 682.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.194,
+    "p95_ms": 3.85,
+    "p99_ms": 5.247,
+    "mean_ms": 1.513,
+    "rps": 4984.1
+   }
+  },
+  "/api/positions/blacklisted/by-account": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.608,
+    "p95_ms": 14.153,
+    "p99_ms": 14.865,
+    "mean_ms": 11.806,
+    "rps": 674.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.354,
+    "p95_ms": 3.878,
+    "p99_ms": 4.909,
+    "mean_ms": 1.581,
+    "rps": 4742.1
+   }
+  },
+  "/api/positions/completed/stats": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 10.976,
+    "p95_ms": 12.355,
+    "p99_ms": 12.949,
+    "mean_ms": 11.065,
+    "rps": 719.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.2,
+    "p95_ms": 3.609,
+    "p99_ms": 5.002,
+    "mean_ms": 1.485,
+    "rps": 5047.1
+   }
+  },
+  "/api/positions/exit-progress/by-account": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.29,
+    "p95_ms": 12.105,
+    "p99_ms": 12.404,
+    "mean_ms": 11.298,
+    "rps": 704.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.303,
+    "p95_ms": 3.873,
+    "p99_ms": 5.34,
+    "mean_ms": 1.607,
+    "rps": 4695.8
+   }
+  },
+  "/api/positions/page-summary": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 10.372,
+    "p95_ms": 11.942,
+    "p99_ms": 12.545,
+    "mean_ms": 10.551,
+    "rps": 754.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.113,
+    "p95_ms": 3.381,
+    "p99_ms": 5.584,
+    "mean_ms": 1.403,
+    "rps": 5341.4
+   }
+  },
+  "/api/positions/pnl-timeseries": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 10.148,
+    "p95_ms": 12.302,
+    "p99_ms": 13.554,
+    "mean_ms": 10.371,
+    "rps": 767.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.153,
+    "p95_ms": 3.832,
+    "p99_ms": 5.535,
+    "mean_ms": 1.519,
+    "rps": 4919.1
+   }
+  },
+  "/api/positions/realized-pnl": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.845,
+    "p95_ms": 13.49,
+    "p99_ms": 13.806,
+    "mean_ms": 11.841,
+    "rps": 672.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.24,
+    "p95_ms": 4.284,
+    "p99_ms": 5.561,
+    "mean_ms": 1.59,
+    "rps": 4702.6
+   }
+  },
+  "/api/prices/batch": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.324,
+    "p95_ms": 4.044,
+    "p99_ms": 4.341,
+    "mean_ms": 3.368,
+    "rps": 2335.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.016,
+    "p95_ms": 3.212,
+    "p99_ms": 4.61,
+    "mean_ms": 1.317,
+    "rps": 5660.3
+   }
+  },
+  "/api/products": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.446,
+    "p95_ms": 13.277,
+    "p99_ms": 14.623,
+    "mean_ms": 11.64,
+    "rps": 684.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.418,
+    "p95_ms": 3.706,
+    "p99_ms": 4.746,
+    "mean_ms": 1.628,
+    "rps": 4568.2
+   }
+  },
+  "/api/propguard/{account_id}/history": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.854,
+    "p95_ms": 17.007,
+    "p99_ms": 20.229,
+    "mean_ms": 14.226,
+    "rps": 560.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.361,
+    "p95_ms": 3.632,
+    "p99_ms": 5.062,
+    "mean_ms": 1.646,
+    "rps": 4494.9
+   }
+  },
+  "/api/propguard/{account_id}/status": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 15.925,
+    "p95_ms": 20.843,
+    "p99_ms": 23.648,
+    "mean_ms": 16.425,
+    "rps": 485.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.492,
+    "p95_ms": 3.872,
+    "p99_ms": 5.767,
+    "mean_ms": 1.749,
+    "rps": 4353.6
+   }
+  },
+  "/api/reports/ai-providers": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 19.738,
+    "p95_ms": 26.037,
+    "p99_ms": 27.876,
+    "mean_ms": 19.905,
+    "rps": 400.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.404,
+    "p95_ms": 3.921,
+    "p99_ms": 5.733,
+    "mean_ms": 1.723,
+    "rps": 4352.3
+   }
+  },
+  "/api/reports/expense-categories": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 15.812,
+    "p95_ms": 21.61,
+    "p99_ms": 22.842,
+    "mean_ms": 16.457,
+    "rps": 484.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.109,
+    "p95_ms": 4.115,
+    "p99_ms": 5.79,
+    "mean_ms": 1.503,
+    "rps": 4752.2
+   }
+  },
+  "/api/reports/history": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 14.596,
+    "p95_ms": 16.315,
+    "p99_ms": 28.391,
+    "mean_ms": 14.939,
+    "rps": 534.0
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.195,
+    "p95_ms": 3.472,
+    "p99_ms": 5.044,
+    "mean_ms": 1.491,
+    "rps": 4916.3
+   }
+  },
+  "/api/seasonality": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.41,
+    "p95_ms": 14.839,
+    "p99_ms": 16.552,
+    "mean_ms": 13.509,
+    "rps": 589.9
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.216,
+    "p95_ms": 3.431,
+    "p99_ms": 5.239,
+    "mean_ms": 1.452,
+    "rps": 5120.6
+   }
+  },
+  "/api/seasonality/check-bot": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.687,
+    "p95_ms": 15.137,
+    "p99_ms": 16.422,
+    "mean_ms": 13.064,
+    "rps": 610.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.076,
+    "p95_ms": 3.683,
+    "p99_ms": 5.612,
+    "mean_ms": 1.403,
+    "rps": 5247.7
+   }
+  },
+  "/api/sessions/active": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 17.163,
+    "p95_ms": 19.921,
+    "p99_ms": 24.385,
+    "mean_ms": 17.347,
+    "rps": 459.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.233,
+    "p95_ms": 3.426,
+    "p99_ms": 5.182,
+    "mean_ms": 1.526,
+    "rps": 4948.2
+   }
+  },
+  "/api/signals": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.078,
+    "p95_ms": 13.24,
+    "p99_ms": 17.137,
+    "mean_ms": 12.221,
+    "rps": 652.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.339,
+    "p95_ms": 3.731,
+    "p99_ms": 5.584,
+    "mean_ms": 1.648,
+    "rps": 4530.7
+   }
+  },
+  "/api/sources/": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.131,
+    "p95_ms": 15.26,
+    "p99_ms": 16.115,
+    "mean_ms": 13.242,
+    "rps": 601.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.313,
+    "p95_ms": 3.725,
+    "p99_ms": 5.47,
+    "mean_ms": 1.59,
+    "rps": 4682.0
+   }
+  },
+  "/api/sources/subscribed": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 13.435,
+    "p95_ms": 15.79,
+    "p99_ms": 18.999,
+    "mean_ms": 13.445,
+    "rps": 592.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.13,
+    "p95_ms": 4.055,
+    "p99_ms": 5.239,
+    "mean_ms": 1.479,
+    "rps": 4819.9
+   }
+  },
+  "/api/strategies/": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.747,
+    "p95_ms": 13.137,
+    "p99_ms": 13.454,
+    "mean_ms": 11.854,
+    "rps": 671.5
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.038,
+    "p95_ms": 3.313,
+    "p99_ms": 5.345,
+    "mean_ms": 1.315,
+    "rps": 5339.7
+   }
+  },
+  "/api/telegram/settings": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 16.512,
+    "p95_ms": 19.54,
+    "p99_ms": 20.187,
+    "mean_ms": 16.593,
+    "rps": 479.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.277,
+    "p95_ms": 3.815,
+    "p99_ms": 5.77,
+    "mean_ms": 1.604,
+    "rps": 4606.1
+   }
+  },
+  "/api/templates": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 9.694,
+    "p95_ms": 11.161,
+    "p99_ms": 17.297,
+    "mean_ms": 9.887,
+    "rps": 805.1
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.174,
+    "p95_ms": 3.622,
+    "p99_ms": 4.895,
+    "mean_ms": 1.489,
+    "rps": 5086.6
+   }
+  },
+  "/api/tournaments": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 14.608,
+    "p95_ms": 16.096,
+    "p99_ms": 17.365,
+    "mean_ms": 14.759,
+    "rps": 539.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.291,
+    "p95_ms": 3.488,
+    "p99_ms": 5.244,
+    "mean_ms": 1.543,
+    "rps": 4871.2
+   }
+  },
+  "/api/trades": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 12.093,
+    "p95_ms": 13.585,
+    "p99_ms": 16.048,
+    "mean_ms": 12.245,
+    "rps": 650.2
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 0.99,
+    "p95_ms": 3.666,
+    "p99_ms": 5.74,
+    "mean_ms": 1.352,
+    "rps": 5350.2
+   }
+  },
+  "/api/transfers": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 14.341,
+    "p95_ms": 16.246,
+    "p99_ms": 17.319,
+    "mean_ms": 14.534,
+    "rps": 548.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.221,
+    "p95_ms": 3.486,
+    "p99_ms": 5.686,
+    "mean_ms": 1.519,
+    "rps": 4938.0
+   }
+  },
+  "/api/transfers/recent-summary": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 14.338,
+    "p95_ms": 16.709,
+    "p99_ms": 17.03,
+    "mean_ms": 14.577,
+    "rps": 546.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.179,
+    "p95_ms": 3.257,
+    "p99_ms": 4.66,
+    "mean_ms": 1.43,
+    "rps": 5173.1
+   }
+  },
+  "/api/transfers/summary": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 15.29,
+    "p95_ms": 21.593,
+    "p99_ms": 24.216,
+    "mean_ms": 16.09,
+    "rps": 495.6
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.211,
+    "p95_ms": 4.157,
+    "p99_ms": 5.208,
+    "mean_ms": 1.543,
+    "rps": 4753.3
+   }
+  },
+  "/api/untradable-positions": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 11.306,
+    "p95_ms": 14.501,
+    "p99_ms": 16.284,
+    "mean_ms": 11.735,
+    "rps": 678.4
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.168,
+    "p95_ms": 3.494,
+    "p99_ms": 5.092,
+    "mean_ms": 1.476,
+    "rps": 4949.8
+   }
+  },
+  "/api/users/display-name/check": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 14.902,
+    "p95_ms": 19.228,
+    "p99_ms": 22.111,
+    "mean_ms": 15.427,
+    "rps": 516.3
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.149,
+    "p95_ms": 3.458,
+    "p99_ms": 5.157,
+    "mean_ms": 1.417,
+    "rps": 5214.0
+   }
+  },
+  "/api/users/search": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 17.776,
+    "p95_ms": 24.819,
+    "p99_ms": 36.386,
+    "mean_ms": 18.414,
+    "rps": 432.7
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.381,
+    "p95_ms": 4.177,
+    "p99_ms": 7.959,
+    "mean_ms": 1.784,
+    "rps": 4195.1
+   }
+  },
+  "/api/version": {
+   "python": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 3.734,
+    "p95_ms": 11.663,
+    "p99_ms": 12.708,
+    "mean_ms": 5.383,
+    "rps": 1466.9
+   },
+   "rust": {
+    "requests": 400,
+    "errors": 0,
+    "p50_ms": 1.023,
+    "p95_ms": 3.207,
+    "p99_ms": 4.858,
+    "mean_ms": 1.342,
+    "rps": 5621.8
+   }
+  }
+ },
+ "rss_kb": {
+  "python_web": 2817940,
+  "rust": 32948
+ }
+}
