@@ -52,3 +52,12 @@ without filtering by owner, so a collision can clear another owner's link.
 Rust reads the persisted AI drift monitor snapshot for the status endpoint.
 Credential flags remain scoped to the signed-in user. The handler reads
 settings and returns the stored status without contacting providers.
+
+## Rust parity follow-up
+
+The first full comparison exposed 26 differences. Check provider status, bot list
+and detail, the voice catalog, and position settings together. Rust now recommends
+a budget after a safety-order edit. Only an explicit resize applies the change.
+Bot metadata uses the authorized owner and link group. An ownerless bot cannot
+expose sibling account IDs. Before changing Python, review its handling of two
+legacy ownerless rows sharing a link group. No new Rust traffic is enabled.

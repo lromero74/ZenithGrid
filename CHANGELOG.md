@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Updated the Rust backend to show provider health, linked bot status and the current voice list. Editing safety orders now suggests a budget and waits for Apply.
+
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 - Added linked goal and schedule status to Rust report responses. Production routing stays unchanged.
