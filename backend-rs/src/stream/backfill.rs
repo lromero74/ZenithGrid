@@ -47,6 +47,9 @@ pub type Fetcher =
 /// Awaited before every physical request (the shared REST budget).
 pub type Permit = Arc<dyn Fn(Owner) -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
 
+/// Complete cooldown feedback while the request still holds its concurrency slot.
+pub type RateLimitObserver = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send + Sync>;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner {
     Repair,
@@ -150,7 +153,7 @@ impl<K: std::hash::Hash + Eq + Clone, V> Bounded<K, V> {
 pub struct BoundedCandleBackfill {
     fetcher: Fetcher,
     permit: Option<Permit>,
-    rate_limit_observer: Option<Arc<dyn Fn() + Send + Sync>>,
+    rate_limit_observer: Option<RateLimitObserver>,
     pub max_requests_per_run: i64,
     pub max_requests_per_batch: Option<i64>,
     pub owner: Owner,
@@ -204,7 +207,7 @@ impl BoundedCandleBackfill {
         self
     }
 
-    pub fn with_rate_limit_observer(mut self, observer: Arc<dyn Fn() + Send + Sync>) -> Self {
+    pub fn with_rate_limit_observer(mut self, observer: RateLimitObserver) -> Self {
         self.rate_limit_observer = Some(observer);
         self
     }
@@ -520,7 +523,7 @@ impl BoundedCandleBackfill {
         if result == Err(FetchError::RateLimited)
             && let Some(observer) = &self.rate_limit_observer
         {
-            observer();
+            observer().await;
         }
         result
     }
@@ -841,5 +844,36 @@ mod permit_tests {
             ))
         );
         assert_eq!(fetches.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn feedback_finishes_before_page_returns() {
+        for outcome in [
+            Ok(vec![]),
+            Err(FetchError::Failed("offline".into())),
+            Err(FetchError::RateLimited),
+        ] {
+            let events = Arc::new(AtomicUsize::new(0));
+            let counter = events.clone();
+            let reply = outcome.clone();
+            let fetcher: Fetcher = Arc::new(move |_| Box::pin(std::future::ready(reply.clone())));
+            let backfill = BoundedCandleBackfill::new(fetcher, 1, 1, None, Owner::Repair)
+                .unwrap()
+                .with_rate_limit_observer(Arc::new(move || {
+                    let counter = counter.clone();
+                    Box::pin(async move {
+                        tokio::task::yield_now().await;
+                        counter.fetch_add(1, Ordering::SeqCst);
+                    })
+                }));
+            let result = backfill
+                .fetch_window(("BTC-USD".into(), 0, 60, "ONE_MINUTE".into()))
+                .await;
+            assert_eq!(result, outcome);
+            assert_eq!(
+                events.load(Ordering::SeqCst),
+                usize::from(result == Err(FetchError::RateLimited))
+            );
+        }
     }
 }

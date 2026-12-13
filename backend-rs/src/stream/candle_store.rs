@@ -237,7 +237,7 @@ impl CandleStore {
         if let Some(last) = history.last()
             && candle.start <= last.start
         {
-            if history.iter().find(|c| c.start == candle.start) == Some(&candle) {
+            if history.get(start_index(history, candle.start)) == Some(&candle) {
                 return Ok(false);
             }
             return Err(StoreError::Conflict(format!(
@@ -482,7 +482,7 @@ impl CandleStore {
             && let Some(baseline) = self
                 .history
                 .get(&key)
-                .and_then(|h| h.iter().find(|c| c.start == bucket))
+                .and_then(|h| h.get(start_index(h, bucket)).filter(|c| c.start == bucket))
                 .cloned()
         {
             self.change_required

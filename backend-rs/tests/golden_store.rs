@@ -180,3 +180,45 @@ fn candle_store_matches_python_golden() {
     }
     assert!(total > 7000, "fixture shrank: {total} ops");
 }
+
+#[test]
+fn replay_long_history() {
+    const N: i64 = 10_000;
+    let mut store = CandleStore::new(0, N).unwrap();
+    store.set_requirement("BTC-USD", "ONE_MINUTE", N).unwrap();
+    let now = Utc::now();
+    let mut candle = ClosedCandle {
+        product_id: "BTC-USD".into(),
+        timeframe: "ONE_MINUTE".into(),
+        start: 0,
+        open: 1.into(),
+        high: 1.into(),
+        low: 1.into(),
+        close: 1.into(),
+        volume: 1.into(),
+        trade_count: 1,
+        synthetic: false,
+        synthetic_count: 0,
+        synthetic_total: 1,
+    };
+    for index in 0..N {
+        candle.start = index * 120;
+        assert!(store.append(candle.clone(), now).unwrap());
+    }
+    let started = std::time::Instant::now();
+    for index in (0..N).rev() {
+        candle.start = index * 120;
+        assert!(!store.append(candle.clone(), now).unwrap());
+    }
+    eprintln!("Replayed {N} candles in {:?}", started.elapsed());
+    // Neither a hole nor a revised value may silently overwrite published history.
+    for start in [60, 0, N / 2 * 120, (N - 1) * 120] {
+        candle.start = start;
+        candle.volume = 2.into();
+        assert!(matches!(
+            store.append(candle.clone(), now),
+            Err(StoreError::Conflict(_))
+        ));
+    }
+    assert_eq!(store.history("BTC-USD", "ONE_MINUTE").len(), N as usize);
+}

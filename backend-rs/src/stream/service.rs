@@ -24,7 +24,8 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
 use super::backfill::{
-    BoundedCandleBackfill, FetchError, Fetcher, Owner, Permit, RequirementBackfillResult, Window,
+    BoundedCandleBackfill, FetchError, Fetcher, Owner, Permit, RateLimitObserver,
+    RequirementBackfillResult, Window,
 };
 use super::checkpoint::{
     CandleCheckpointStore, DEFAULT_MAX_FULL_SEND_BYTES_PER_FLUSH, FlushMode, Namespace,
@@ -406,7 +407,7 @@ fn build_rest_hooks(
     cfg: &StreamConfig,
     http: reqwest::Client,
     budget: SharedBudget,
-) -> (Fetcher, Permit, Arc<dyn Fn() + Send + Sync>) {
+) -> (Fetcher, Permit, RateLimitObserver) {
     let api_url = cfg.api_url.clone();
     let fetcher: Fetcher = Arc::new(move |window: Window| {
         let (http, api_url) = (http.clone(), api_url.clone());
@@ -418,9 +419,9 @@ fn build_rest_hooks(
         Box::pin(async move { budget.reserve(owner.as_str()).await })
     });
     let observer_budget = budget;
-    let observer: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+    let observer: RateLimitObserver = Arc::new(move || {
         let budget = observer_budget.clone();
-        tokio::spawn(async move { budget.record_rate_limit().await });
+        Box::pin(async move { budget.record_rate_limit().await })
     });
     (fetcher, permit, observer)
 }
@@ -1837,6 +1838,23 @@ mod full_send_budget_tests {
         SharedBudget, StreamConfig, StreamRestRequestBudget, build_finalizer, build_pipeline,
         http_client, parse_full_send_budget_bytes, stream_budget_config,
     };
+
+    #[tokio::test]
+    async fn cooldown_precedes_next_permit() {
+        let cfg = StreamConfig::from_env("redis://127.0.0.1:6379/0".into(), |_| None).unwrap();
+        let budget = SharedBudget::new(
+            StreamRestRequestBudget::new(
+                &stream_budget_config(cfg.rest_requests_per_minute).unwrap(),
+            )
+            .unwrap(),
+        );
+        let (_, _, observe) = super::build_rest_hooks(&cfg, http_client().unwrap(), budget.clone());
+        assert_eq!(budget.snapshot().await["rate_limit_events"], 0);
+        observe().await;
+        let snapshot = budget.snapshot().await;
+        assert_eq!(snapshot["rate_limit_events"], 1);
+        assert!(snapshot["cooldown_remaining_seconds"].as_f64().unwrap() > 0.0);
+    }
 
     #[test]
     fn accepts_positive_integers() {
