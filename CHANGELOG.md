@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [frontend-v5.0.0-rc.5] - 2026-12-13
+
+### Changed
+- The iPhone home-screen app requests a fresh layout when landscape launches short of the screen height. Tap the version under the app name to compare launch and current dimensions in About. Measurements stay on the device.
+
 ## [frontend-v5.0.0-rc.4] - 2026-12-12
 
 ### Fixed

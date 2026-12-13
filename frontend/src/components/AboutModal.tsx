@@ -1,3 +1,4 @@
+import { viewportSummary } from '../utils/launchViewport'
 import { useEffect, useState, useCallback } from 'react'
 import { RefreshCw, Check, ArrowUp, ChevronDown } from 'lucide-react'
 import { ModalClose } from './shared/ModalClose'
@@ -89,6 +90,7 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
   }
 
   if (!isOpen) return null
+  const viewport = viewportSummary()
 
   return (
     <div className="fixed inset-0 modal-viewport bg-black/70 flex items-center justify-center z-50 p-2 sm:p-4">
@@ -104,6 +106,7 @@ export function AboutModal({ isOpen, onClose }: AboutModalProps) {
 
         {/* Content */}
         <div className="p-6 overflow-y-auto flex-1">
+          {viewport && <p className="text-xs text-slate-400 mb-2">{viewport}</p>}
           {buildInfo ? (
             <p className="text-xs text-slate-500 mb-4">
               Frontend {buildInfo.tag} ({buildInfo.sha}, {buildInfo.date.slice(0, 10)}{buildInfo.dirty ? ', dirty' : ''})

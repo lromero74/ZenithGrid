@@ -1,3 +1,4 @@
+import { prepareLaunchViewport } from './utils/launchViewport'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
 import { BrowserRouter } from 'react-router-dom'
@@ -8,6 +9,8 @@ import {
   getStoredAuthUserId,
   hydrateSessionQueries,
 } from './utils/sessionQueryPersistence'
+
+prepareLaunchViewport()
 
 const queryClient = new QueryClient({
   defaultOptions: {
