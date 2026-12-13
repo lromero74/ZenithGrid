@@ -1,8 +1,9 @@
+import { fetchPublicCandles } from '../../../services/publicCandles'
 import type { AxiosError } from 'axios'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAccountPortfolio } from '../../../hooks/useAccountPortfolio'
-import { authFetch, api } from '../../../services/api'
+import { authFetch } from '../../../services/api'
 import { getApiErrorMessage, isCanceledRequest } from '../../../utils/apiError'
 import type { CandleData } from '../../../utils/indicators'
 
@@ -98,22 +99,16 @@ export function useChartsData(
       setError(null)
 
       try {
-        const response = await api.get<{ candles: CandleData[] }>(
-          '/candles',
-          {
-            params: {
-              product_id: selectedPair,
-              granularity: selectedInterval,
-              limit: 1000,
-            },
-            signal: controller.signal,
-          }
-        )
+        const history = await fetchPublicCandles({
+          product_id: selectedPair,
+          granularity: selectedInterval,
+          limit: 1000,
+        }, controller.signal)
         if (cancelled) return
 
         backoff.current = POLL_MS
         retryAt.current = 0
-        const { candles, product_id: returnedProductId } = response.data as { candles: CandleData[], product_id?: string }
+        const { candles, product_id: returnedProductId } = history
 
         if (!candles || candles.length === 0) {
           setError('No data available for this pair')

@@ -1,3 +1,4 @@
+import { fetchPublicCandles } from '../../services/publicCandles'
 /**
  * Candlestick/volume chart modal for a single portfolio asset.
  *
@@ -12,8 +13,7 @@ import { ModalClose } from '../../components/shared/ModalClose'
 import { isCanceledRequest } from '../../utils/apiError'
 import { createChart, ColorType } from 'lightweight-charts'
 import type { IChartApi, ISeriesApi, Time } from 'lightweight-charts'
-import { api } from '../../services/api'
-import type { CandleData } from '../../utils/indicators/types'
+
 import { getApiErrorMessage } from '../../utils/apiError'
 
 interface PortfolioChartModalProps {
@@ -146,20 +146,14 @@ function PortfolioChartModal({ asset, onClose }: PortfolioChartModalProps) {
 
       try {
         const productId = `${asset}-${chartPairType}`
-        const response = await api.get<{ candles: CandleData[] }>(
-          '/candles',
-          {
-            params: {
-              product_id: productId,
-              granularity: chartTimeframe,
-              limit: 200,
-            },
-            signal: controller.signal,
-          }
-        )
+        const history = await fetchPublicCandles({
+          product_id: productId,
+          granularity: chartTimeframe,
+          limit: 200,
+        }, controller.signal)
         if (cancelled) return
 
-        const { candles } = response.data
+        const { candles } = history
 
         if (!candles || candles.length === 0) {
           setChartError(`No data available for ${productId}`)
@@ -188,7 +182,7 @@ function PortfolioChartModal({ asset, onClose }: PortfolioChartModalProps) {
           }
         }
       } catch (err: unknown) {
-        if (isCanceledRequest(err)) return
+        if (cancelled || isCanceledRequest(err)) return
         console.error('Error fetching chart data:', err)
         setChartError(getApiErrorMessage(err, 'Failed to load chart data'))
       } finally {

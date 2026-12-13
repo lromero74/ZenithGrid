@@ -1,9 +1,10 @@
+import { fetchPublicCandles } from '../../services/publicCandles'
 import { useRef, useState, useEffect, useCallback } from 'react'
 import { createViewportMemory, respectUserViewport, useSyncedTimeScales } from '../shared/chartViewport'
 import { isCanceledRequest } from '../../utils/apiError'
 import { useQuery } from '@tanstack/react-query'
 import { createChart, ColorType, IChartApi, ISeriesApi, SeriesType, SeriesMarker, Time, LineStyle } from 'lightweight-charts'
-import { api } from '../../services/api'
+
 import {
   BarChart3,
   BarChart2,
@@ -132,7 +133,7 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
     if (insertIndex === -1) {
       // Entry is after all candles, add to end
       return [...candles, {
-        time: openedTime,
+        time: openedTime as Time,
         open: entryPrice,
         high: entryPrice,
         low: entryPrice,
@@ -142,7 +143,7 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
     } else if (insertIndex === 0) {
       // Entry is before all candles, add to beginning
       return [{
-        time: openedTime,
+        time: openedTime as Time,
         open: entryPrice,
         high: entryPrice,
         low: entryPrice,
@@ -171,16 +172,13 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
     let cancelled = false
     const fetchCandles = async () => {
       try {
-        const response = await api.get('/candles', {
-          params: {
-            product_id: selectedPair,
-            granularity: timeframe,
-            limit: 1000,
-          },
-          signal: controller.signal,
-        })
+        const history = await fetchPublicCandles({
+          product_id: selectedPair,
+          granularity: timeframe,
+          limit: 1000,
+        }, controller.signal)
         if (cancelled) return
-        let candles = response.data.candles || []
+        let candles = history.candles || []
 
         // Add synthetic candle for position entry if needed
         if (position) {
@@ -190,7 +188,7 @@ export function DealChart({ position, productId: initialProductId, currentPrice,
         setChartData(candles)
         candleDataRef.current = candles
       } catch (err) {
-        if (isCanceledRequest(err)) return
+        if (cancelled || isCanceledRequest(err)) return
         console.error('Error fetching candles:', err)
       }
     }

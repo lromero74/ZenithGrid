@@ -1,7 +1,8 @@
+import { fetchPublicCandles } from '../../../services/publicCandles'
 import { useEffect, useState, useRef } from 'react'
 import { Time } from 'lightweight-charts'
 import { isCanceledRequest } from '../../../utils/apiError'
-import { api } from '../../../services/api'
+
 import type { CandleData } from '../../../utils/indicators/types'
 
 /**
@@ -25,26 +26,23 @@ export function useChartData(
     let cancelled = false
     const fetchCandles = async () => {
       try {
-        const response = await api.get('/candles', {
-          params: {
-            product_id: symbol,
-            granularity: timeframe,
-            limit: 1000,
-          },
-          signal: controller.signal,
-        })
+        const history = await fetchPublicCandles({
+          product_id: symbol,
+          granularity: timeframe,
+          limit: 1000,
+        }, controller.signal)
         if (cancelled) return
 
-        const candles = response.data.candles || []
+        const candles = history.candles || []
         const formattedCandles = candles
-          .map((c: { time?: number | string; start?: string; open: string; high: string; low: string; close: string; volume?: string }) => {
+          .map((c: CandleData & { start?: string }) => {
             // Convert to Unix timestamp (seconds)
             let timestamp: number
             if (typeof c.time === 'number') {
               timestamp = c.time
             } else if (c.start) {
               timestamp = Math.floor(new Date(c.start).getTime() / 1000)
-            } else if (c.time) {
+            } else if (typeof c.time === 'string') {
               timestamp = Math.floor(new Date(c.time).getTime() / 1000)
             } else {
               timestamp = 0  // Fallback, will be filtered out
@@ -52,11 +50,11 @@ export function useChartData(
 
             return {
               time: timestamp as Time,
-              open: parseFloat(c.open),
-              high: parseFloat(c.high),
-              low: parseFloat(c.low),
-              close: parseFloat(c.close),
-              volume: parseFloat(c.volume || '0'),
+              open: parseFloat(String(c.open)),
+              high: parseFloat(String(c.high)),
+              low: parseFloat(String(c.low)),
+              close: parseFloat(String(c.close)),
+              volume: parseFloat(String(c.volume ?? 0)),
             }
           })
           .filter((c: CandleData) =>
@@ -72,7 +70,7 @@ export function useChartData(
         candleDataRef.current = formattedCandles
         setChartData(formattedCandles)
       } catch (error) {
-        if (isCanceledRequest(error)) return
+        if (cancelled || isCanceledRequest(error)) return
         console.error('Error fetching candles:', error)
       }
     }
