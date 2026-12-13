@@ -17,6 +17,11 @@ export function useChartsData(
 ) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [snapshot, setSnapshot] = useState<{
+    pair: string, interval: string, candle: CandleData
+  } | null>(null)
+  const latestCandle = snapshot?.pair === selectedPair && snapshot.interval === selectedInterval
+    ? snapshot.candle : null
   const [dataVersion, setDataVersion] = useState(0)
   // Keep server cooldowns across pair and interval switches.
   const retryAt = useRef(0)
@@ -83,6 +88,8 @@ export function useChartsData(
     // Reset tracking state so the data update effect re-applies on new data
     lastUpdateRef.current = ''
     candleDataRef.current = []
+    setSnapshot(null)
+    setError(null)
     setLoading(true)
 
     // Guard against a stale in-flight response (from the previous pair/interval)
@@ -96,7 +103,6 @@ export function useChartsData(
     const fetchCandles = async () => {
       if (cancelled || inFlight || document.hidden || Date.now() < retryAt.current) return
       inFlight = true
-      setError(null)
 
       try {
         const history = await fetchPublicCandles({
@@ -118,9 +124,21 @@ export function useChartsData(
         // Warn if we got data for a different pair than requested
         if (returnedProductId && returnedProductId !== selectedPair) {
           console.warn(`WARNING: Requested ${selectedPair} but got data for ${returnedProductId}`)
-          setError(`No data available for ${selectedPair}. Showing ${returnedProductId} instead.`)
+          setError(`No data available for ${selectedPair}. Received ${returnedProductId}.`)
+          return
         }
 
+        setError(null)
+        const previous = candleDataRef.current
+        if (previous.length === candles.length && candles.every((row, index) => {
+          const old = previous[index]
+          return row.time === old.time && row.open === old.open && row.close === old.close
+            && row.high === old.high && row.low === old.low && row.volume === old.volume
+        })) return
+
+        setSnapshot({
+          pair: selectedPair, interval: selectedInterval, candle: candles[candles.length - 1],
+        })
         candleDataRef.current = candles
         setDataVersion(v => v + 1)
       } catch (err) {
@@ -162,6 +180,7 @@ export function useChartsData(
     loading,
     error,
     dataVersion,
+    latestCandle,
     candleDataRef,
     lastUpdateRef,
   }

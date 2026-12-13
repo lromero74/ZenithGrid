@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [frontend-v5.0.0-rc.1] - 2026-12-12
+
+### Added
+- Charts now shows the latest market candle’s open, close, percentage move, start time and range. The marker places the close between the low and high, even in Heikin-Ashi mode.
+
+### Changed
+- Charts keeps the last matching candle visible with a warning if a refresh fails. Hidden tabs skip polls, slow requests no longer overlap, and repeated errors slow down refreshes.
+- Chart views share simultaneous requests for identical public candles. Date and time displays reuse formatters.
+
+### Fixed
+- RSI includes the latest price move and the stochastic signal starts at the first complete window.
+- Charts detects volume and price-range revisions even when the close stays the same. Responses for the wrong pair are rejected.
+
 ## [v3.70.22] - 2026-12-12
 
 ### Fixed

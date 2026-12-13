@@ -220,6 +220,10 @@
     ],
     "charts": [
       {
+        "file": "pages/charts/CandleSummary.tsx",
+        "purpose": "Latest market OHLC, candle start, percentage move and accessible range marker using existing chart data."
+      },
+      {
         "file": "components/trading/TradingViewChartModal.tsx",
         "purpose": "TradingView integration for technical analysis. v3.40.7: header close uses shared ModalClose. v3.41.0: studies catalog includes ATR@tv-basicstudies under Volatility. Consent-gated: tv.js never loads without functional-cookie consent; an inline allow-once / always-allow prompt renders instead."
       },
@@ -1041,7 +1045,7 @@
         },
         {
           "file": "pages/charts/hooks/useChartsData.ts",
-          "purpose": "Fetch OHLCV data for multiple pairs/timeframes"
+          "purpose": "Fetch matching public candles via services/publicCandles.ts. Skip hidden or overlapping polls, back off on 429 and server errors, and retain the last matching snapshot during refresh failures."
         },
         {
           "file": "pages/charts/hooks/useIndicators.ts",

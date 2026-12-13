@@ -12,6 +12,7 @@ import { useChartsData } from './charts/hooks/useChartsData'
 import { useChartManagement } from './charts/hooks/useChartManagement'
 import { useIndicators } from './charts/hooks/useIndicators'
 import { transformPriceData, transformVolumeData, filterIndicators, groupIndicatorsByCategory } from './charts/helpers'
+import { CandleSummary } from './charts/CandleSummary'
 import { PairSelector } from './charts/PairSelector'
 
 function Charts() {
@@ -90,6 +91,7 @@ function Charts() {
     loading,
     error,
     dataVersion,
+    latestCandle,
     candleDataRef,
     lastUpdateRef,
   } = useChartsData(selectedPair, selectedInterval, selectedAccountId)
@@ -103,9 +105,8 @@ function Charts() {
 
     const candles = candleDataRef.current
     const indicatorKey = indicators.map(i => `${i.id}:${JSON.stringify(i.settings)}`).join(',')
-    const latestCandleKey = candles.length > 0
-      ? `${candles[candles.length - 1].time}_${candles[candles.length - 1].close}_${useHeikinAshi}_${chartType}_${indicatorKey}`
-      : ''
+    // Include revisions to volume and extremes even when the close hasn't moved.
+    const latestCandleKey = `${dataVersion}_${useHeikinAshi}_${chartType}_${indicatorKey}`
 
     if (latestCandleKey !== lastUpdateRef.current) {
       // Apply Heikin-Ashi transformation if enabled
@@ -308,17 +309,19 @@ function Charts() {
         )}
 
         {error && (
-          <div className="bg-red-500/10 border border-red-500 rounded p-4 text-red-400">
+          <div role="status" className="mb-3 rounded bg-amber-500/10 p-3 text-sm text-amber-200">
+            {latestCandle && <strong>Refresh failed. Showing the last available candle. </strong>}
             {error}
           </div>
         )}
 
-        <div ref={chartContainerRef} className={loading || error ? 'hidden' : ''} />
+        {latestCandle && <CandleSummary pair={selectedPair} candle={latestCandle} />}
+        <div ref={chartContainerRef} className={latestCandle ? '' : 'hidden'} />
       </div>
 
       {/* Oscillator Indicator Panels */}
       {indicators.filter(i => isOscillatorIndicator(i.type)).map((indicator) => (
-        <div key={indicator.id} className="bg-slate-800 rounded-lg p-4">
+        <div key={indicator.id} hidden={!latestCandle} className="bg-slate-800 rounded-lg p-4">
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-sm font-semibold text-slate-300">{indicator.name}</h3>
           </div>

@@ -166,9 +166,9 @@ describe('useChartsData candle fetching', () => {
     expect(consoleSpy).toHaveBeenCalledWith(
       expect.stringContaining('WARNING: Requested BTC-USD but got data for ETH-USD')
     )
-    expect(result.current.error).toContain('Showing ETH-USD instead')
-    // Data should still be set
-    expect(result.current.candleDataRef.current).toEqual(mockCandles)
+    expect(result.current.error).toContain('Received ETH-USD')
+    // Never label another pair as BTC-USD.
+    expect(result.current.candleDataRef.current).toEqual([])
 
     consoleSpy.mockRestore()
   })
@@ -378,4 +378,46 @@ describe('candle request budget', () => {
     await act(() => vi.advanceTimersByTimeAsync(30_001))
     expect(api.get).toHaveBeenCalledTimes(4)
   })
+})
+
+describe('current candle', () => {
+  test('retains the last matching candle on refresh failure and clears it on switch', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const candle = { time: 1700000000, open: 100, high: 110, low: 90, close: 105 }
+      vi.mocked(api.get).mockResolvedValueOnce({ data: { candles: [candle] } })
+        .mockRejectedValueOnce(new Error('offline'))
+        .mockReturnValue(new Promise(() => {}))
+      const { result, rerender } = renderHook(pair => useChartsData(pair, '300', null),
+        { initialProps: 'BTC-USD', wrapper: createWrapper() })
+      await act(() => vi.advanceTimersByTimeAsync(30_000))
+      expect(result.current.error).toBe('Failed to load chart data')
+      expect(result.current.latestCandle).toEqual(candle)
+      rerender('ETH-USD')
+      expect(result.current.latestCandle).toBeNull()
+      expect(result.current.error).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+test('skips unchanged history but picks up volume revisions without price movement', async () => {
+  vi.useFakeTimers()
+  try {
+    const candle = { time: 1700000000, open: 100, low: 90, high: 110, close: 105, volume: 2 }
+    vi.mocked(api.get).mockResolvedValueOnce({ data: { candles: [candle] } })
+      .mockResolvedValueOnce({ data: { candles: [{ ...candle }] } })
+      .mockResolvedValueOnce({ data: { candles: [{ ...candle, volume: 3 }] } })
+    const { result } = renderHook(() => useChartsData('BTC-USD', '300', null),
+      { wrapper: createWrapper() })
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(result.current.dataVersion).toBe(1)
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(result.current.dataVersion).toBe(2)
+    expect(result.current.latestCandle?.volume).toBe(3)
+  } finally {
+    vi.useRealTimers()
+  }
 })

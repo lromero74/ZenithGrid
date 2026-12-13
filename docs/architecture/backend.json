@@ -78,7 +78,7 @@
     {
       "file": "routers/market_data_router.py",
       "prefix": "/api",
-      "purpose": "Current prices, OHLCV candles (cached), product listings; GET /api/products account ownership check uses accessible_accounts_filter (owner OR active member) and runs outside the broad try/except so HTTPException(404) is not swallowed as 500. v3.70.21: deep-history paging walks past short/empty pages (a short page is a hole, not run-out) and sizes each window to the candles still needed."
+      "purpose": "Current prices, OHLCV candles (cached and shared by the v5 chart views without a new endpoint), product listings; GET /api/products account ownership check uses accessible_accounts_filter (owner OR active member) and runs outside the broad try/except so HTTPException(404) is not swallowed as 500. v3.70.21: deep-history paging walks past short/empty pages (a short page is a hole, not run-out) and sizes each window to the candles still needed."
     },
     {
       "file": "news_routers/news_router.py",
