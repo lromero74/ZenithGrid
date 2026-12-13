@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The host's container health check now reports a failure, instead of staying silent, when the trading stack will not start after the container is restarted.
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 
