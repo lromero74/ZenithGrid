@@ -32,7 +32,7 @@ fn compare_schedule_fields(a: &ScheduleRow, b: &ScheduleRow) -> bool {
         && a.retention_days == b.retention_days
 }
 
-fn recipient_keys(recipients: Option<&Value>) -> Vec<(String, String)> {
+pub(super) fn recipient_keys(recipients: Option<&Value>) -> Vec<(String, String)> {
     let mut keys = Vec::new();
     if let Some(Value::Array(items)) = recipients {
         for item in items {

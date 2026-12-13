@@ -45,6 +45,7 @@ use crate::pytime::{isoformat, local_today, opt_iso, utcnow};
 
 mod goal_links;
 mod schedule_links;
+pub(crate) mod sync_preview;
 
 use goal_links::load_goal_links;
 use schedule_links::load_schedule_links;
@@ -76,6 +77,10 @@ pub fn router() -> Router<AppState> {
             "/api/reports/goals/{goal_id}/expenses/{item_id}",
             put(update_expense_item).delete(delete_expense_item),
         )
+        .route(
+            "/api/reports/goals/{goal_id}/sync-preview",
+            get(sync_preview::goal_sync_preview),
+        )
         .route("/api/reports/goals/{goal_id}/trend", get(get_goal_trend))
         .route(
             "/api/reports/schedules",
@@ -84,6 +89,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/reports/schedules/{schedule_id}",
             put(update_schedule).delete(delete_schedule),
+        )
+        .route(
+            "/api/reports/schedules/{schedule_id}/sync-preview",
+            get(sync_preview::schedule_sync_preview),
         )
         .route("/api/reports/history", get(list_reports))
         .route("/api/reports/bulk-delete", post(bulk_delete_reports))

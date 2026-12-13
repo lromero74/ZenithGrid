@@ -42,6 +42,7 @@ use crate::pytime::{isoformat, opt_iso, utcnow};
 use crate::soft_block;
 
 mod link_metadata;
+mod sync_preview;
 
 use link_metadata::{add_bot_link_metadata, load_bot_links};
 
@@ -125,6 +126,10 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/bots/{bot_id}/start", post(start_bot))
         .route("/api/bots/{bot_id}/stats", get(get_bot_stats))
+        .route(
+            "/api/bots/{bot_id}/sync-preview",
+            get(sync_preview::bot_sync_preview),
+        )
         .route("/api/bots/{bot_id}/stop", post(stop_bot))
         .route(
             "/api/bots/{bot_id}/webhook-token",
