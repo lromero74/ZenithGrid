@@ -64,6 +64,17 @@ function Charts() {
     chartReady,
   } = useChartManagement(chartType, selectedPair, indicatorChartsRef)
 
+  // Fetch chart data and manage data updates
+  const {
+    TRADING_PAIRS,
+    loading,
+    error,
+    dataVersion,
+    latestCandle,
+    candleDataRef,
+    lastUpdateRef,
+  } = useChartsData(selectedPair, selectedInterval, selectedAccountId)
+
   // Initialize indicators hook (manages all indicator state and rendering)
   const {
     indicators,
@@ -79,23 +90,13 @@ function Charts() {
     updateIndicatorSettings,
     renderIndicators,
   } = useIndicators({
+    panelsVisible: !!latestCandle,
     chartRef,
     selectedPair,
     indicatorChartsRef,
     syncCallbacksRef,
     syncAllChartsToRange,
   })
-
-  // Fetch chart data and manage data updates
-  const {
-    TRADING_PAIRS,
-    loading,
-    error,
-    dataVersion,
-    latestCandle,
-    candleDataRef,
-    lastUpdateRef,
-  } = useChartsData(selectedPair, selectedInterval, selectedAccountId)
 
   // Update chart data when candles are fetched or display settings change.
   // chartReady gates this: the chart is created asynchronously (lazy library

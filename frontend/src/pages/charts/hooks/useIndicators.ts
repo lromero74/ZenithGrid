@@ -22,6 +22,7 @@ import { getPriceFormat } from '../helpers'
 type ChartWithResize = IChartApi & { __resizeHandler?: () => void }
 
 interface UseIndicatorsProps {
+  panelsVisible: boolean
   chartRef: MutableRefObject<IChartApi | null>
   selectedPair: string
   indicatorChartsRef: MutableRefObject<Map<string, IChartApi>>
@@ -30,6 +31,7 @@ interface UseIndicatorsProps {
 }
 
 export function useIndicators({
+  panelsVisible,
   chartRef,
   selectedPair,
   indicatorChartsRef,
@@ -472,7 +474,8 @@ export function useIndicators({
     // added the main chart has usually loaded it already, so this resolves
     // from the shared cached import.
     loadChartLib().then(({ createChart, ColorType }) => {
-      if (cancelled) return
+      // Hidden panels measure zero pixels until the first candle arrives.
+      if (cancelled || !panelsVisible) return
 
       let created = false
       oscillators.forEach(indicator => {
@@ -566,7 +569,7 @@ export function useIndicators({
     return () => {
       cancelled = true
     }
-  }, [indicators, indicatorChartsRef, syncAllChartsToRange, syncCallbacksRef])
+  }, [panelsVisible, indicators, indicatorChartsRef, syncAllChartsToRange, syncCallbacksRef])
 
   // Cleanup indicator charts when component unmounts
   useEffect(() => {

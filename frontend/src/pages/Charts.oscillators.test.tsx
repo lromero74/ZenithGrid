@@ -5,6 +5,7 @@ import Charts from './Charts'
 const candles = Array.from({ length: 40 }, (_, i) => ({
   time: 1700000000 + i * 60, open: 100 + i, high: 102 + i, low: 99 + i, close: 101 + i,
 }))
+let visible = true
 const plotted = new Map<string, unknown[]>()
 const mainData = vi.fn()
 const lastUpdateRef = { current: '' }
@@ -35,11 +36,12 @@ vi.mock('./charts/hooks/useChartManagement', () => ({
 vi.mock('./charts/hooks/useChartsData', () => ({
   useChartsData: () => ({
     TRADING_PAIRS: [], dataVersion: 1, lastUpdateRef,
-    candleDataRef: { current: candles }, latestCandle: candles.at(-1),
+    candleDataRef: { current: candles }, latestCandle: visible ? candles.at(-1) : undefined,
   }),
 }))
 
 afterEach(() => {
+  visible = true
   localStorage.clear()
   lastUpdateRef.current = ''
   plotted.clear()
@@ -75,4 +77,17 @@ test('unmounting before panel creation avoids a late draw', async () => {
   view.unmount()
   await act(async () => {})
   expect(plotted.size).toBe(0)
+})
+
+test('waits for saved panels to be visible when candles arrive after the library', async () => {
+  localStorage.setItem('chart-indicators', JSON.stringify([
+    { id: 'a', type: 'atr', enabled: true, settings: { period: 14 } },
+  ]))
+  visible = false
+  const view = render(<Charts />)
+  await act(async () => {})
+  expect(plotted.size).toBe(0)
+  visible = true
+  await act(async () => { view.rerender(<Charts />) })
+  expect([...plotted.keys()]).toEqual(['ATR(14)'])
 })

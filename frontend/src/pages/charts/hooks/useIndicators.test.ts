@@ -73,6 +73,7 @@ vi.mock('../../../components/charts', () => ({}))
 function createDefaultProps() {
   return {
     chartRef: { current: null } as MutableRefObject<IChartApi | null>,
+    panelsVisible: true,
     selectedPair: 'BTC-USD',
     indicatorChartsRef: { current: new Map() } as MutableRefObject<Map<string, IChartApi>>,
     syncAllChartsToRange: vi.fn(),
