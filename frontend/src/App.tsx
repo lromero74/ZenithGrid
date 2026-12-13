@@ -205,7 +205,7 @@ function AppContent() {
         a scroll container the way overflow-x:hidden would. */}
     <div className="min-h-screen bg-slate-900 text-white overflow-x-clip">
       {/* Header */}
-      <header className="sticky top-0 z-50 bg-slate-800">
+      <header className="app-header sticky top-0 z-50 bg-slate-800">
         <div className={`border-b border-slate-700 bg-gradient-to-r ${headerGradient} transition-colors duration-1000`}>
           <div className="container mx-auto px-4 sm:px-6 py-3 sm:py-4">
             {/* Desktop layout (full multi-column header only once it fits — below
@@ -971,7 +971,7 @@ function App() {
   return (
     <AccountProvider>
       {sessionExpiryCountdown !== null && sessionExpiryCountdown > 0 && (
-        <div className="fixed top-0 left-0 right-0 z-[200] bg-red-600/95 text-white text-center py-2 px-4 text-sm font-medium backdrop-blur-sm">
+        <div className="fixed top-0 left-0 right-0 safe-top-banner z-[200] bg-red-600/95 text-white text-center py-2 px-4 text-sm font-medium backdrop-blur-sm">
           Session expires in {sessionExpiryCountdown}s — you will be logged out automatically
         </div>
       )}

@@ -299,7 +299,7 @@ export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscription
     <div className="fixed inset-0 modal-viewport z-50 flex items-center justify-center">
       <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={onClose} />
 
-      <div className="relative bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl max-h-[80vh] overflow-hidden border border-slate-700 mx-4">
+      <div className="relative bg-slate-800 rounded-xl shadow-2xl w-full max-w-2xl max-h-full overflow-y-auto border border-slate-700 mx-4">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-slate-700">
           <div>
@@ -527,7 +527,7 @@ export function SourceSubscriptionsModal({ isOpen, onClose }: SourceSubscription
         </div>
 
         {/* Content */}
-        <div className="p-4 overflow-y-auto max-h-[calc(80vh-220px)]">
+        <div className="p-4">
           {loading ? (
             <div className="flex items-center justify-center py-12">
               <Loader2 className="w-8 h-8 text-blue-400 animate-spin" />
