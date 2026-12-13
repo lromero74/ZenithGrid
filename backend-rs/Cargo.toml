@@ -25,7 +25,10 @@ anyhow = "1"
 async-trait = "0.1"
 aws-config = "1"
 aws-credential-types = "1"
-aws-sdk-s3 = "1"
+# Keep the modern HTTPS client and omit the legacy rustls 0.21 transport.
+aws-sdk-s3 = { version = "1", default-features = false, features = [
+    "sigv4a", "http-1x", "default-https-client", "rt-tokio",
+] }
 axum = { version = "0.8", features = ["ws", "macros"] }
 base64 = "0.23.1"
 bcrypt = "0.19.3"
@@ -35,13 +38,14 @@ futures-util = { version = "0.3.34", default-features = false, features = ["sink
 hmac = "0.13.0"
 md-5 = "0.10"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
-jsonwebtoken = "9"
+# Select one signing provider. AWS-LC is already used by the AWS SDK.
+jsonwebtoken = { version = "10.3.0", features = ["aws_lc_rs"] }
 mimalloc = "0.1.52"
 qrcode = { version = "0.14.1", features = ["image"] }
 rand = "0.10.3"
 redis = { version = "1.7.1", default-features = false, features = ["tokio-comp", "aio"] }
 regex = "1"
-ring = "0.17"
+ring = { version = "0.17", features = ["std"] }
 sha2 = "0.10"
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json", "system-proxy"] }
 rust_decimal = "1"
