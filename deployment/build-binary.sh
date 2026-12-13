@@ -37,11 +37,9 @@ command -v "$PYTHON_BIN" >/dev/null || {
 }
 # venv layout differs on Windows (Scripts\ instead of bin/)
 VENV_PY="$BUILD_VENV/bin/python3"
-VENV_PIP="$BUILD_VENV/bin/pip"
 case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*|Windows_NT*)
     VENV_PY="$BUILD_VENV/Scripts/python.exe"
-    VENV_PIP="$BUILD_VENV/Scripts/pip.exe"
     ;;
 esac
 
@@ -49,9 +47,9 @@ echo "Preparing build venv ($BUILD_VENV)..."
 if [ ! -d "$BUILD_VENV" ]; then
     "$PYTHON_BIN" -m venv "$BUILD_VENV"
 fi
-"$VENV_PIP" install --upgrade pip -q
-"$VENV_PIP" install -r "$REPO_ROOT/backend/requirements.txt" -q
-"$VENV_PIP" install nuitka -q
+"$VENV_PY" -m pip install --upgrade pip -q
+"$VENV_PY" -m pip install -r "$REPO_ROOT/backend/requirements.txt" -q
+"$VENV_PY" -m pip install nuitka -q
 
 echo "Building frontend..."
 (cd "$REPO_ROOT/frontend" && npm ci && npm run build)
@@ -60,13 +58,42 @@ echo "Writing VERSION file (baked-in version string for the frozen binary)..."
 git -C "$REPO_ROOT" describe --tags --always > "$REPO_ROOT/VERSION"
 
 echo "Compiling with Nuitka (this takes a while -- large dependency set)..."
+# --disable-ccache (below): CI runners are ephemeral, so ccache/clcache is
+# always cold (0 hits observed) and only adds failure modes -- on
+# windows-latest its preprocessor step died with "c1: fatal error C1083:
+# Cannot open source file: 'C:/Program'" on files cl compiles fine directly.
 rm -rf "$OUTPUT_DIR/zenithgrid" "$OUTPUT_DIR/main.dist" "$OUTPUT_DIR/main.build"
 mkdir -p "$OUTPUT_DIR"
+# MSVC runs out of heap (fatal error C1002) on the giant google-genai types
+# translation unit when compiling the app on Windows: raise the compiler
+# heap limit to the documented maximum (/Zm2000; /Zm1000 was measured
+# insufficient for module.google.genai.types.c). Windows-only
+# (CL is MSVC-specific).
+NUITKA_EXTRA_ARGS=""
+case "$(uname -s)" in
+MINGW*|MSYS*|CYGWIN*|Windows_NT*)
+    export CL="${CL:+$CL }/Zm2000"
+    # Git Bash (MSYS2) rewrites POSIX-looking values in the environment of
+    # the native processes it spawns: without this, /Zm2000 arrives at
+    # cl.exe as "C:/Program Files/Git/Zm2000" and is ignored (D9024/D9027),
+    # so the heap-limit fix silently does nothing and C1002 persists.
+    export MSYS2_ENV_CONV_EXCL=CL
+    # Windows runners OOM on the giant TUs: two of them died within 2s of
+    # each other (box exhaustion -- C1002 persisted at the /Zm2000 maximum
+    # with only 2 jobs, and --low-memory didn't move it). Serialize C
+    # compilation there: one giant TU at a time gets the whole box. Slow
+    # (~4h) but the only lever left short of toolchain surgery. Other OSes
+    # compile fine in parallel (macOS is already green), so leave them alone.
+    NUITKA_EXTRA_ARGS="--jobs=1 --low-memory"
+    ;;
+esac
 (
     cd "$REPO_ROOT/backend"
     "$VENV_PY" -m nuitka \
         --standalone \
         --assume-yes-for-downloads \
+        --disable-ccache \
+        $NUITKA_EXTRA_ARGS \
         --enable-plugin=numpy \
         --include-data-dir="$REPO_ROOT/frontend/dist=frontend_dist" \
         --include-data-file="$REPO_ROOT/VERSION=VERSION" \
@@ -90,6 +117,38 @@ rm -rf "$OUTPUT_DIR/main.build"
 BINARY="$OUTPUT_DIR/zenithgrid/zenithgrid"
 [ -x "$BINARY" ] || { echo "build did not produce an executable at $BINARY" >&2; exit 1; }
 
+# The frozen server pings Redis during startup and refuses to boot without
+# it; CI runners have no Redis, so start a throwaway local one for
+# verification (persistence off). Left running afterwards -- harmless on
+# ephemeral runners and matches a normal dev machine.
+case "$(uname -s)" in
+Linux*)
+    command -v redis-server >/dev/null || sudo apt-get install -y redis-server
+    redis-server --daemonize yes --port 6379 --save '' --appendonly no
+    ;;
+Darwin*)
+    command -v redis-server >/dev/null || brew install redis
+    redis-server --daemonize yes --port 6379 --save '' --appendonly no
+    ;;
+MINGW*|MSYS*|CYGWIN*|Windows_NT*)
+    if ! command -v redis-server >/dev/null; then
+        choco install redis -y
+        hash -r
+    fi
+    powershell.exe -NoProfile -Command "Start-Process redis-server -ArgumentList '--port','6379','--save','','--appendonly','no' -WindowStyle Hidden"
+    ;;
+esac
+for i in $(seq 1 30); do
+    if "$VENV_PY" -c "import socket; socket.create_connection(('127.0.0.1', 6379), timeout=1).close()"; then
+        break
+    fi
+    if [ "$i" = 30 ]; then
+        echo "throwaway redis did not start on 127.0.0.1:6379" >&2
+        exit 1
+    fi
+    sleep 1
+done
+
 # A dev/prod backend already listening on 8100 would make the checks below
 # silently pass against THAT process instead of the binary we just built --
 # refuse to "verify" against a process we didn't start.
@@ -103,37 +162,21 @@ fi
 echo "Verifying: launching binary and checking health + SPA..."
 # .env lives in backend/ and pydantic-settings resolves env_file relative to
 # CWD, not the binary's location -- run from there so config loads correctly.
-(cd "$REPO_ROOT/backend" && "$BINARY" > "$OUTPUT_DIR/run.log" 2>&1) &
-BIN_PID=$!
-# $BIN_PID is the subshell, not the binary directly -- pkill by path as a
-# belt-and-braces cleanup in case signal forwarding doesn't take down the
-# actual binary process.
-cleanup() { kill "$BIN_PID" 2>/dev/null || true; pkill -f "$BINARY" 2>/dev/null || true; }
-trap cleanup EXIT
-
-ATTEMPTS=0
-until curl -sf -m 2 http://127.0.0.1:8100/api/health > /dev/null 2>&1; do
-    ATTEMPTS=$((ATTEMPTS + 1))
-    if [ "$ATTEMPTS" -ge 60 ]; then
-        echo "binary did not become healthy within 60s -- see $OUTPUT_DIR/run.log" >&2
-        cat "$OUTPUT_DIR/run.log" >&2
-        exit 1
-    fi
-    sleep 1
-done
-
-HEALTH=$(curl -sf http://127.0.0.1:8100/api/health)
-echo "health: $HEALTH"
-
-SPA_STATUS=$(curl -s -o /tmp/zenithgrid-spa-check.html -w "%{http_code}" http://127.0.0.1:8100/)
-if [ "$SPA_STATUS" != "200" ] || ! grep -q "<div id=\"root\"" /tmp/zenithgrid-spa-check.html 2>/dev/null; then
-    echo "SPA root did not return the expected index.html (status $SPA_STATUS)" >&2
-    exit 1
-fi
-echo "SPA root: OK ($SPA_STATUS)"
-
-cleanup
-trap - EXIT
+# verify-binary.py owns the whole launch/poll/terminate/cleanup cycle with
+# real cross-platform process handles (no shell job-control, which breaks on
+# Windows: Git Bash signals may not reach the native .exe, orphaning it and
+# locking the files the later zip step needs).
+# The frozen binary refuses to boot without a non-default JWT secret
+# (main.py raises at startup); CI runners have no .env, so hand it a
+# throwaway verify-only value. Never a real secret -- this only unlocks the
+# health check on an ephemeral runner.
+"$VENV_PY" "$REPO_ROOT/deployment/verify-binary.py" \
+    --binary "$BINARY" --cwd "$REPO_ROOT/backend" \
+    --env JWT_SECRET_KEY=verify-only-throwaway-not-a-real-secret \
+    --poll-url http://127.0.0.1:8100/api/health \
+    --expect-content '"status"' \
+    --also-get http://127.0.0.1:8100/ \
+    --also-expect '<div id="root"'
 
 echo ""
 echo "Build succeeded: $BINARY"

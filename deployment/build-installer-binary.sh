@@ -23,12 +23,10 @@ command -v "$PYTHON_BIN" >/dev/null || {
     exit 1
 }
 # venv layout differs on Windows (Scripts\ instead of bin/)
-VENV_PY="$VENV_PY"
-VENV_PIP="$VENV_PIP"
+VENV_PY="$BUILD_VENV/bin/python3"
 case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*|Windows_NT*)
     VENV_PY="$BUILD_VENV/Scripts/python.exe"
-    VENV_PIP="$BUILD_VENV/Scripts/pip.exe"
     ;;
 esac
 
@@ -36,8 +34,8 @@ echo "Preparing build venv ($BUILD_VENV)..."
 if [ ! -d "$BUILD_VENV" ]; then
     "$PYTHON_BIN" -m venv "$BUILD_VENV"
 fi
-"$VENV_PIP" install --upgrade pip -q
-"$VENV_PIP" install nuitka -q
+"$VENV_PY" -m pip install --upgrade pip -q
+"$VENV_PY" -m pip install nuitka -q
 
 mkdir -p "$OUTPUT_DIR"
 
@@ -65,45 +63,14 @@ echo "Verifying: launching the installer binary and checking it serves the wizar
 # Run it from a throwaway CWD -- the installer's own PROJECT_ROOT is computed
 # from its (compiled) __file__ / containing_dir, not CWD, so this proves it
 # doesn't accidentally depend on being launched from inside the repo.
-VERIFY_DIR=$(mktemp -d "${TMPDIR:-/tmp}/zenithgrid-installer-verify.XXXXXX")
-LOG_FILE="$VERIFY_DIR/run.log"
-
 # PYTHONUNBUFFERED: stdout is block-buffered (not line-buffered) once
-# redirected to a file/pipe instead of a TTY -- without this, the wizard-URL
-# grep below never sees the printed URL until the buffer happens to flush,
-# which effectively never happens for a short-lived verification run
-# (confirmed empirically: the log stayed completely empty for 10+ seconds
-# without this, despite the server being up and serving requests correctly).
-(cd "$VERIFY_DIR" && PYTHONUNBUFFERED=1 "$BINARY" --no-browser > "$LOG_FILE" 2>&1) &
-BIN_PID=$!
-cleanup() { kill "$BIN_PID" 2>/dev/null || true; pkill -f "$BINARY" 2>/dev/null || true; rm -rf "$VERIFY_DIR"; }
-trap cleanup EXIT
-
-URL=""
-ATTEMPTS=0
-until [ -n "$URL" ]; do
-    # `|| true`: under `set -e -o pipefail`, grep finding no match yet (the
-    # expected case on early iterations, before the binary finishes
-    # starting) would otherwise abort the whole script instead of retrying.
-    URL=$(grep -oE 'http://127\.0\.0\.1:[0-9]+/\?token=[A-Za-z0-9_-]+' "$LOG_FILE" 2>/dev/null | head -1) || true
-    ATTEMPTS=$((ATTEMPTS + 1))
-    if [ "$ATTEMPTS" -ge 30 ]; then
-        echo "installer binary did not print its wizard URL within 30s -- see $LOG_FILE" >&2
-        cat "$LOG_FILE" >&2
-        exit 1
-    fi
-    [ -n "$URL" ] || sleep 1
-done
-
-WIZARD_HTML=$(curl -sf -m 5 "$URL")
-if ! echo "$WIZARD_HTML" | grep -q "ZenithGrid"; then
-    echo "wizard page did not contain expected content" >&2
-    exit 1
-fi
-echo "Wizard page served correctly at $URL"
-
-cleanup
-trap - EXIT
+# redirected to a file/pipe instead of a TTY.
+"$VENV_PY" "$REPO_ROOT/deployment/verify-binary.py" \
+    --binary "$BINARY" --cwd-new-tmp \
+    --env PYTHONUNBUFFERED=1 \
+    --url-pattern 'http://127\.0\.0\.1:[0-9]+/\?token=[A-Za-z0-9_-]+' \
+    --expect-content 'ZenithGrid' \
+    --args --no-browser
 
 echo ""
 echo "Build succeeded: $BINARY"

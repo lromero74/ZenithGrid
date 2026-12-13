@@ -202,6 +202,18 @@ the GitHub release. Windows and Linux builds exercise the previously untested
 native-compile path — green CI on all three legs is the proof. `workflow_dispatch`
 with `dry_run=true` proves the matrix without cutting a release.
 
+## Windows CI note: Defender exclusions
+
+Fresh Nuitka onefile executables are routinely terminated by Windows
+Defender real-time protection a second or two after launch (looks like a
+crashed verify step: the backgrounded binary reports `Killed`, then any
+cleanup of its working directory fails with "Device or resource busy").
+The CI workflow therefore adds a `Add-MpPreference -ExclusionPath` for the
+workspace on Windows runners (they run as admin). End-user machines have no
+such exclusion: the first launch of an unsigned build will trigger
+SmartScreen and possibly a Defender quarantine prompt — document the
+right-click → Run anyway / allow flow wherever the release is published.
+
 ## Verifying end-to-end
 
 Both scripts self-verify (compile → launch → real HTTP checks, not just
