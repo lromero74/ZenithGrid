@@ -67,6 +67,7 @@ function Charts() {
   // Initialize indicators hook (manages all indicator state and rendering)
   const {
     indicators,
+    panelVersion,
     showIndicatorModal,
     setShowIndicatorModal,
     indicatorSearch,
@@ -104,7 +105,10 @@ function Charts() {
     if (!candleDataRef.current.length) return
 
     const candles = candleDataRef.current
-    const indicatorKey = indicators.map(i => `${i.id}:${JSON.stringify(i.settings)}`).join(',')
+    // Only count mounted oscillator panels as drawn. Creation finishes after the lazy import.
+    const indicatorKey = indicators
+      .filter(i => !isOscillatorIndicator(i.type) || indicatorChartsRef.current.has(i.id))
+      .map(i => `${i.id}:${JSON.stringify(i.settings)}`).join(',')
     // Include revisions to volume and extremes even when the close hasn't moved.
     const latestCandleKey = `${dataVersion}_${useHeikinAshi}_${chartType}_${indicatorKey}`
 
@@ -136,7 +140,10 @@ function Charts() {
         }
       }
     }
-  }, [candleDataRef, mainSeriesRef, volumeSeriesRef, isCleanedUpRef, chartRef, chartType, useHeikinAshi, indicators, renderIndicators, lastUpdateRef, dataVersion, chartReady])
+  }, [
+    candleDataRef, mainSeriesRef, volumeSeriesRef, isCleanedUpRef, chartRef, chartType,
+    useHeikinAshi, indicators, renderIndicators, lastUpdateRef, dataVersion, chartReady, panelVersion,
+  ])
 
   const filteredIndicators = filterIndicators(indicatorSearch)
 

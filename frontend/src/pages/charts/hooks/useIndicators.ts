@@ -460,6 +460,9 @@ export function useIndicators({
 
   }
 
+  // Registering a panel in a ref does not notify the chart data effect.
+  const [panelVersion, setPanelVersion] = useState(0)
+
   // Create and manage charts for oscillator indicators
   useEffect(() => {
     const oscillators = indicators.filter(i => isOscillatorIndicator(i.type))
@@ -471,6 +474,7 @@ export function useIndicators({
     loadChartLib().then(({ createChart, ColorType }) => {
       if (cancelled) return
 
+      let created = false
       oscillators.forEach(indicator => {
       // Check if chart already exists
       if (indicatorChartsRef.current.has(indicator.id)) return
@@ -526,7 +530,9 @@ export function useIndicators({
       ;(chart as ChartWithResize).__resizeHandler = handleIndicatorResize
 
       indicatorChartsRef.current.set(indicator.id, chart)
+      created = true
       })
+      if (created) setPanelVersion(version => version + 1)
     })
 
     // Remove charts for indicators that no longer exist
@@ -596,6 +602,7 @@ export function useIndicators({
 
   return {
     indicators,
+    panelVersion,
     showIndicatorModal,
     setShowIndicatorModal,
     indicatorSearch,

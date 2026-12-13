@@ -1049,7 +1049,7 @@
         },
         {
           "file": "pages/charts/hooks/useIndicators.ts",
-          "purpose": "Indicator state, rendering, and settings. v3.41.0: renders ATR as a separate pane via isOscillatorIndicator; calculateATR (Wilder) with period + color settings."
+          "purpose": "Indicator state, rendering, and settings. Signals panel creation so the current history is drawn after lazy loading. v3.41.0: renders ATR as a separate pane via isOscillatorIndicator; calculateATR (Wilder) with period + color settings."
         }
       ],
       "positions": [

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [frontend-v5.0.0-rc.2] - 2026-12-12
+
+### Fixed
+- ATR and Stochastic now draw immediately when added or restored. You no longer need to switch candle types to see them.
+
 ## [frontend-v5.0.0-rc.1] - 2026-12-12
 
 ### Added
