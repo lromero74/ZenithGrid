@@ -205,7 +205,7 @@ function AppContent() {
         a scroll container the way overflow-x:hidden would. */}
     <div className="min-h-screen bg-slate-900 text-white overflow-x-clip">
       {/* Header */}
-      <header className="sticky top-0 z-50 bg-slate-800">
+      <header className="app-header sticky top-0 z-50 bg-slate-800">
         <div className={`border-b border-slate-700 bg-gradient-to-r ${headerGradient} transition-colors duration-1000`}>
           <div className="container mx-auto px-4 sm:px-6 py-3 sm:py-4">
             {/* Desktop layout (full multi-column header only once it fits — below
@@ -751,7 +751,7 @@ function AppContent() {
 
       {/* Logout Confirmation Modal */}
       {showLogoutConfirm && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 modal-viewport bg-black/70 flex items-center justify-center z-50 p-4">
           <div className="w-full max-w-sm bg-slate-800 rounded-lg shadow-2xl border border-slate-700">
             {/* Modal Header */}
             <div className="flex items-center justify-between p-4 border-b border-slate-700">
@@ -971,7 +971,7 @@ function App() {
   return (
     <AccountProvider>
       {sessionExpiryCountdown !== null && sessionExpiryCountdown > 0 && (
-        <div className="fixed top-0 left-0 right-0 z-[200] bg-red-600/95 text-white text-center py-2 px-4 text-sm font-medium backdrop-blur-sm">
+        <div className="fixed top-0 left-0 right-0 safe-top-banner z-[200] bg-red-600/95 text-white text-center py-2 px-4 text-sm font-medium backdrop-blur-sm">
           Session expires in {sessionExpiryCountdown}s — you will be logged out automatically
         </div>
       )}

@@ -324,7 +324,10 @@ function Charts() {
         )}
 
         {latestCandle && <CandleSummary pair={selectedPair} candle={latestCandle} />}
-        <div ref={chartContainerRef} className={latestCandle ? '' : 'hidden'} />
+        <div
+          ref={chartContainerRef}
+          className={latestCandle ? 'h-[min(500px,75dvh)]' : 'hidden'}
+        />
       </div>
 
       {/* Oscillator Indicator Panels */}
@@ -342,7 +345,7 @@ function Charts() {
 
       {/* Indicator Modal */}
       {showIndicatorModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
+        <div className="fixed inset-0 modal-viewport bg-black/50 flex items-center justify-center z-50">
           <div className="bg-slate-800 rounded-lg p-6 max-w-2xl w-full mx-4 max-h-[80vh] overflow-y-auto">
             <div className="flex items-center justify-between mb-4">
               <h2 className="text-xl font-bold text-white">Add Indicator</h2>

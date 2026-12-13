@@ -46,7 +46,7 @@ The first and only DCA bot platform with built-in AI decision-making:
 
 ### 📊 Professional Dashboard
 - **Deal Management**: Active positions with real-time P&L, filterable by coin category, groupable by category with section headers, paginated (10 or 100 per page) with total filtered count
-- **TradingView Charts**: Candlestick charts with indicators, a latest-candle summary, a high–low range marker and warnings when refreshes fail
+- **TradingView Charts**: Candlestick charts with indicators, a latest-candle summary, a high–low range marker and warnings when refreshes fail. Charts resize on rotation and tall dialogs scroll on short landscape screens.
 - **Position Markers**: Entry price, TP/SL lines, safety order levels
 - **Account Value Charts**: Historical BTC + USD value lines with split view by quote currency
 - **Daily Activity Markers**: Trade wins/losses, deposits, and withdrawals overlaid on charts

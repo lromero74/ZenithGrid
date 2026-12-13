@@ -878,7 +878,7 @@ export function ExpenseItemsEditor({ goalId, expensePeriod, currency, onClose, r
   )
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 modal-viewport bg-black/70 flex items-center justify-center z-50 p-4">
       <div className="w-full max-w-2xl bg-slate-800 rounded-lg shadow-2xl border border-slate-700 max-h-[85vh]
         flex flex-col relative">
         <div className="flex items-center justify-between p-4 border-b border-slate-700">

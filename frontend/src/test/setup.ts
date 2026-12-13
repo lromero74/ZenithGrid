@@ -72,3 +72,9 @@ if (typeof globalThis.ResizeObserver === 'undefined') {
     writable: true,
   })
 }
+
+// jsdom exposes these browser methods but reports every invocation as unimplemented.
+if (typeof window !== 'undefined') {
+  window.scrollTo = () => {}
+  window.HTMLMediaElement.prototype.load = () => {}
+}

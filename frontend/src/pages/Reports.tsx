@@ -1391,7 +1391,7 @@ export default function Reports() {
       />
 
       {deleteDialogState && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 modal-viewport bg-black/70 flex items-center justify-center z-50 p-4">
           <div className="w-full max-w-md bg-slate-800 border border-slate-700 rounded-lg shadow-2xl">
             <div className="p-4 border-b border-slate-700">
               <h3 className="text-base font-semibold text-white">

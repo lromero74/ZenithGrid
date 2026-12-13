@@ -39,11 +39,11 @@ export function ArticlePreviewModal({
   const scrapeAllowed = previewArticle.content_scrape_allowed !== false
   return (
     <div
-      className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4"
+      className="fixed inset-0 modal-viewport bg-black/80 flex items-center justify-center z-50 p-4"
       onClick={onClose}
     >
       <div
-        className={`bg-slate-800 rounded-lg w-full max-h-[90vh] overflow-hidden shadow-2xl transition-all duration-300 ${
+        className={`bg-slate-800 rounded-lg w-full max-h-full overflow-y-auto shadow-2xl transition-all duration-300 ${
           readerModeEnabled ? 'max-w-4xl' : 'max-w-2xl'
         }`}
         onClick={(e) => e.stopPropagation()}
@@ -85,7 +85,7 @@ export function ArticlePreviewModal({
         </div>
 
         {/* Modal content */}
-        <div className="overflow-y-auto max-h-[calc(90vh-140px)]">
+        <div>
           {/* Full-size thumbnail - always show if available */}
           {previewArticle.thumbnail && (
             <div className="w-full aspect-video bg-slate-900">

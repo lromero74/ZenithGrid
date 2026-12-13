@@ -581,7 +581,7 @@ export function AdminSecurity() {
 
       {/* Ban Detail Modal */}
       {detailIp && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4" onClick={() => setDetailIp(null)}>
+        <div className="fixed inset-0 modal-viewport bg-black/70 flex items-center justify-center z-50 p-4" onClick={() => setDetailIp(null)}>
           <div
             className="bg-slate-800 rounded-xl border border-slate-700 w-full max-w-lg max-h-[85vh] flex flex-col shadow-2xl"
             onClick={e => e.stopPropagation()}

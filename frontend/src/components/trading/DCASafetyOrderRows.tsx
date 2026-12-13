@@ -1,4 +1,5 @@
-import AdvancedConditionBuilder, { strengthLabelFor } from './AdvancedConditionBuilder'
+import AdvancedConditionBuilder from './AdvancedConditionBuilder'
+import { describeCondition } from './advancedConditionHelpers'
 import type { Condition, ConditionExpression, Timeframe } from './AdvancedConditionBuilder'
 import type { SoConditionPreviewResponse, SoServerWarning } from '../../services/api/bots'
 import {
@@ -33,27 +34,6 @@ export interface SafetyOrderRowsProps {
     conditionId: string,
     timeframe: Timeframe,
   ) => void
-}
-
-const OPERATOR_SYMBOLS: Record<string, string> = {
-  greater_than: '>',
-  less_than: '<',
-  greater_equal: '≥',
-  less_equal: '≤',
-  crossing_above: 'X↑',
-  crossing_below: 'X↓',
-  equal: '=',
-  increasing: '↗',
-  decreasing: '↘',
-}
-
-export function describeCondition(c: Condition): string {
-  const op = OPERATOR_SYMBOLS[c.operator] || c.operator
-  const value =
-    c.operator === 'increasing' || c.operator === 'decreasing'
-      ? strengthLabelFor(c.value)
-      : String(c.value)
-  return `${c.type} ${op} ${value}`
 }
 
 // Per-order rows for the toggle-gated customization block. Pure presentational

@@ -136,3 +136,45 @@ describe('modal button rows wrap instead of overflowing', () => {
     ).toBe(true)
   })
 })
+
+describe('short landscape viewports', () => {
+  it.each([
+    'components/reports/GoalForm.tsx',
+    'components/reports/CopyGoalModal.tsx',
+    'components/reports/ScheduleForm.tsx',
+    'pages/Charts.tsx',
+    ...IN_SCOPE,
+  ])('%s uses scrollable, overflow-safe centering', (rel) => {
+    const overlays = read(rel).split('\n').filter(line =>
+      line.includes('fixed inset-0') && line.includes('items-center'))
+    expect(overlays.length).toBeGreaterThan(0)
+    for (const overlay of overlays) expect(overlay).toContain('modal-viewport')
+  })
+
+  it('provides a scroll fallback when the panel exceeds the available height', () => {
+    const css = read('index.css').match(/\.modal-viewport\.items-center\s*\{([^}]*)\}/)?.[1]
+    expect(css).toContain('overflow-y: auto')
+    expect(css).toContain('align-items: safe center')
+  })
+})
+
+describe('variable-height dialog content', () => {
+  it.each([
+    'components/news/SourceSubscriptionsModal.tsx',
+    'components/account/DebtCeilingModal.tsx',
+    'pages/news/components/ArticlePreviewModal.tsx',
+  ])('%s scrolls its panel without guessing the height of controls', (rel) => {
+    expect(read(rel)).toContain('max-h-full overflow-y-auto')
+    expect(read(rel)).not.toMatch(/max-h-\[calc\(\d+vh-\d+px\)\]/)
+  })
+
+  it('uses the full iPhone launch viewport and protects the header controls', () => {
+    const html = read('../index.html')
+    expect(html).toContain('viewport-fit=cover')
+    expect(html).toContain('name="apple-mobile-web-app-status-bar-style" content="black-translucent"')
+    expect(read('App.tsx')).toContain('app-header')
+    for (const edge of ['top', 'right', 'bottom', 'left']) {
+      expect(read('index.css')).toContain('env(safe-area-inset-' + edge)
+    }
+  })
+})

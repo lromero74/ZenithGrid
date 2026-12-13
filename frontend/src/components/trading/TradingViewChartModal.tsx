@@ -226,7 +226,7 @@ export default function TradingViewChartModal({
   const botShim = position?.bot_config ? { strategy_config: position.bot_config } : null
 
   return (
-    <div className="fixed inset-0 bg-black/80 z-[60] flex items-center justify-center p-2 sm:p-4" onClick={onClose}>
+    <div className="fixed inset-0 modal-viewport bg-black/80 z-[60] flex items-center justify-center p-2 sm:p-4" onClick={onClose}>
       <div className="bg-slate-900 rounded-lg w-full h-full max-w-[95vw] max-h-[95vh] flex flex-col pb-16 sm:pb-0" onClick={e => e.stopPropagation()}>
 
         {/* Header */}

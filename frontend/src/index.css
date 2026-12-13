@@ -120,3 +120,52 @@ body {
     box-shadow: 0 0 6px 2px rgba(34, 197, 94, 0.7);
   }
 }
+
+/* Center short dialogs. When content outgrows the visible viewport, start at
+   the top so both ends remain reachable, even with a locked page underneath.
+   Older browsers without safe alignment fall back to top alignment. */
+.modal-viewport.items-center {
+  max-height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  align-items: flex-start;
+  align-items: safe center;
+}
+
+/* Let the standalone app paint behind the status bar on first launch.
+   WebKit recalculates the safe area when the phone rotates. */
+:root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+}
+
+#root {
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+}
+
+.app-header {
+  margin-top: calc(-1 * var(--safe-top));
+  padding-top: var(--safe-top);
+}
+
+/* Fixed surfaces ignore the root's padding. Transparent borders preserve
+   each surface's own spacing and extend the background to the edges. */
+.modal-viewport,
+.safe-top-banner,
+.safe-bottom-banner {
+  border-inline: solid transparent;
+  border-left-width: var(--safe-left);
+  border-right-width: var(--safe-right);
+}
+
+.modal-viewport,
+.safe-top-banner {
+  border-top: var(--safe-top) solid transparent;
+}
+
+.modal-viewport,
+.safe-bottom-banner {
+  border-bottom: var(--safe-bottom) solid transparent;
+}

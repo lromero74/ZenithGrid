@@ -13,7 +13,7 @@ export function TTSResumeBanner({
 }: TTSResumeBannerProps) {
   return (
     <>
-      <div className="fixed bottom-0 left-0 right-0 z-50 bg-slate-800 border-t border-slate-700 shadow-2xl">
+      <div className="fixed bottom-0 safe-bottom-banner left-0 right-0 z-50 bg-slate-800 border-t border-slate-700 shadow-2xl">
         <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center">
           <div className="min-w-0 flex-1">
             <p className="text-sm text-slate-300">Continue where you left off?</p>

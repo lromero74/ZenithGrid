@@ -70,3 +70,40 @@ export const flattenExpression = (expression: ConditionExpression): { conditions
     logic: expression.groups[0]?.logic || 'and',
   }
 }
+
+// Strength presets for increasing/decreasing operators (min % change)
+export const STRENGTH_LEVELS: Record<string, { label: string; value: number }> = {
+  any: { label: 'Any', value: 0 },
+  mild: { label: 'Mild+ (>1%)', value: 1 },
+  medium: { label: 'Medium+ (>2%)', value: 2 },
+  strong: { label: 'Strong+ (>5%)', value: 5 },
+  very_strong: { label: 'Very Strong (>10%)', value: 10 },
+}
+
+// Dropdown label for a strength value (min % change). Falls back to the raw
+// number when no preset matches so compact labels never mislead.
+function strengthLabelFor(value: number): string {
+  const hit = Object.values(STRENGTH_LEVELS).find(level => level.value === value)
+  return hit ? hit.label : String(value)
+}
+
+const OPERATOR_SYMBOLS: Record<string, string> = {
+  greater_than: '>',
+  less_than: '<',
+  greater_equal: '≥',
+  less_equal: '≤',
+  crossing_above: 'X↑',
+  crossing_below: 'X↓',
+  equal: '=',
+  increasing: '↗',
+  decreasing: '↘',
+}
+
+export function describeCondition(c: Condition): string {
+  const op = OPERATOR_SYMBOLS[c.operator] || c.operator
+  const value =
+    c.operator === 'increasing' || c.operator === 'decreasing'
+      ? strengthLabelFor(c.value)
+      : String(c.value)
+  return `${c.type} ${op} ${value}`
+}

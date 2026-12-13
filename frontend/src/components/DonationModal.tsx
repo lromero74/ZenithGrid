@@ -120,7 +120,7 @@ export function DonationModal({ isOpen, onClose }: DonationModalProps) {
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-2 sm:p-4" onClick={handleDismiss}>
+    <div className="fixed inset-0 modal-viewport bg-black/70 flex items-center justify-center z-50 p-2 sm:p-4" onClick={handleDismiss}>
       <div
         className="bg-slate-800 rounded-xl w-full max-w-lg max-h-[95vh] flex flex-col border border-slate-700 shadow-2xl"
         onClick={e => e.stopPropagation()}

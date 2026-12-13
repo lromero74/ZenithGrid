@@ -49,7 +49,7 @@ function PreferencesModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
+      className="fixed inset-0 modal-viewport bg-black/60 flex items-center justify-center z-50 p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Cookie preferences"
@@ -157,7 +157,7 @@ export function CookieConsentBanner() {
         <div
           role="region"
           aria-label="Cookie consent"
-          className="fixed bottom-0 inset-x-0 z-40 bg-slate-900/95 border-t border-slate-700 px-4 py-3"
+          className="fixed bottom-0 safe-bottom-banner inset-x-0 z-40 bg-slate-900/95 border-t border-slate-700 px-4 py-3"
         >
           <div className="max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center gap-3">
             <p className="text-xs text-slate-300 flex-1">

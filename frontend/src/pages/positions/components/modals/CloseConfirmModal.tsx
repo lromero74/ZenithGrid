@@ -14,7 +14,7 @@ export const CloseConfirmModal = ({
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 modal-viewport bg-black/50 flex items-center justify-center z-50 p-4">
       <div className="bg-slate-800 rounded-lg w-full max-w-md p-6">
         <h2 className="text-xl font-bold mb-4 text-red-400 flex items-center gap-2">
           <span>⚠️</span> Close Position at Market Price
