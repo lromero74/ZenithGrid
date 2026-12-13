@@ -385,6 +385,85 @@ class TestUnlinkBot:
         assert survivor.link_group_id is None
 
 
+class TestUnlinkOwnerScoping:
+    """The singleton cleanup after an unlink counts and writes only the source bot's owner's rows.
+
+    Another owner's bot can share a link_group_id (a twin on an account the caller manages
+    belongs to the account owner); it must never be detached by someone else's unlink, and it
+    must not stop the caller's own lone survivor from being detached.
+    """
+
+    @staticmethod
+    async def _grouped(db, user_id, name: str, group: str | None, account_id=None) -> Bot:
+        bot = await _make_bot(db, user_id, account_id, name=name)
+        bot.link_group_id = group
+        await db.flush()
+        return bot
+
+    @pytest.mark.asyncio
+    async def test_other_owners_lone_survivor_is_not_detached(self, db_session):
+        from app.services.bots.bot_link_service import unlink_bot
+
+        mine = await _make_user(db_session, "scope_bot_a@example.com")
+        theirs = await _make_user(db_session, "scope_bot_b@example.com")
+        source = await self._grouped(db_session, mine.id, "Mine", "g-xpair")
+        other = await self._grouped(db_session, theirs.id, "Theirs", "g-xpair")
+
+        await unlink_bot(db_session, source)
+
+        await db_session.refresh(source)
+        await db_session.refresh(other)
+        assert source.link_group_id is None
+        assert other.link_group_id == "g-xpair"
+
+    @pytest.mark.asyncio
+    async def test_other_owners_rows_do_not_count_as_siblings(self, db_session):
+        from app.services.bots.bot_link_service import unlink_bot
+
+        mine = await _make_user(db_session, "scope_bot_c@example.com")
+        theirs = await _make_user(db_session, "scope_bot_d@example.com")
+        source = await self._grouped(db_session, mine.id, "Mine 1", "g-xtrio")
+        survivor = await self._grouped(db_session, mine.id, "Mine 2", "g-xtrio")
+        other = await self._grouped(db_session, theirs.id, "Theirs", "g-xtrio")
+
+        await unlink_bot(db_session, source)
+
+        for bot in (source, survivor, other):
+            await db_session.refresh(bot)
+        assert source.link_group_id is None
+        assert survivor.link_group_id is None  # lone survivor of MY rows
+        assert other.link_group_id == "g-xtrio"
+
+    @pytest.mark.asyncio
+    async def test_same_owner_group_of_three_keeps_the_rest_linked(self, db_session):
+        from app.services.bots.bot_link_service import unlink_bot
+
+        mine = await _make_user(db_session, "scope_bot_e@example.com")
+        source = await self._grouped(db_session, mine.id, "A", "g-trio")
+        rest = [await self._grouped(db_session, mine.id, n, "g-trio") for n in ("B", "C")]
+
+        await unlink_bot(db_session, source)
+
+        for bot in rest:
+            await db_session.refresh(bot)
+        assert [b.link_group_id for b in rest] == ["g-trio", "g-trio"]
+
+    @pytest.mark.asyncio
+    async def test_ownerless_bot_unlink_runs_no_cleanup(self, db_session):
+        """A legacy bot with no user_id has no owner to scope to: nothing else is written."""
+        from app.services.bots.bot_link_service import unlink_bot
+
+        source = await self._grouped(db_session, None, "Orphan 1", "g-orphan")
+        other = await self._grouped(db_session, None, "Orphan 2", "g-orphan")
+
+        await unlink_bot(db_session, source)
+
+        await db_session.refresh(source)
+        await db_session.refresh(other)
+        assert source.link_group_id is None
+        assert other.link_group_id == "g-orphan"
+
+
 class TestBotDriftSurfaced:
     @pytest.mark.asyncio
     async def test_get_bot_reports_drift(self, db_session):

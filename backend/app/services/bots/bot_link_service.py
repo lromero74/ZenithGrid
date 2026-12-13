@@ -14,11 +14,12 @@ import uuid
 from typing import Dict, Iterable, List, Optional, Sequence
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account, Bot, BotProduct, User
 from app.services.bots.bot_access import bot_write_filter
+from app.services.link_groups import detach_lone_survivor
 from app.services.reports.report_link_service import (
     validate_sync_scope,
     ensure_live_ack_for_account_ids,
@@ -203,24 +204,12 @@ async def sync_bot_config(
     return siblings
 
 
-async def cleanup_singleton_bot_group(db: AsyncSession, link_group_id: Optional[str]) -> None:
-    """Clear link_group_id if only one bot remains in that group."""
-    if not link_group_id:
-        return
-    res = await db.execute(select(Bot.id).where(Bot.link_group_id == link_group_id))
-    remaining = [r[0] for r in res.fetchall()]
-    if len(remaining) == 1:
-        await db.execute(
-            update(Bot).where(Bot.id == remaining[0]).values(link_group_id=None)
-        )
-
-
 async def unlink_bot(db: AsyncSession, bot: Bot) -> None:
     """Detach a bot from its link group (siblings are untouched)."""
     old_group = bot.link_group_id
     bot.link_group_id = None
     await db.flush()
-    await cleanup_singleton_bot_group(db, old_group)
+    await detach_lone_survivor(db, Bot, old_group, bot.user_id)
 
 
 async def bots_in_sync_map(

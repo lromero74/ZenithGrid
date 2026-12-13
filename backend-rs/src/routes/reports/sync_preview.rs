@@ -77,10 +77,13 @@ pub(crate) fn finish_with_scope(p: Params, raw_scope: Option<String>) -> ApiResu
     }
 }
 
-/// Python `==` over JSON-shaped values: ints and floats compare numerically
-/// and dict key order is irrelevant (`1 == 1.0`, `{"a":1,"b":2} == {"b":2,"a":1}`).
+/// Python `==` over JSON-shaped values: ints and floats compare numerically,
+/// bools are the ints they subclass, and dict key order is irrelevant
+/// (`1 == 1.0`, `True == 1`, `{"a":1,"b":2} == {"b":2,"a":1}`).
 pub(crate) fn py_eq(a: &Value, b: &Value) -> bool {
     match (a, b) {
+        (Value::Bool(flag), Value::Number(_)) => py_eq(&json!(i64::from(*flag)), b),
+        (Value::Number(_), Value::Bool(flag)) => py_eq(a, &json!(i64::from(*flag))),
         (Value::Number(x), Value::Number(y)) => match (x.as_i64(), y.as_i64()) {
             (Some(i), Some(j)) => i == j,
             _ => x.as_f64() == y.as_f64(),
@@ -555,6 +558,29 @@ mod tests {
         ));
         assert!(!py_eq(&json!({"a": 1}), &json!({"a": 1, "b": 2})));
         assert!(!py_eq(&json!(null), &json!(0)));
+    }
+
+    #[test]
+    fn py_eq_treats_bools_as_the_ints_they_are_in_python() {
+        // Python: True == 1, False == 0, True == 1.0 (bool subclasses int).
+        for (flag, number) in [
+            (true, json!(1)),
+            (true, json!(1.0)),
+            (false, json!(0)),
+            (false, json!(0.0)),
+        ] {
+            assert!(py_eq(&json!(flag), &number), "{flag} == {number}");
+            assert!(py_eq(&number, &json!(flag)), "{number} == {flag}");
+        }
+        assert!(!py_eq(&json!(true), &json!(2)));
+        assert!(!py_eq(&json!(false), &json!(1)));
+        assert!(!py_eq(&json!(true), &json!(0.5)));
+        assert!(!py_eq(&json!(true), &json!("1")));
+        assert!(!py_eq(&json!(false), &json!(null)));
+        assert!(!py_eq(&json!(true), &json!(false)));
+        // The same equality inside containers.
+        assert!(py_eq(&json!([true, {"a": 0}]), &json!([1, {"a": false}])));
+        assert!(!py_eq(&json!([true]), &json!([2])));
     }
 
     #[test]

@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.services.account.account_access import accessible_accounts_filter, manager_accounts_filter
 from app.services.expense_service import recalculate_goal_target
+from app.services.link_groups import detach_lone_survivor
 from app.services.reports.report_schedule_timing import compute_next_run_flexible
 from app.utils.timeutil import utcnow
 
@@ -820,32 +821,14 @@ async def sync_linked_schedule_update(
     return siblings
 
 
-async def cleanup_singleton_goal_group(db: AsyncSession, link_group_id: Optional[str]) -> None:
-    """Clear link_group_id if only one goal remains in that group."""
-    if not link_group_id:
-        return
-    res = await db.execute(select(ReportGoal.id).where(ReportGoal.link_group_id == link_group_id))
-    remaining = [r[0] for r in res.fetchall()]
-    if len(remaining) == 1:
+async def cleanup_singleton_goal_group(
+    db: AsyncSession, link_group_id: Optional[str], owner_id: int,
+) -> None:
+    """Detach the owner's lone remaining goal in the group, and its expense items."""
+    survivor_id = await detach_lone_survivor(db, ReportGoal, link_group_id, owner_id)
+    if survivor_id is not None:
         await db.execute(
-            update(ReportGoal).where(ReportGoal.id == remaining[0]).values(link_group_id=None)
-        )
-        await db.execute(
-            update(ExpenseItem).where(ExpenseItem.goal_id == remaining[0]).values(link_group_id=None)
-        )
-
-
-async def cleanup_singleton_schedule_group(db: AsyncSession, link_group_id: Optional[str]) -> None:
-    """Clear link_group_id if only one schedule remains in that group."""
-    if not link_group_id:
-        return
-    res = await db.execute(
-        select(ReportSchedule.id).where(ReportSchedule.link_group_id == link_group_id)
-    )
-    remaining = [r[0] for r in res.fetchall()]
-    if len(remaining) == 1:
-        await db.execute(
-            update(ReportSchedule).where(ReportSchedule.id == remaining[0]).values(link_group_id=None)
+            update(ExpenseItem).where(ExpenseItem.goal_id == survivor_id).values(link_group_id=None)
         )
 
 
@@ -857,7 +840,7 @@ async def unlink_goal(db: AsyncSession, goal: ReportGoal) -> None:
         update(ExpenseItem).where(ExpenseItem.goal_id == goal.id).values(link_group_id=None)
     )
     await db.flush()
-    await cleanup_singleton_goal_group(db, old_group)
+    await cleanup_singleton_goal_group(db, old_group, goal.user_id)
 
 
 async def unlink_schedule(db: AsyncSession, schedule: ReportSchedule) -> None:
@@ -865,7 +848,7 @@ async def unlink_schedule(db: AsyncSession, schedule: ReportSchedule) -> None:
     old_group = schedule.link_group_id
     schedule.link_group_id = None
     await db.flush()
-    await cleanup_singleton_schedule_group(db, old_group)
+    await detach_lone_survivor(db, ReportSchedule, old_group, schedule.user_id)
 
 
 async def goals_in_sync_map(

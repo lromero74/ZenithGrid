@@ -1,10 +1,12 @@
 """Tests for report_link_service — linked goals, linked expense items, and linked schedules."""
 
+from datetime import timedelta
+
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
 
-from app.models import Account, ExpenseItem, User
+from app.models import Account, ExpenseItem, ReportGoal, ReportSchedule, User
 from app.reports_routers._shared import (
     GoalCopyRequest,
     GoalCreate,
@@ -33,6 +35,8 @@ from app.reports_routers.schedules_router import (
     unlink_schedule_endpoint,
     update_schedule,
 )
+from app.services.reports.report_link_service import unlink_goal, unlink_schedule
+from app.utils.timeutil import utcnow
 from app.routers.reports_generation_router import (
     ExpenseItemCreate,
     ExpenseItemUpdate,
@@ -318,6 +322,106 @@ class TestLinkedGoalsAndExpenses:
         await delete_goal(goal_id=rel["id"], db=db_session, current_user=user)
         live_final = await list_goals(account_id=live.id, db=db_session, current_user=user)
         assert live_final[0]["link_group_id"] is None
+
+
+async def _raw_goal(db, user_id: int, name: str, group: str | None) -> ReportGoal:
+    now = utcnow()
+    goal = ReportGoal(
+        user_id=user_id, name=name, target_type="expenses", target_currency="USD", target_value=10.0,
+        time_horizon_months=12, start_date=now, target_date=now + timedelta(days=365),
+        expense_period="monthly", link_group_id=group,
+    )
+    db.add(goal)
+    await db.flush()
+    db.add(ExpenseItem(
+        goal_id=goal.id, user_id=user_id, category="Housing", name=f"Rent {name}", amount=5.0,
+        frequency="monthly", link_group_id=group,
+    ))
+    await db.flush()
+    return goal
+
+
+async def _raw_schedule(db, user_id: int, name: str, group: str | None) -> ReportSchedule:
+    schedule = ReportSchedule(user_id=user_id, name=name, periodicity="daily", link_group_id=group)
+    db.add(schedule)
+    await db.flush()
+    return schedule
+
+
+async def _item_groups(db, goal_id: int) -> list:
+    res = await db.execute(select(ExpenseItem.link_group_id).where(ExpenseItem.goal_id == goal_id))
+    return list(res.scalars().all())
+
+
+class TestUnlinkOwnerScoping:
+    """The singleton cleanup after an unlink counts and writes only the source row's owner's rows.
+
+    Linked twins on an account the caller manages belong to the account owner, so a group can span
+    owners. Another owner's row must never be detached by someone else's unlink, and must not stop
+    the caller's own lone survivor from being detached.
+    """
+
+    @pytest.mark.asyncio
+    async def test_goal_other_owners_lone_survivor_is_not_detached(self, db_session):
+        mine, *_ = await _seed_user_accounts(db_session, "scope_goal_a@example.com")
+        theirs, *_ = await _seed_user_accounts(db_session, "scope_goal_b@example.com")
+        source = await _raw_goal(db_session, mine.id, "Mine", "g-xpair")
+        other = await _raw_goal(db_session, theirs.id, "Theirs", "g-xpair")
+
+        await unlink_goal(db_session, source)
+
+        await db_session.refresh(source)
+        await db_session.refresh(other)
+        assert source.link_group_id is None
+        assert await _item_groups(db_session, source.id) == [None]
+        assert other.link_group_id == "g-xpair"
+        assert await _item_groups(db_session, other.id) == ["g-xpair"]
+
+    @pytest.mark.asyncio
+    async def test_goal_other_owners_rows_do_not_count_as_siblings(self, db_session):
+        mine, *_ = await _seed_user_accounts(db_session, "scope_goal_c@example.com")
+        theirs, *_ = await _seed_user_accounts(db_session, "scope_goal_d@example.com")
+        source = await _raw_goal(db_session, mine.id, "Mine 1", "g-xtrio")
+        survivor = await _raw_goal(db_session, mine.id, "Mine 2", "g-xtrio")
+        other = await _raw_goal(db_session, theirs.id, "Theirs", "g-xtrio")
+
+        await unlink_goal(db_session, source)
+
+        for goal in (source, survivor, other):
+            await db_session.refresh(goal)
+        assert survivor.link_group_id is None
+        assert await _item_groups(db_session, survivor.id) == [None]
+        assert other.link_group_id == "g-xtrio"
+        assert await _item_groups(db_session, other.id) == ["g-xtrio"]
+
+    @pytest.mark.asyncio
+    async def test_schedule_other_owners_lone_survivor_is_not_detached(self, db_session):
+        mine, *_ = await _seed_user_accounts(db_session, "scope_sched_a@example.com")
+        theirs, *_ = await _seed_user_accounts(db_session, "scope_sched_b@example.com")
+        source = await _raw_schedule(db_session, mine.id, "Mine", "s-xpair")
+        other = await _raw_schedule(db_session, theirs.id, "Theirs", "s-xpair")
+
+        await unlink_schedule(db_session, source)
+
+        await db_session.refresh(source)
+        await db_session.refresh(other)
+        assert source.link_group_id is None
+        assert other.link_group_id == "s-xpair"
+
+    @pytest.mark.asyncio
+    async def test_schedule_other_owners_rows_do_not_count_as_siblings(self, db_session):
+        mine, *_ = await _seed_user_accounts(db_session, "scope_sched_c@example.com")
+        theirs, *_ = await _seed_user_accounts(db_session, "scope_sched_d@example.com")
+        source = await _raw_schedule(db_session, mine.id, "Mine 1", "s-xtrio")
+        survivor = await _raw_schedule(db_session, mine.id, "Mine 2", "s-xtrio")
+        other = await _raw_schedule(db_session, theirs.id, "Theirs", "s-xtrio")
+
+        await unlink_schedule(db_session, source)
+
+        for schedule in (source, survivor, other):
+            await db_session.refresh(schedule)
+        assert survivor.link_group_id is None
+        assert other.link_group_id == "s-xtrio"
 
 
 class TestLinkedSchedules:
