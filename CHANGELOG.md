@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [frontend-v5.0.0-rc.6] - 2026-12-13
+
+### Fixed
+- The home-screen app now retries a shortened landscape layout even when iOS initially reports portrait dimensions. This runs at most once during startup.
+
 ## [frontend-v5.0.0-rc.5] - 2026-12-13
 
 ### Changed
