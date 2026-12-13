@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 - Added linked goal and schedule status to Rust report responses. Production routing stays unchanged.
 
+## [frontend-v5.0.0-rc.4] - 2026-12-12
+
+### Fixed
+- On a landscape phone, the header no longer reserves the same space above the app and on both sides of the screen at launch.
+
 ## [frontend-v5.0.0-rc.3] - 2026-12-12
 
 ### Fixed

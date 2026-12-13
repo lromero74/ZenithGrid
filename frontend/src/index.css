@@ -141,6 +141,16 @@ body {
   --safe-left: env(safe-area-inset-left, 0px);
 }
 
+/* A cold iPhone home-screen launch can report the portrait top inset
+   alongside both landscape gutters. Keep any extra top clearance and
+   leave screens without two gutters alone. */
+@media (orientation: landscape) and (max-height: 500px) {
+  :root {
+    --side-inset: min(var(--safe-left), var(--safe-right));
+    --safe-top: max(0px, calc(env(safe-area-inset-top, 0px) - var(--side-inset)));
+  }
+}
+
 #root {
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
 }

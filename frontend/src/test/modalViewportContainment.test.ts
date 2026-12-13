@@ -178,3 +178,10 @@ describe('variable-height dialog content', () => {
     }
   })
 })
+
+it('discounts a stale portrait inset only on short landscape screens with side insets', () => {
+  const css = read('index.css')
+  const landscape = css.match(/@media \(orientation: landscape\) and \(max-height: 500px\)[^{]*\{[^}]+/)?.[0]
+  expect(landscape).toContain('min(var(--safe-left), var(--safe-right))')
+  expect(landscape).toContain('--safe-top: max(0px,')
+})

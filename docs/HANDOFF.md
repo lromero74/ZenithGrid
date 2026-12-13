@@ -1,7 +1,9 @@
 # v5 worktree handoff
 
 Local branch `feature/v5` explores improvements from the v4 trunk. See the worktree's
-ignored PURPOSE.md for measurements and test evidence. Frontend RC2 shipped from this branch. RC3 targets mobile launch, chart sizing and dialog scrolling.
+ignored PURPOSE.md for measurements and test evidence. Frontend RC4 (9d0173e86) is live.
+RC3 still showed a 59 CSS pixel gap when launched in landscape. RC4 discounts the
+inset shared by both sides and the top on short landscape screens.
 A real iPhone home-screen cold launch still needs confirmation. Installer builds need Windows CI.
 The dependency ports include #48 through #54. SQLx still resolves rsa via optional MySQL in
 the lockfile. It was absent from the selected PostgreSQL build on macOS and Linux. The v3.70.22 backend and database remain in place. Verify the frontend tag and SHA in /build-info.json independently of backend health.
