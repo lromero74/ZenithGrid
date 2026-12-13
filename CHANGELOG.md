@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 
+## [rust-0.9.79] - 2026-12-13
+
+### Changed
+- The linked-sync previews for bots, report goals and report schedules are now served by the Rust backend, showing exactly the same differences as before and only for rows you own or can read.
+
 ## [rust-0.9.78] - 2026-12-13
 
 ### Fixed
