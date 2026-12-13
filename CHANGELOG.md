@@ -7,10 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Updated the Rust backend to show provider health, linked bot status and the current voice list. Editing safety orders now suggests a budget and waits for Apply.
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
-- Added linked goal and schedule status to Rust report responses. Production routing stays unchanged.
+
+## [rust-0.9.78] - 2026-12-13
+
+### Fixed
+- Editing a deal's safety orders now only suggests a new budget and waits for Apply, matching the Python backend. Rust used to resize the budget silently.
+- Budget and settings edits are tied to the deal's own account.
+- Provider health and linked bot status are served by the Rust backend with the correct account scoping. The voice list matches the current Python list.
+
+### Added
+- Linked goal and schedule status in Rust report responses (report routing stays pinned to Python).
+- Rate-limit cooldown is now applied before the next candle request, and a bounded chart-history reader is ready for later wiring.
+
+### Security
+- Updated Rust TLS and token libraries (jsonwebtoken 10); removed the old rustls 0.21 path.
 
 ## [frontend-v5.0.0-rc.6] - 2026-12-13
 
