@@ -20,6 +20,7 @@ Offline notes (parity blocks network, seed accounts carry no API keys):
 
 import pytest
 
+import pgcluster
 import seed
 
 GET_ONE = "GET /api/positions/{position_id}"
@@ -383,10 +384,29 @@ def test_settings_partial(pair):
 
 
 @pytest.mark.covers(SETTINGS)
-def test_settings_resize(pair):
-    pair.call("PATCH", "/api/positions/102/settings", token=tok(seed.USER_ID),
-              json_body={"max_safety_orders": 5},
-              tables=POS_TABLES, ignore_columns=POS_TS).assert_same()
+def test_settings_resize_recommends_without_changing_the_budget(pair, monkeypatch):
+    reset = pair.reset
+
+    def reset_with_other_account_position():
+        reset()
+        pgcluster.psql(
+            f"UPDATE trading.positions SET account_id = {seed.INACTIVE_ACCOUNT}, bot_id = NULL "
+            f"WHERE id = 106 AND account_id = {seed.USER_ACCOUNT}", pair.run_db,
+        )
+
+    monkeypatch.setattr(pair, "reset", reset_with_other_account_position)
+    result = pair.call(
+        "PATCH", "/api/positions/102/settings", token=tok(seed.USER_ID),
+        json_body={"max_safety_orders": 5}, tables=POS_TABLES, ignore_columns=POS_TS,
+    ).assert_same()
+    assert result.rs.json["budget_recommendation"] == {"old_budget": 200.0, "recommended_budget": 70.0}
+    assert "budget_resized" not in result.rs.json
+    positions = {row["id"]: row for row in result.rs_db["trading.positions"]}
+    assert positions[102]["max_quote_allowed"] == 200.0
+    assert positions[106]["account_id"] == seed.INACTIVE_ACCOUNT
+    assert positions[106]["max_quote_allowed"] == 30.0
+    assert positions[105]["account_id"] == seed.ADMIN_ACCOUNT
+    assert positions[105]["max_quote_allowed"] == 500.0
 
 
 @pytest.mark.covers(SETTINGS)

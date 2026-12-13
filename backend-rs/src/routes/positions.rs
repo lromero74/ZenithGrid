@@ -2367,29 +2367,32 @@ async fn force_close(
 }
 
 /// First-buy quote amount for budget math (position trades already filtered).
-async fn first_buy_quote(state: &AppState, position_id: i32) -> ApiResult<Option<f64>> {
+async fn first_buy_quote(state: &AppState, pos: &PositionRow) -> ApiResult<Option<f64>> {
     let row: Option<(Option<f64>,)> = sqlx::query_as(
-        "SELECT quote_amount FROM trading.trades WHERE position_id = $1 AND side = 'buy' \
-         ORDER BY timestamp ASC, id ASC LIMIT 1",
+        "SELECT t.quote_amount FROM trading.trades t \
+         JOIN trading.positions p ON p.id = t.position_id \
+         WHERE p.id = $1 AND p.account_id = $2 AND t.side = 'buy' \
+         ORDER BY t.timestamp ASC, t.id ASC LIMIT 1",
     )
-    .bind(position_id)
+    .bind(pos.id)
+    .bind(pos.account_id)
     .fetch_optional(&state.db)
     .await?;
     Ok(row.and_then(|(q,)| q))
 }
 
-async fn bot_config(state: &AppState, bot_id: Option<i32>) -> ApiResult<Option<Value>> {
-    match bot_id {
-        None => Ok(None),
-        Some(id) => {
-            let row: Option<(Option<Value>,)> =
-                sqlx::query_as("SELECT strategy_config FROM trading.bots WHERE id = $1")
-                    .bind(id)
-                    .fetch_optional(&state.db)
-                    .await?;
-            Ok(row.and_then(|(c,)| c))
-        }
-    }
+async fn bot_config(state: &AppState, pos: &PositionRow) -> ApiResult<Option<Value>> {
+    let Some(id) = pos.bot_id else {
+        return Ok(None);
+    };
+    let row: Option<(Option<Value>,)> = sqlx::query_as(
+        "SELECT strategy_config FROM trading.bots WHERE id = $1 AND account_id = $2",
+    )
+    .bind(id)
+    .bind(pos.account_id)
+    .fetch_optional(&state.db)
+    .await?;
+    Ok(row.and_then(|(c,)| c))
 }
 
 /// Preview cap for max + grace safety orders. Mirrors the Python
@@ -2446,15 +2449,17 @@ fn grace_ceiling(max: i64, grace: i64, add: i64) -> Result<(i64, i64), i64> {
 /// Bot strategy config plus its split-budget flag (for seeding an empty snapshot).
 async fn bot_seed(
     state: &AppState,
-    bot_id: Option<i32>,
+    pos: &PositionRow,
 ) -> ApiResult<Option<(Map<String, Value>, bool)>> {
-    match bot_id {
+    match pos.bot_id {
         None => Ok(None),
         Some(id) => {
             let row: Option<(Option<Value>, Option<bool>)> = sqlx::query_as(
-                "SELECT strategy_config, split_budget_across_pairs FROM trading.bots WHERE id = $1",
+                "SELECT strategy_config, split_budget_across_pairs FROM trading.bots \
+                 WHERE id = $1 AND account_id = $2",
             )
             .bind(id)
+            .bind(pos.account_id)
             .fetch_optional(&state.db)
             .await?;
             Ok(row.map(|(c, split)| {
@@ -2520,7 +2525,7 @@ async fn update_settings(
         .cloned()
         .unwrap_or_default();
     let mut config: Map<String, Value> = if snapshot.is_empty() {
-        let seed = bot_seed(&state, pos.bot_id).await?;
+        let seed = bot_seed(&state, &pos).await?;
         match seed {
             Some((bot_cfg, split)) => seed_effective_config(Some(&bot_cfg), split),
             None => Map::new(),
@@ -2625,13 +2630,12 @@ async fn update_settings(
         return Err(ApiError::bad_request("No settings provided to update"));
     }
 
-    // Auto-resize the budget before writing (a compute failure 500s with
-    // nothing persisted, like Python's single commit).
+    // Editing settings only previews a new cap. Applying it is a separate,
+    // explicit resize-budget request, as in the Python handler.
     let mut resize_info = Map::new();
-    let mut new_budget: Option<f64> = None;
     if max_so.is_some() {
-        let bot = bot_config(&state, pos.bot_id).await?;
-        let first_buy = first_buy_quote(&state, pos.id).await?;
+        let bot = bot_config(&state, &pos).await?;
+        let first_buy = first_buy_quote(&state, &pos).await?;
         let computed = compute_resize_budget(
             Some(&Value::Object(config.clone())),
             bot.as_ref(),
@@ -2640,28 +2644,22 @@ async fn update_settings(
         .map_err(|e| ApiError::internal(e.0))?;
         let old_budget = pos.max_quote_allowed.unwrap_or(0.0);
         if computed > 0.0 && (old_budget - computed).abs() >= 0.000000015 {
-            new_budget = Some(computed);
-            resize_info.insert("budget_resized".to_string(), json!(true));
-            resize_info.insert("old_budget".to_string(), json!(old_budget));
-            resize_info.insert("new_budget".to_string(), json!(computed));
+            resize_info.insert(
+                "budget_recommendation".to_string(),
+                json!({"old_budget": old_budget, "recommended_budget": computed}),
+            );
         }
     }
-    if let Some(budget) = new_budget {
-        sqlx::query(
-            "UPDATE trading.positions SET strategy_config_snapshot = $2, max_quote_allowed = $3 \
-             WHERE id = $1",
-        )
-        .bind(pos.id)
-        .bind(Value::Object(config.clone()))
-        .bind(budget)
-        .execute(&state.db)
-        .await?;
-    } else {
-        sqlx::query("UPDATE trading.positions SET strategy_config_snapshot = $2 WHERE id = $1")
-            .bind(pos.id)
-            .bind(Value::Object(config.clone()))
-            .execute(&state.db)
-            .await?;
+    let updated = sqlx::query(
+        "UPDATE trading.positions SET strategy_config_snapshot = $2 WHERE id = $1 AND account_id = $3",
+    )
+    .bind(pos.id)
+    .bind(Value::Object(config.clone()))
+    .bind(pos.account_id)
+    .execute(&state.db)
+    .await?;
+    if updated.rows_affected() != 1 {
+        return Err(ApiError::not_found("Position not found"));
     }
 
     let mut resp = Map::new();
@@ -2693,8 +2691,8 @@ async fn resize_budget(
     if pos.status.as_deref() != Some("open") {
         return Err(ApiError::bad_request("Position is not open"));
     }
-    let bot = bot_config(&state, pos.bot_id).await?;
-    let first_buy = first_buy_quote(&state, pos.id).await?;
+    let bot = bot_config(&state, &pos).await?;
+    let first_buy = first_buy_quote(&state, &pos).await?;
     let old_max = pos.max_quote_allowed.unwrap_or(0.0);
     let new_max = compute_resize_budget(
         pos.strategy_config_snapshot.as_ref(),
@@ -2707,11 +2705,17 @@ async fn resize_budget(
             "Could not compute max deal cost — no base order size found",
         ));
     }
-    sqlx::query("UPDATE trading.positions SET max_quote_allowed = $2 WHERE id = $1")
-        .bind(pos.id)
-        .bind(new_max)
-        .execute(&state.db)
-        .await?;
+    let updated = sqlx::query(
+        "UPDATE trading.positions SET max_quote_allowed = $2 WHERE id = $1 AND account_id = $3",
+    )
+    .bind(pos.id)
+    .bind(new_max)
+    .bind(pos.account_id)
+    .execute(&state.db)
+    .await?;
+    if updated.rows_affected() != 1 {
+        return Err(ApiError::not_found("Position not found"));
+    }
     let product_id = required(pos.product_id, "product_id")?;
     let parts: Vec<&str> = product_id.split('-').collect();
     let quote_currency = if parts.len() >= 2 { parts[1] } else { "BTC" };
