@@ -45,3 +45,9 @@ The linked report routes stay pinned to Python. Goal creation with
 still need Rust implementations. Before porting linked deletion, address the
 Python singleton cleanup for goals and schedules. It looks up group IDs
 without filtering by owner, so a collision can clear another owner's link.
+
+## AI provider status
+
+Rust reads the persisted AI drift monitor snapshot for the status endpoint.
+Credential flags remain scoped to the signed-in user. The handler reads
+settings and returns the stored status without contacting providers.

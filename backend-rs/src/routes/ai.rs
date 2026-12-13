@@ -27,7 +27,7 @@ use axum::body::Bytes;
 use axum::extract::{Path, RawQuery, State};
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::NaiveDateTime;
+use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -199,90 +199,118 @@ async fn providers_status(
     State(state): State<AppState>,
     user: CurrentUser,
 ) -> ApiResult<Json<Value>> {
-    let rows: Vec<CredentialRow> = sqlx::query_as(&format!(
-        "SELECT {CREDENTIAL_COLUMNS} FROM content.ai_provider_credentials WHERE user_id = $1"
-    ))
+    let rows: Vec<(String, bool, bool)> = sqlx::query_as(
+        "SELECT provider, api_key <> '', COALESCE(is_active, FALSE) \
+         FROM content.ai_provider_credentials WHERE user_id = $1",
+    )
     .bind(user.user.id)
     .fetch_all(&state.db)
     .await?;
-    let mut mine: HashMap<&str, &CredentialRow> = HashMap::new();
-    for row in &rows {
-        mine.insert(row.provider.as_str(), row);
-    }
+    let flags: HashMap<String, (bool, bool)> = rows
+        .into_iter()
+        .map(|(provider, has_key, is_active)| (provider, (has_key, is_active)))
+        .collect();
+
+    // The Python drift monitor writes this shared snapshot once per check.
+    let snapshot: Option<String> =
+        sqlx::query_scalar("SELECT value FROM system.settings WHERE key = 'ai_drift_status'")
+            .fetch_optional(&state.db)
+            .await?
+            .flatten();
+    let snapshot: Value = snapshot
+        .and_then(|value| serde_json::from_str(&value).ok())
+        .unwrap_or_default();
+
     let settings = &state.settings;
-    let sys = |key: &str| !key.is_empty();
-    // Fixed provider order = `providers_info` insertion order in Python.
-    let status = vec![
-        status_row(
-            &mine,
+    // Match the order of Python's providers_info.
+    let providers = [
+        (
             "claude",
             "Anthropic (Claude)",
             BILLING_CLAUDE,
-            sys(&settings.anthropic_api_key),
+            &settings.anthropic_api_key,
             None,
         ),
-        status_row(
-            &mine,
+        (
             "gemini",
             "Google Gemini",
             BILLING_GEMINI,
-            sys(&settings.gemini_api_key),
+            &settings.gemini_api_key,
             None,
         ),
-        status_row(
-            &mine,
+        (
             "grok",
             "xAI (Grok)",
             BILLING_GROK,
-            sys(&settings.grok_api_key),
+            &settings.grok_api_key,
             None,
         ),
-        status_row(
-            &mine,
+        (
             "groq",
             "Groq (Llama 3.1 70B)",
             BILLING_GROQ,
-            sys(&settings.groq_api_key),
+            &settings.groq_api_key,
             Some("14,400 RPD"),
         ),
-        status_row(
-            &mine,
+        (
             "openai",
             "OpenAI (GPT)",
             BILLING_OPENAI,
-            sys(&settings.openai_api_key),
+            &settings.openai_api_key,
             None,
         ),
-        status_row(
-            &mine,
+        (
             "muse",
             "Meta (Muse)",
             BILLING_MUSE,
-            sys(&settings.muse_api_key),
+            &settings.muse_api_key,
             None,
         ),
     ];
+    let status = providers
+        .into_iter()
+        .map(|(provider, name, billing_url, system_key, free_tier)| {
+            let (has_user_key, is_active) = flags.get(provider).copied().unwrap_or_default();
+            let drift = &snapshot["providers"][provider];
+            json!({
+                "provider": provider,
+                "name": name,
+                "billing_url": billing_url,
+                "has_user_key": has_user_key,
+                "has_system_key": !system_key.is_empty(),
+                "is_active": is_active,
+                "free_tier": free_tier,
+                "drift_status": drift["status"].as_str(),
+                "drift_reason": drift["reason"].as_str(),
+                "drift_model_live": drift["model_live"].as_bool(),
+                "drift_error_class": drift["last_error_class"].as_str(),
+                "drift_since": drift_timestamp(&drift["since"]),
+                "drift_checked_at": drift_timestamp(&drift["checked_at"]),
+            })
+        })
+        .collect();
     Ok(Json(Value::Array(status)))
 }
 
-fn status_row(
-    mine: &HashMap<&str, &CredentialRow>,
-    provider: &str,
-    name: &str,
-    billing_url: &str,
-    has_system_key: bool,
-    free_tier: Option<&str>,
-) -> Value {
-    let cred = mine.get(provider);
-    json!({
-        "provider": provider,
-        "name": name,
-        "billing_url": billing_url,
-        "has_user_key": cred.is_some_and(|c| !c.api_key.is_empty()),
-        "has_system_key": has_system_key,
-        "is_active": cred.and_then(|c| c.is_active).unwrap_or(false),
-        "free_tier": free_tier.map(|s| Value::String(s.to_string())).unwrap_or(Value::Null),
-    })
+fn drift_timestamp(value: &Value) -> Option<String> {
+    let raw = value.as_str()?;
+    if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
+        let time = isoformat(&dt.naive_local());
+        return Some(if dt.offset().local_minus_utc() == 0 {
+            format!("{time}Z")
+        } else {
+            format!("{time}{}", dt.format("%:z"))
+        });
+    }
+    let time = NaiveDateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%.f")
+        .or_else(|_| NaiveDateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f"))
+        .ok()
+        .or_else(|| {
+            NaiveDate::parse_from_str(raw, "%Y-%m-%d")
+                .ok()?
+                .and_hms_opt(0, 0, 0)
+        })?;
+    Some(isoformat(&time))
 }
 
 /// POST /api/ai-credentials (create or update + reactivate).

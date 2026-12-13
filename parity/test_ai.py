@@ -220,6 +220,49 @@ def test_status_admin(pair):
 
 
 @pytest.mark.covers(STATUS)
+def test_status_reads_persisted_provider_drift(pair, monkeypatch):
+    import pgcluster
+
+    reset = pair.reset
+
+    def reset_with_drift_status():
+        reset()
+        pgcluster.psql(
+            """
+            INSERT INTO system.settings (key, value, value_type) VALUES (
+                'ai_drift_status',
+                '{"version":1,"providers":{
+                    "groq":{"status":"degraded","reason":"Model unavailable","model_live":false,
+                            "last_error_class":"model_not_found","since":"2026-09-05T10:00:00.42",
+                            "checked_at":"2026-09-05T12:00:00+00:00","model_ids":["test-model"]},
+                    "muse":{"status":"unknown","checked_at":"invalid"}
+                }}',
+                'string'
+            )
+            """,
+            pair.run_db,
+        )
+
+    monkeypatch.setattr(pair, "reset", reset_with_drift_status)
+    user = get(pair, "/api/ai-credentials/status").assert_same()
+    other = get(pair, "/api/ai-credentials/status", token=OTHER_TOK).assert_same()
+    user_status = {row["provider"]: row for row in user.rs.json}
+    other_status = {row["provider"]: row for row in other.rs.json}
+    groq = user_status["groq"]
+    assert groq["has_user_key"] is True
+    assert other_status["groq"]["has_user_key"] is False
+    assert groq["drift_status"] == other_status["groq"]["drift_status"] == "degraded"
+    assert groq["drift_reason"] == "Model unavailable"
+    assert groq["drift_model_live"] is False
+    assert groq["drift_error_class"] == "model_not_found"
+    assert groq["drift_since"] == "2026-09-05T10:00:00.420000"
+    assert groq["drift_checked_at"] == "2026-09-05T12:00:00Z"
+    assert "model_ids" not in groq
+    assert user_status["muse"]["drift_checked_at"] is None
+    assert user_status["grok"]["drift_status"] is None
+
+
+@pytest.mark.covers(STATUS)
 def test_status_requires_auth(pair):
     pair.call("GET", "/api/ai-credentials/status").assert_same()
 
