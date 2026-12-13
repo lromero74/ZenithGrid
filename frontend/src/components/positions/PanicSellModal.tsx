@@ -173,7 +173,7 @@ export function PanicSellModal({ isOpen, onClose, accountId }: PanicSellModalPro
   }
 
   return (
-    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4" data-testid="panic-sell-modal">
+    <div className="fixed inset-0 modal-viewport bg-black/60 z-50 flex items-center justify-center p-4" data-testid="panic-sell-modal">
       <div className="bg-slate-800 border border-slate-700 rounded-xl w-full max-w-md max-h-[95vh] flex flex-col shadow-2xl">
 
         {/* Header — pinned above the scroll region so the close button stays

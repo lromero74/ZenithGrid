@@ -167,7 +167,7 @@ export function AddAccountModal({ isOpen, onClose, onSuccess }: AddAccountModalP
   if (!isOpen) return null
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-2 sm:p-4 z-50">
+    <div className="fixed inset-0 modal-viewport bg-black/50 flex items-center justify-center p-2 sm:p-4 z-50">
       <div className="bg-slate-800 rounded-lg w-full max-w-lg max-h-[95vh] flex flex-col mx-1 sm:mx-auto">
         {/* Header — pinned above the scroll region so the close button stays
             reachable on a short (landscape) phone viewport */}

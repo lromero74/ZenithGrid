@@ -132,7 +132,7 @@ function ScannerLogs({ botId, isOpen, onClose }: ScannerLogsProps) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+    <div className="fixed inset-0 modal-viewport bg-black/50 flex items-center justify-center p-4 z-50">
       <div className="bg-slate-900 rounded-lg w-full max-w-5xl max-h-[90vh] flex flex-col border border-slate-700">
         {/* Header */}
         <div className="p-6 border-b border-slate-700 flex items-center justify-between">

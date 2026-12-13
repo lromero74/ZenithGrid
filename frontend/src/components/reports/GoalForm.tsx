@@ -165,7 +165,7 @@ export function GoalForm({ isOpen, onClose, onSubmit, initialData, readOnly }: G
   }
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 modal-viewport bg-black/70 flex items-center justify-center z-50 p-4">
       <div className="w-full max-w-md bg-slate-800 rounded-lg shadow-2xl border border-slate-700">
         <div className="flex items-center justify-between p-4 border-b border-slate-700">
           <h3 className="text-lg font-semibold text-white">

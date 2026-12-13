@@ -751,7 +751,7 @@ function AppContent() {
 
       {/* Logout Confirmation Modal */}
       {showLogoutConfirm && (
-        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+        <div className="fixed inset-0 modal-viewport bg-black/70 flex items-center justify-center z-50 p-4">
           <div className="w-full max-w-sm bg-slate-800 rounded-lg shadow-2xl border border-slate-700">
             {/* Modal Header */}
             <div className="flex items-center justify-between p-4 border-b border-slate-700">

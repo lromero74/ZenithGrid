@@ -70,7 +70,7 @@ export function InviteMemberModal({ accountId, accountName, onClose, onSuccess }
   }
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 modal-viewport bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4">
       <div className="bg-slate-800 rounded-xl border border-slate-700 w-full max-w-md shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-slate-700">

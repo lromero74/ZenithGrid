@@ -16,7 +16,7 @@ export function ReportViewModal({
   if (!isOpen || !htmlContent) return null
 
   return (
-    <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 modal-viewport bg-black/80 flex items-center justify-center z-50 p-4">
       <div className="w-full max-w-4xl h-[90vh] bg-slate-800 rounded-lg shadow-2xl border border-slate-700 flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-slate-700 shrink-0">

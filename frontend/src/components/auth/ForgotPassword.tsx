@@ -36,7 +36,7 @@ export function ForgotPassword({ onClose }: ForgotPasswordProps) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 modal-viewport bg-black/70 flex items-center justify-center z-50 p-4">
       <div className="w-full max-w-md bg-slate-800 rounded-xl shadow-2xl border border-slate-700">
         {/* Header */}
         <div className="flex items-center justify-between p-6 border-b border-slate-700">

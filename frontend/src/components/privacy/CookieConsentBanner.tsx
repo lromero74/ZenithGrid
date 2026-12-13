@@ -49,7 +49,7 @@ function PreferencesModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4"
+      className="fixed inset-0 modal-viewport bg-black/60 flex items-center justify-center z-50 p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Cookie preferences"

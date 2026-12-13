@@ -103,7 +103,7 @@ function ModalShell({
   children: React.ReactNode
 }) {
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4">
+    <div className="fixed inset-0 modal-viewport z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4">
       <div
         className={[
           'mx-1 w-full max-w-lg rounded-lg border border-slate-700',

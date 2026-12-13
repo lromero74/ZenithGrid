@@ -11,7 +11,7 @@ export function SessionLimitsNotice({
   onAcknowledge,
 }: SessionLimitsNoticeProps) {
   return (
-    <div className="fixed inset-0 bg-slate-900 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 modal-viewport bg-slate-900 flex items-center justify-center z-50 p-4">
       <div className="bg-slate-800 rounded-2xl p-8 max-w-md w-full border border-slate-700 shadow-xl">
         <div className="flex items-center gap-3 mb-6">
           <Clock className="w-8 h-8 text-amber-400" />

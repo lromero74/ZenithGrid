@@ -195,7 +195,7 @@ function PortfolioChartModal({ asset, onClose }: PortfolioChartModalProps) {
   }, [asset, chartPairType, chartTimeframe])
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4" onClick={onClose}>
+    <div className="fixed inset-0 modal-viewport bg-black/50 flex items-center justify-center z-50 p-4" onClick={onClose}>
       <div className="bg-slate-800 rounded-lg w-full max-w-full sm:max-w-4xl max-h-[90vh] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
         <div className="sticky top-0 bg-slate-800 border-b border-slate-700 p-4 flex items-center justify-between z-10">
           <div>

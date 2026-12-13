@@ -769,7 +769,7 @@ function Bots() {
 
       {/* Import Bot Modal */}
       {showImportModal && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-2 sm:p-4">
+        <div className="fixed inset-0 modal-viewport bg-black/50 flex items-center justify-center z-50 p-2 sm:p-4">
           <div className="bg-slate-800 rounded-lg shadow-xl border border-slate-700 w-full max-w-2xl mx-1 sm:mx-4">
             <div className="flex items-center justify-between p-4 border-b border-slate-700">
               <h2 className="text-xl font-semibold">Import Bot</h2>

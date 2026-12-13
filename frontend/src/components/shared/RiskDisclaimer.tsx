@@ -24,7 +24,7 @@ export function RiskDisclaimer({ onAccept, onDecline, isLoading }: RiskDisclaime
   const canAccept = hasScrolledToBottom && hasCheckedBox
 
   return (
-    <div className="fixed inset-0 bg-slate-900 flex items-center justify-center z-50 p-4">
+    <div className="fixed inset-0 modal-viewport bg-slate-900 flex items-center justify-center z-50 p-4">
       <div className="w-full max-w-2xl bg-slate-800 rounded-lg shadow-2xl border border-slate-700 max-h-[90vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-slate-700 flex-shrink-0">

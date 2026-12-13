@@ -215,7 +215,7 @@ function IndicatorLogs({ botId, isOpen, onClose }: IndicatorLogsProps) {
   }
 
   return (
-    <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-1 sm:p-3 z-50">
+    <div className="fixed inset-0 modal-viewport bg-black/50 flex items-center justify-center p-1 sm:p-3 z-50">
       <div
         role="dialog"
         aria-modal="true"

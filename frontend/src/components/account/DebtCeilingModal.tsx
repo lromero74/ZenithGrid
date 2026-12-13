@@ -27,7 +27,7 @@ export function DebtCeilingModal({ debtCeilingHistory, onClose }: DebtCeilingMod
   }, [onClose])
 
   return (
-    <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4" onClick={onClose}>
+    <div className="fixed inset-0 modal-viewport bg-black/80 flex items-center justify-center z-50 p-4" onClick={onClose}>
       <div className="bg-slate-800 rounded-lg w-full max-w-2xl max-h-[90vh] overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between p-4 border-b border-slate-700">
           <div className="flex items-center space-x-2">
