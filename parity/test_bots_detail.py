@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 
 import pytest
 
+import pgcluster
 import seed
 from harness import RBAC_GAP
 
@@ -117,6 +118,62 @@ def test_list_validation_errors(pair, params):
 def test_list_other_users(pair, user_id):
     pair.call("GET", "/api/bots/", token=seed.token(user_id),
               ignore=STAT_IGNORE).assert_same()
+
+
+@pytest.fixture
+def linked_bots(pair, monkeypatch, request):
+    reset = pair.reset
+    group = "parity-linked-bots"
+    sibling_id = 1010
+    drift = request.param
+
+    def reset_with_linked_bots():
+        reset()
+        pgcluster.psql(
+            f"UPDATE trading.bots SET link_group_id = '{group}' WHERE id IN ({seed.USER_BOT}, {seed.ADMIN_BOT}); "
+            "INSERT INTO trading.bots (id, user_id, account_id, name, description, strategy_type, "
+            "strategy_config, product_id, product_ids, split_budget_across_pairs, budget_percentage, "
+            "exchange_type, market_type, check_interval_seconds, bot_rebalancer_enabled, "
+            "bot_rebalancer_target_pct, is_active, reserved_btc_balance, reserved_usd_balance, "
+            "created_at, updated_at, link_group_id) "
+            f"SELECT {sibling_id}, user_id, {seed.INACTIVE_ACCOUNT}, 'Linked sibling', description, strategy_type, "
+            "strategy_config, product_id, product_ids, split_budget_across_pairs, budget_percentage, "
+            "exchange_type, market_type, check_interval_seconds, bot_rebalancer_enabled, "
+            "bot_rebalancer_target_pct, false, 0, 25, created_at, updated_at, link_group_id "
+            f"FROM trading.bots WHERE id = {seed.USER_BOT}; "
+            "INSERT INTO trading.bot_products (bot_id, product_id) VALUES "
+            f"({seed.USER_BOT}, 'BTC-USD'), ({seed.USER_BOT}, 'ETH-USD'), "
+            f"({sibling_id}, 'ETH-USD'), ({sibling_id}, 'BTC-USD');",
+            pair.run_db,
+        )
+        if drift == "products":
+            pgcluster.psql(
+                f"UPDATE trading.bot_products SET product_id = 'SOL-USD' "
+                f"WHERE bot_id = {sibling_id} AND product_id = 'BTC-USD'",
+                pair.run_db,
+            )
+        elif drift == "chain":
+            pgcluster.psql(f"UPDATE trading.bots SET chain_id = 1 WHERE id = {sibling_id}", pair.run_db)
+
+    monkeypatch.setattr(pair, "reset", reset_with_linked_bots)
+    return group, drift is None
+
+
+@pytest.mark.covers(LIST, GET_ONE)
+@pytest.mark.parametrize("linked_bots", [None, "products", "chain"], indirect=True,
+                         ids=["in-sync", "product-drift", "chain-drift"])
+@pytest.mark.parametrize("user_id", [seed.USER_ID, seed.OTHER_ID], ids=["owner", "shadow"])
+def test_link_metadata_is_owner_scoped(pair, linked_bots, user_id):
+    group, in_sync = linked_bots
+    token = seed.token(user_id)
+    listing = pair.call("GET", "/api/bots/", token=token, params={"account_id": seed.USER_ACCOUNT}).assert_same()
+    detail = pair.call("GET", f"/api/bots/{seed.USER_BOT}", token=token).assert_same()
+    assert listing.rs.status == detail.rs.status == 200
+    assert list(_by_id(listing.rs.json)) == [seed.USER_BOT]
+    for body in (listing.rs.json[0], detail.rs.json):
+        assert body["link_group_id"] == group
+        assert body["linked_account_ids"] == [seed.USER_ACCOUNT, seed.INACTIVE_ACCOUNT]
+        assert body["in_sync"] is in_sync
 
 
 @pytest.mark.covers(LIST)

@@ -41,6 +41,10 @@ use crate::pyfmt::{no_neg_zero, py_repr_float, py_repr_num, py_str, py_truthy};
 use crate::pytime::{isoformat, opt_iso, utcnow};
 use crate::soft_block;
 
+mod link_metadata;
+
+use link_metadata::{add_bot_link_metadata, load_bot_links};
+
 pub const BOTS_WRITE: &str = "bots:write";
 pub const BOTS_DELETE: &str = "bots:delete";
 
@@ -211,6 +215,7 @@ struct BotRow {
     webhook_token: Option<String>,
     total_running_seconds: Option<f64>,
     last_started_at: Option<NaiveDateTime>,
+    link_group_id: Option<String>,
 }
 
 const BOT_COLUMNS: &str = "id, user_id, name, description, account_id, exchange_type, \
@@ -219,7 +224,7 @@ const BOT_COLUMNS: &str = "id, user_id, name, description, account_id, exchange_
      reserved_usd_balance, budget_percentage, created_at, updated_at, last_signal_check, \
      bot_rebalancer_enabled, bot_rebalancer_target_pct, reserved_usd_for_longs, \
      reserved_btc_for_shorts, soft_ceiling_effective_max, soft_ceiling_dynamic_max, webhook_token, \
-     total_running_seconds, last_started_at";
+     total_running_seconds, last_started_at, link_group_id";
 
 /// Integer ids bind to int4 columns: out-of-range values make asyncpg raise,
 /// surfacing as Python's unhandled 500 — mirror that instead of 404.
@@ -463,6 +468,9 @@ fn bot_response(
         "webhook_token": if reveal_secret { row.webhook_token.clone().map(Value::String).unwrap_or(Value::Null) } else { Value::Null },
         "webhook_configured": configured,
         "check_interval_seconds": row.check_interval_seconds,
+        "link_group_id": row.link_group_id,
+        "linked_account_ids": [],
+        "in_sync": null,
     }))
 }
 
@@ -1319,6 +1327,7 @@ async fn list_bots(
         q = q.bind(aid);
     }
     let bots = q.fetch_all(&state.db).await?;
+    let links = load_bot_links(&state.db, &bots).await?;
 
     let bot_account_ids: Vec<i32> = {
         let mut ids: Vec<i32> = bots.iter().filter_map(|b| b.account_id).collect();
@@ -1351,9 +1360,8 @@ async fn list_bots(
         for bot in &bots {
             let (open, total) = counts_map.get(&bot.id).copied().unwrap_or((0, 0));
             let junction = bot_junction_pairs(&state, bot.id).await?;
-            out.push(bot_response(
-                bot, &junction, open, total, 0, 0, false, None,
-            )?);
+            let response = bot_response(bot, &junction, open, total, 0, 0, false, None)?;
+            out.push(add_bot_link_metadata(response, bot, &links));
         }
         return Ok(Json(Value::Array(out)));
     }
@@ -1431,7 +1439,7 @@ async fn list_bots(
             },
         };
         let budget = calculate_budget_utilization(bot, &quote, &open, &prices, aggregate)?;
-        out.push(bot_response(
+        let response = bot_response(
             bot,
             &junction,
             open.len() as i64,
@@ -1440,7 +1448,8 @@ async fn list_bots(
             stats.closed_today_count,
             false,
             Some((&stats, &budget)),
-        )?);
+        )?;
+        out.push(add_bot_link_metadata(response, bot, &links));
     }
     Ok(Json(Value::Array(out)))
 }
@@ -1466,9 +1475,9 @@ async fn get_bot(
     .fetch_one(&state.db)
     .await?;
     let junction = bot_junction_pairs(&state, bot.id).await?;
-    Ok(Json(bot_response(
-        &bot, &junction, counts.1, counts.0, 0, 0, false, None,
-    )?))
+    let response = bot_response(&bot, &junction, counts.1, counts.0, 0, 0, false, None)?;
+    let links = load_bot_links(&state.db, std::slice::from_ref(&bot)).await?;
+    Ok(Json(add_bot_link_metadata(response, &bot, &links)))
 }
 
 /// Shared bidirectional-budget prefix: the long/short sum guard, then the
@@ -4879,7 +4888,19 @@ mod junction_order_tests {
             webhook_token: None,
             total_running_seconds: None,
             last_started_at: None,
+            link_group_id: None,
         }
+    }
+
+    #[test]
+    fn ownerless_link_reports_only_authorized_account() {
+        let mut bot = bot_row(None, None);
+        bot.account_id = Some(10);
+        bot.link_group_id = Some("legacy-group".into());
+        let links = HashMap::from([((9, "legacy-group".into()), (vec![20], false))]);
+        let response = add_bot_link_metadata(json!({"linked_account_ids": []}), &bot, &links);
+        assert_eq!(response["linked_account_ids"], json!([10]));
+        assert_eq!(response["in_sync"], json!(true));
     }
 
     #[test]
