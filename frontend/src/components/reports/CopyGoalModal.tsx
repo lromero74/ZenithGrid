@@ -91,7 +91,7 @@ export function CopyGoalModal({
           <div
             role="group"
             aria-label="Copy or link mode"
-            className="grid grid-cols-2 gap-1 p-1 bg-slate-900/60 border border-slate-700 rounded-lg"
+            className="grid grid-cols-1 sm:grid-cols-2 gap-1 p-1 bg-slate-900/60 border border-slate-700 rounded-lg"
           >
             <button
               type="button"

@@ -5,7 +5,7 @@
 
 import { useState } from 'react'
 import { Plus, X, Parentheses, CircleSlash } from 'lucide-react'
-import { RISK_PRESETS } from './advancedConditionHelpers'
+import { RISK_PRESETS, STRENGTH_LEVELS } from './advancedConditionHelpers'
 
 // Condition types for indicator-based strategies
 export type ConditionType =
@@ -126,22 +126,6 @@ const OPERATORS: Record<Operator, string> = {
   equal: '=',
   increasing: 'Increasing',
   decreasing: 'Decreasing',
-}
-
-// Strength presets for increasing/decreasing operators (min % change)
-const STRENGTH_LEVELS: Record<string, { label: string; value: number }> = {
-  any: { label: 'Any', value: 0 },
-  mild: { label: 'Mild+ (>1%)', value: 1 },
-  medium: { label: 'Medium+ (>2%)', value: 2 },
-  strong: { label: 'Strong+ (>5%)', value: 5 },
-  very_strong: { label: 'Very Strong (>10%)', value: 10 },
-}
-
-// Dropdown label for a strength value (min % change). Falls back to the raw
-// number when no preset matches so compact labels never mislead.
-export function strengthLabelFor(value: number): string {
-  const hit = Object.values(STRENGTH_LEVELS).find(level => level.value === value)
-  return hit ? hit.label : String(value)
 }
 
 // Indicators that support increasing/decreasing

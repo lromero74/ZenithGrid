@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { describeCondition } from './DCASafetyOrderRows'
+import { describeCondition } from './advancedConditionHelpers'
 import type { Condition } from './AdvancedConditionBuilder'
 
 function cond(overrides: Partial<Condition>): Condition {
