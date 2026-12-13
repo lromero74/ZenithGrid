@@ -38,7 +38,7 @@ from app.market_stream.candle_history_store import (  # noqa: E402
     DEFAULT_HISTORY_EXCHANGE,
     _to_row,
 )
-from app.models.trading import StreamCandleHistory  # noqa: E402
+from app.models.trading_activity import StreamCandleHistory  # noqa: E402
 from reconcile_stream_history import (  # noqa: E402
     iter_validated_history_payloads,
     validate_archive,

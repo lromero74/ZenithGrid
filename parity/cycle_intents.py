@@ -66,7 +66,7 @@ def _position(row: Optional[dict]):
         return None
     from types import SimpleNamespace
 
-    from app.models.trading import Position
+    from app.models.trading_activity import Position
 
     fields: Dict[str, Any] = dict(row)
     for key in ("opened_at", "closed_at", "last_signal_check"):
