@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 
+## [rust-0.9.80] - 2026-12-13
+
+### Changed
+- Unlinking a bot, report goal or report schedule from its linked group is now served by the Rust backend, with the same results as before.
+
+### Fixed
+- Unlinking only ever detaches rows that belong to the same owner. A lone leftover row owned by someone else is no longer detached, and rows of another owner no longer count as part of your group. Both backends behave the same way.
+- Linked-setting comparisons treat an on switch and the number 1 as the same value, like the Python backend.
+
 ## [rust-0.9.79] - 2026-12-13
 
 ### Changed
