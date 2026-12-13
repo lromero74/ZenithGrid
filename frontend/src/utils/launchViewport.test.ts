@@ -1,11 +1,15 @@
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { prepareLaunchViewport, viewportSummary } from './launchViewport'
 
 const viewport = document.createElement('meta')
 viewport.name = 'viewport'
 const original = 'width=device-width, initial-scale=1.0, viewport-fit=cover'
 
+beforeEach(() => { vi.useFakeTimers() })
+
 afterEach(() => {
+  vi.runAllTimers()
+  vi.useRealTimers()
   viewport.remove()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -55,4 +59,25 @@ test('About preserves launch geometry after the visible area recovers', () => {
   prepareLaunchViewport()
   vi.stubGlobal('innerHeight', 430)
   expect(viewportSummary()).toContain('launch 932×371 · layout retry · now 932×430')
+})
+
+test.each([true, false])('portrait launch switches to short landscape during startup %s', early => {
+  vi.stubGlobal('navigator', { standalone: true })
+  vi.stubGlobal('screen', { width: 430, height: 932 })
+  vi.stubGlobal('innerWidth', 430)
+  vi.stubGlobal('innerHeight', 873)
+  viewport.content = original
+  document.head.append(viewport)
+  const change = vi.spyOn(viewport, 'content', 'set')
+  prepareLaunchViewport()
+  vi.advanceTimersByTime(early ? 300 : 10000)
+  vi.stubGlobal('innerWidth', 932)
+  vi.stubGlobal('innerHeight', 371)
+  window.dispatchEvent(new Event('resize'))
+  window.dispatchEvent(new Event('resize'))
+  vi.runAllTimers()
+  expect(change).toHaveBeenCalledTimes(early ? 2 : 0)
+  expect(viewport.content).toBe(original)
+  expect(viewportSummary()).toContain('launch 430×873')
+  expect(viewportSummary().includes('layout retry')).toBe(early)
 })

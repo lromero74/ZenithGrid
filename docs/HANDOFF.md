@@ -1,10 +1,11 @@
 # v5 worktree handoff
 
 Local branch `feature/v5` explores improvements from the v4 trunk. See the worktree's
-ignored PURPOSE.md for measurements and test evidence. Frontend RC5 (586ec23fa) is live.
-RC3 and RC4 still showed the gap on cold iPhone landscape launches. RC5 retries the
-viewport layout if the app opens short. Tap the version to compare launch and current
-dimensions in About before rotation. Physical confirmation is pending.
+ignored PURPOSE.md for measurements and test evidence. Frontend RC6 (d5b9c8516) is live.
+On RC5 the iPhone reported 430×873 before switching to 932×371 with both offsets
+zero. RC6 watches the initial eight seconds for that transition and retries once.
+Check the launch and current dimensions under About before rotation. Native
+iPhone recovery is still unconfirmed.
 Installer builds need Windows CI.
 The dependency ports include #48 through #54. SQLx still resolves rsa via optional MySQL in
 the lockfile. It was absent from the selected PostgreSQL build on macOS and Linux. The v3.70.22 backend and database remain in place. Verify the frontend tag and SHA in /build-info.json independently of backend health.

@@ -5,21 +5,34 @@ let launch = ''
 export function prepareLaunchViewport() {
   if (!(navigator as Navigator & { standalone?: boolean }).standalone) return
   const shortEdge = Math.min(screen.width, screen.height)
-  const missing = shortEdge - innerHeight
   launch = `Screen ${screen.width}×${screen.height} · launch ${innerWidth}×${innerHeight}`
-  if (innerWidth <= innerHeight || shortEdge > 500 || missing < 1 || missing > 100) return
-
-  // WebKit can reserve the portrait status bar outside the landscape page.
-  // Ask for a new layout before React mounts, preserving the original scale.
+  if (shortEdge > 500) return
   const viewport = document.querySelector<HTMLMetaElement>('meta[name="viewport"]')
   if (!viewport?.content.includes('viewport-fit=cover')) return
   const original = viewport.content
-  viewport.content = original.replace('viewport-fit=cover', 'viewport-fit=contain')
-  // Separate the writes by a rendered frame so WebKit cannot coalesce them.
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => { viewport.content = original })
-  })
-  launch += ' · layout retry'
+
+  // iOS can report portrait at bootstrap even when the phone is horizontal.
+  // Only watch startup. Stop before changing viewport-fit to avoid resize loops.
+  const stopWatchingLaunch = () => {
+    window.removeEventListener('resize', retryShortLandscape)
+    window.visualViewport?.removeEventListener('resize', retryShortLandscape)
+    window.clearTimeout(timeout)
+  }
+  const retryShortLandscape = () => {
+    const missing = shortEdge - innerHeight
+    if (innerWidth <= innerHeight || missing < 1 || missing > 100) return
+    stopWatchingLaunch()
+    launch += ' · layout retry'
+    viewport.content = original.replace('viewport-fit=cover', 'viewport-fit=contain')
+    // Separate the writes by a rendered frame so WebKit cannot coalesce them.
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => { viewport.content = original })
+    })
+  }
+  const timeout = window.setTimeout(stopWatchingLaunch, 8000)
+  window.addEventListener('resize', retryShortLandscape)
+  window.visualViewport?.addEventListener('resize', retryShortLandscape)
+  retryShortLandscape()
 }
 
 export function viewportSummary() {
