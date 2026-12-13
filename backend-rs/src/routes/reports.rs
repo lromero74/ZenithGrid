@@ -43,6 +43,12 @@ use crate::params::i32col;
 use crate::pyfmt::py_round;
 use crate::pytime::{isoformat, local_today, opt_iso, utcnow};
 
+mod goal_links;
+mod schedule_links;
+
+use goal_links::load_goal_links;
+use schedule_links::load_schedule_links;
+
 pub const REPORTS_WRITE: &str = "reports:write";
 pub const REPORTS_DELETE: &str = "reports:delete";
 
@@ -105,6 +111,9 @@ struct GoalRow {
     target_balance_value: Option<f64>,
     target_profit_value: Option<f64>,
     income_period: Option<String>,
+    /// Needed for the drift compare only (`GOAL_SYNC_FIELDS`); never
+    /// serialized (Python `_goal_to_dict` omits it too).
+    lookback_days: Option<i32>,
     expense_period: Option<String>,
     tax_withholding_pct: Option<f64>,
     expense_sort_mode: Option<String>,
@@ -117,13 +126,14 @@ struct GoalRow {
     chart_horizon: Option<String>,
     show_minimap: Option<bool>,
     minimap_threshold_days: Option<i32>,
+    link_group_id: Option<String>,
 }
 
 const GOAL_COLUMNS: &str = "id, user_id, account_id, name, target_type, \
     target_currency, target_value, target_balance_value, target_profit_value, \
-    income_period, expense_period, tax_withholding_pct, expense_sort_mode, \
+    income_period, lookback_days, expense_period, tax_withholding_pct, expense_sort_mode, \
     time_horizon_months, start_date, target_date, is_active, achieved_at, \
-    created_at, chart_horizon, show_minimap, minimap_threshold_days";
+    created_at, chart_horizon, show_minimap, minimap_threshold_days, link_group_id";
 
 #[derive(sqlx::FromRow, Clone)]
 struct ExpenseRow {
@@ -151,6 +161,9 @@ struct ExpenseRow {
     savings_recurrence_months: Option<i32>,
     assumed_growth_rate_pct: Option<f64>,
     savings_current_balance: f64,
+    /// Needed for the drift compare only (grouped vs local items); never
+    /// serialized (Python `_expense_item_to_dict` omits it too).
+    link_group_id: Option<String>,
 }
 
 const EXPENSE_COLUMNS: &str = "id, goal_id, category, name, amount, \
@@ -158,7 +171,16 @@ const EXPENSE_COLUMNS: &str = "id, goal_id, category, name, amount, \
     amount_mode, percent_of_income, percent_basis, is_active, sort_order, \
     created_at, item_type, savings_target_amount, savings_target_date, \
     savings_is_recurring, savings_recurrence_months, assumed_growth_rate_pct, \
-    savings_current_balance";
+    savings_current_balance, link_group_id";
+
+struct ReportLinkMetadata {
+    account_ids: Vec<i32>,
+    has_drift: bool,
+}
+
+fn group_key(group: Option<&str>) -> Option<&str> {
+    group.filter(|id| !id.is_empty())
+}
 
 #[derive(sqlx::FromRow, Clone)]
 struct ScheduleRow {
@@ -178,6 +200,7 @@ struct ScheduleRow {
     is_enabled: Option<bool>,
     recipients: Option<Value>,
     ai_provider: Option<String>,
+    ai_provider_fallback: Option<bool>,
     generate_ai_summary: Option<bool>,
     last_run_at: Option<NaiveDateTime>,
     next_run_at: Option<NaiveDateTime>,
@@ -187,14 +210,15 @@ struct ScheduleRow {
     show_minimap: Option<bool>,
     retention_count: Option<i32>,
     retention_days: Option<i32>,
+    link_group_id: Option<String>,
 }
 
 const SCHEDULE_COLUMNS: &str = "id, user_id, account_id, name, periodicity, \
     schedule_type, schedule_days, quarter_start_month, period_window, \
     lookback_value, lookback_unit, force_standard_days, show_expense_lookahead, \
-    is_enabled, recipients, ai_provider, generate_ai_summary, last_run_at, \
+    is_enabled, recipients, ai_provider, ai_provider_fallback, generate_ai_summary, last_run_at, \
     next_run_at, created_at, chart_horizon, chart_lookahead_multiplier, \
-    show_minimap, retention_count, retention_days";
+    show_minimap, retention_count, retention_days, link_group_id";
 
 #[derive(sqlx::FromRow, Clone)]
 struct ReportRow {
@@ -309,7 +333,11 @@ fn goal_expense_stats(
     Ok((count, savings, recomputed))
 }
 
-fn goal_to_dict(g: &GoalRow, items: Option<&[ExpenseRow]>) -> Result<Value, ApiError> {
+fn goal_to_dict(
+    g: &GoalRow,
+    items: Option<&[ExpenseRow]>,
+    links: Option<&ReportLinkMetadata>,
+) -> Result<Value, ApiError> {
     let mut target_value = g.target_value;
     let (expense_item_count, savings_target_count) = match (g.target_type.as_str(), items) {
         ("expenses", Some(all)) => {
@@ -344,6 +372,9 @@ fn goal_to_dict(g: &GoalRow, items: Option<&[ExpenseRow]>) -> Result<Value, ApiE
         "chart_horizon": g.chart_horizon.clone().unwrap_or_else(|| "auto".to_string()),
         "show_minimap": g.show_minimap.unwrap_or(true),
         "minimap_threshold_days": g.minimap_threshold_days.unwrap_or(90),
+        "link_group_id": g.link_group_id,
+        "linked_account_ids": links.map_or(&[][..], |m| m.account_ids.as_slice()),
+        "in_sync": links.is_none_or(|m| !m.has_drift),
         "expense_item_count": expense_item_count,
         "savings_target_count": savings_target_count,
     }))
@@ -371,7 +402,11 @@ fn normalize_recipient(item: &Value) -> Value {
     }
 }
 
-fn schedule_to_dict(s: &ScheduleRow, goal_ids: Vec<i32>) -> Value {
+fn schedule_to_dict(
+    s: &ScheduleRow,
+    goal_ids: Vec<i32>,
+    links: Option<&ReportLinkMetadata>,
+) -> Value {
     // Python: stored recipients may be legacy plain strings or old objects;
     // a dict WITHOUT "email" falls to str(item) — for a dict that is its
     // debug-ish str(). serde has no Python-str(); reproduce: JSON rendering.
@@ -394,6 +429,7 @@ fn schedule_to_dict(s: &ScheduleRow, goal_ids: Vec<i32>) -> Value {
         "is_enabled": s.is_enabled,
         "recipients": recipients,
         "ai_provider": s.ai_provider,
+        "ai_provider_fallback": s.ai_provider_fallback.unwrap_or(false),
         "generate_ai_summary": s.generate_ai_summary.unwrap_or(true),
         "show_expense_lookahead": s.show_expense_lookahead.unwrap_or(true),
         "chart_horizon": s.chart_horizon.clone().unwrap_or_else(|| "auto".to_string()),
@@ -405,6 +441,9 @@ fn schedule_to_dict(s: &ScheduleRow, goal_ids: Vec<i32>) -> Value {
         "created_at": opt_iso(&s.created_at),
         "retention_count": s.retention_count,
         "retention_days": s.retention_days,
+        "link_group_id": s.link_group_id,
+        "linked_account_ids": links.map_or(&[][..], |m| m.account_ids.as_slice()),
+        "in_sync": links.is_none_or(|m| !m.has_drift),
     })
 }
 
@@ -2961,7 +3000,7 @@ const AI_PROVIDER_OPTIONS: [(&str, &str, &str); 5] = [
     ("openai", "OpenAI (GPT)", "openai"),
     ("gemini", "Google Gemini", "gemini"),
     ("grok", "xAI (Grok)", "grok"),
-    ("groq", "Groq (Llama 3.3 70B)", "groq"),
+    ("groq", "Groq (gpt-oss 120B)", "groq"),
 ];
 
 /// GET /api/reports/ai-providers
@@ -3046,9 +3085,14 @@ async fn list_goals(
         .map(|g| g.id)
         .collect();
     let items = items_for_goals(&state.db, &exp_ids).await?;
+    let links = load_goal_links(&state.db, uid, &goals, &items).await?;
     let mut out = Vec::with_capacity(goals.len());
     for g in &goals {
-        out.push(goal_to_dict(g, items.get(&g.id).map(Vec::as_slice))?);
+        out.push(goal_to_dict(
+            g,
+            items.get(&g.id).map(Vec::as_slice),
+            links.get(&g.id),
+        )?);
     }
     Ok(Json(Value::Array(out)))
 }
@@ -3342,7 +3386,7 @@ async fn create_goal(
     .bind(minimap_threshold_days)
     .fetch_one(&state.db)
     .await?;
-    Ok(Json(goal_to_dict(&row, None)?))
+    Ok(Json(goal_to_dict(&row, None, None)?))
 }
 
 /// An update field: `present` mirrors `key in update_data` (pydantic
@@ -3726,7 +3770,14 @@ async fn update_goal(
     .bind(goal.id)
     .fetch_one(&state.db)
     .await?;
-    Ok(Json(goal_to_dict(&row, None)?))
+    let links = load_goal_links(
+        &state.db,
+        row.user_id,
+        std::slice::from_ref(&row),
+        &HashMap::new(),
+    )
+    .await?;
+    Ok(Json(goal_to_dict(&row, None, links.get(&row.id))?))
 }
 
 /// DELETE /api/reports/goals/{goal_id}
@@ -3744,7 +3795,9 @@ async fn delete_goal(
         .bind(goal.id)
         .execute(&state.db)
         .await?;
-    Ok(Json(json!({"detail": "Goal deleted"})))
+    Ok(Json(
+        json!({"detail": "Goal deleted", "deleted_linked_ids": []}),
+    ))
 }
 
 /// GET /api/reports/schedules
@@ -3772,11 +3825,13 @@ async fn list_schedules(
     .bind(aid32)
     .fetch_all(&state.db)
     .await?;
+    let links = load_schedule_links(&state.db, uid, &rows).await?;
     let mut out = Vec::with_capacity(rows.len());
     for s in &rows {
         out.push(schedule_to_dict(
             s,
             schedule_goal_ids(&state.db, s.id).await?,
+            links.get(&s.id),
         ));
     }
     Ok(Json(Value::Array(out)))
@@ -3843,6 +3898,7 @@ async fn create_schedule(
                 None,
                 Some((PAT_AI_PROVIDER, is_ai_provider)),
             );
+            let ai_provider_fallback = v_reqdef_bool(&mut errors, o, "ai_provider_fallback", false);
             let generate_ai_summary = v_reqdef_bool(&mut errors, o, "generate_ai_summary", true);
             let goal_ids = v_def_list_int(&mut errors, o, "goal_ids", None, None);
             let is_enabled = v_reqdef_bool(&mut errors, o, "is_enabled", true);
@@ -3881,6 +3937,7 @@ async fn create_schedule(
                 account_id.expect("validated"),
                 recipients.expect("validated"),
                 ai_provider.expect("validated"),
+                ai_provider_fallback.expect("validated"),
                 generate_ai_summary.expect("validated"),
                 goal_ids.expect("validated"),
                 is_enabled.expect("validated"),
@@ -3907,6 +3964,7 @@ async fn create_schedule(
         account_id,
         recipients,
         ai_provider,
+        ai_provider_fallback,
         generate_ai_summary,
         goal_ids,
         is_enabled,
@@ -4004,9 +4062,9 @@ async fn create_schedule(
          lookback_unit, force_standard_days, is_enabled, show_expense_lookahead, \
          chart_horizon, chart_lookahead_multiplier, show_minimap, retention_count, \
          retention_days, recipients, ai_provider, generate_ai_summary, next_run_at, \
-         created_at, updated_at) \
+         created_at, updated_at, ai_provider_fallback) \
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, \
-         $17, $18, $19, $20, $21, $22, $23, $23) RETURNING {SCHEDULE_COLUMNS}"
+         $17, $18, $19, $20, $21, $22, $23, $23, $24) RETURNING {SCHEDULE_COLUMNS}"
     ))
     .bind(write_uid)
     .bind(aid32)
@@ -4031,6 +4089,7 @@ async fn create_schedule(
     .bind(generate_ai_summary)
     .bind(next_run)
     .bind(now)
+    .bind(ai_provider_fallback)
     .fetch_one(&mut *tx)
     .await?;
     let gid32: Vec<i32> = goal_ids
@@ -4047,7 +4106,7 @@ async fn create_schedule(
         .await?;
     }
     tx.commit().await?;
-    Ok(Json(schedule_to_dict(&row, gid32)))
+    Ok(Json(schedule_to_dict(&row, gid32, None)))
 }
 
 /// PUT /api/reports/schedules/{schedule_id}
@@ -4111,6 +4170,7 @@ async fn update_schedule(
                 None,
                 Some((PAT_AI_PROVIDER, is_ai_provider)),
             );
+            let ai_provider_fallback = upd_bool(&mut errors, o, "ai_provider_fallback");
             let generate_ai_summary = upd_bool(&mut errors, o, "generate_ai_summary");
             let goal_ids = upd_list_int(&mut errors, o, "goal_ids", None, None);
             let is_enabled = upd_bool(&mut errors, o, "is_enabled");
@@ -4146,6 +4206,7 @@ async fn update_schedule(
                 account_id.expect("validated"),
                 recipients.expect("validated"),
                 ai_provider.expect("validated"),
+                ai_provider_fallback.expect("validated"),
                 generate_ai_summary.expect("validated"),
                 goal_ids.expect("validated"),
                 is_enabled.expect("validated"),
@@ -4171,6 +4232,7 @@ async fn update_schedule(
         account_id,
         recipients,
         ai_provider,
+        ai_provider_fallback,
         generate_ai_summary,
         goal_ids,
         is_enabled,
@@ -4333,7 +4395,8 @@ async fn update_schedule(
          generate_ai_summary = $13, is_enabled = $14, show_expense_lookahead = $15, \
          chart_horizon = $16, chart_lookahead_multiplier = $17, show_minimap = $18, \
          retention_count = $19, retention_days = $20, next_run_at = $21, \
-         updated_at = $22 WHERE id = $23 RETURNING {SCHEDULE_COLUMNS}"
+         updated_at = $22, ai_provider_fallback = CASE WHEN $23 THEN $24 ELSE ai_provider_fallback END \
+         WHERE id = $25 RETURNING {SCHEDULE_COLUMNS}"
     ))
     .bind(&schedule.name)
     .bind(&schedule.schedule_type)
@@ -4357,6 +4420,8 @@ async fn update_schedule(
     .bind(schedule.retention_days)
     .bind(schedule.next_run_at)
     .bind(now)
+    .bind(ai_provider_fallback.present)
+    .bind(ai_provider_fallback.value)
     .bind(schedule.id)
     .fetch_one(&mut *tx)
     .await?;
@@ -4380,7 +4445,12 @@ async fn update_schedule(
         }
     }
     tx.commit().await?;
-    Ok(Json(schedule_to_dict(&row, out_goal_ids)))
+    let links = load_schedule_links(&state.db, row.user_id, std::slice::from_ref(&row)).await?;
+    Ok(Json(schedule_to_dict(
+        &row,
+        out_goal_ids,
+        links.get(&row.id),
+    )))
 }
 
 /// DELETE /api/reports/schedules/{schedule_id}
@@ -4399,7 +4469,9 @@ async fn delete_schedule(
         .bind(schedule.id)
         .execute(&state.db)
         .await?;
-    Ok(Json(json!({"detail": "Schedule deleted"})))
+    Ok(Json(
+        json!({"detail": "Schedule deleted", "deleted_linked_ids": []}),
+    ))
 }
 
 /// GET /api/reports/history

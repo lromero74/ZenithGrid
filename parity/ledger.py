@@ -283,13 +283,11 @@ PYTHON_ROUTED = {
     "POST /api/positions/{position_id}/limit-close",
     "POST /api/positions/{position_id}/resize-budget",
     "POST /api/positions/{position_id}/update-limit-close",
-    # v3.67.2 linked-entity responses: these read/write routes now return
-    # link_group_id / linked_account_ids / in_sync (plus deleted_linked_ids
-    # on goal/schedule delete) which the Rust port does not emit yet, so the
-    # strangler would serve a stale shape — the exact failure that hid the
-    # linked-goal badge in production (the GET list routes are shadowed by
-    # the GET /api/reports/{report_id} catch-all). Unpin when Rust returns
-    # the link fields + drift flags and parity re-verifies these routes.
+    # v3.67.2 added link_group_id, linked_account_ids, and in_sync to
+    # linked-entity responses, plus deleted_linked_ids on goal/schedule
+    # deletes. Serving the older shape previously hid the linked-goal badge.
+    # Rust goal and schedule responses now include link metadata. The report
+    # pins stay in place while linked writes still need implementations.
     "GET /api/bots/",
     "POST /api/bots/",
     "GET /api/bots/{bot_id}",

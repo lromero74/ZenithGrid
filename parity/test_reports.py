@@ -17,6 +17,7 @@ this file; nothing after it inserts into reporting.reports.
 
 import pytest
 
+import pgcluster
 import seed
 
 USER = seed.USER_ID  # reports:read only — writes are 403
@@ -78,6 +79,64 @@ def test_ai_providers_unauth(pair):
 def test_list_goals(pair):
     """User 2 sees goals 4, 2, 1 (created_at DESC); goal 2's target recomputes."""
     get(pair, USER, "/api/reports/goals").assert_same()
+
+
+@pytest.fixture
+def linked_goals(pair, monkeypatch, request):
+    reset = pair.reset
+    sibling_rent = getattr(request, "param", 30)
+
+    def reset_with_linked_goals():
+        reset()
+        pgcluster.psql(
+            "INSERT INTO reporting.report_goals (id, user_id, account_id, name, target_type, "
+            "target_currency, target_value, time_horizon_months, start_date, target_date, "
+            "created_at, is_active, expense_period, link_group_id) VALUES "
+            f"(201, {ADMIN}, {seed.ADMIN_ACCOUNT}, 'Linked budget', 'expenses', 'USD', 30, 12, "
+            "'2026-09-01', '2027-09-01', '2026-09-01', true, 'monthly', 'budget-group'), "
+            f"(202, {ADMIN}, {seed.PROP_ACCOUNT}, 'Linked budget', 'expenses', 'USD', 99, 12, "
+            "'2026-09-01', '2027-09-01', '2026-09-02', true, 'monthly', 'budget-group'), "
+            f"(203, {USER}, {seed.USER_ACCOUNT}, 'Unrelated budget', 'expenses', 'USD', 50, 12, "
+            "'2026-09-01', '2027-09-01', '2026-09-03', true, 'monthly', 'budget-group'); "
+            "INSERT INTO reporting.expense_items (id, goal_id, user_id, category, name, amount, "
+            "frequency, is_active, savings_current_balance, link_group_id) VALUES "
+            f"(201, 201, {ADMIN}, 'Housing', 'Rent', 30, 'monthly', true, 0, 'rent-group'), "
+            f"(202, 202, {ADMIN}, 'Housing', 'Rent', {sibling_rent}, 'monthly', true, 14, 'rent-group')",
+            pair.run_db,
+        )
+
+    monkeypatch.setattr(pair, "reset", reset_with_linked_goals)
+    return sibling_rent == 30
+
+
+@pytest.mark.covers("GET /api/reports/goals")
+@pytest.mark.parametrize("linked_goals", [30, 31], indirect=True, ids=["in-sync", "expense-drift"])
+def test_list_goals_link_metadata_is_owner_scoped(pair, linked_goals):
+    result = get(pair, ADMIN, "/api/reports/goals", params={"account_id": seed.ADMIN_ACCOUNT}).assert_same()
+    goals = {goal["id"]: goal for goal in result.rs.json}
+    assert set(goals) == {3, 5, 201}
+    assert goals[3]["link_group_id"] is None
+    assert goals[3]["linked_account_ids"] == []
+    assert goals[3]["in_sync"] is True
+    assert goals[201]["link_group_id"] == "budget-group"
+    assert goals[201]["linked_account_ids"] == [seed.ADMIN_ACCOUNT, seed.PROP_ACCOUNT]
+    assert goals[201]["in_sync"] is linked_goals
+    assert goals[201]["target_value"] == 30
+
+
+@pytest.mark.covers("PUT /api/reports/goals/{goal_id}")
+def test_update_goal_reports_drift_without_mutating_linked_sibling(pair, linked_goals):
+    result = put(
+        pair, ADMIN, "/api/reports/goals/201", {"name": "Renamed budget"},
+        tables=("reporting.report_goals", "reporting.expense_items"),
+        ignore_columns=["reporting.report_goals.updated_at"],
+    ).assert_same()
+    assert result.rs.json["link_group_id"] == "budget-group"
+    assert result.rs.json["linked_account_ids"] == [seed.ADMIN_ACCOUNT, seed.PROP_ACCOUNT]
+    assert result.rs.json["in_sync"] is False
+    goals = {goal["id"]: goal for goal in result.rs_db["reporting.report_goals"]}
+    assert goals[202]["name"] == "Linked budget"
+    assert goals[203]["name"] == "Unrelated budget"
 
 
 @pytest.mark.covers("GET /api/reports/goals")
@@ -356,6 +415,44 @@ def test_delete_goal_viewer_forbidden(pair):
     delete(pair, OTHER, "/api/reports/goals/1").assert_same()
 
 
+@pytest.fixture
+def linked_schedules(pair, linked_goals, monkeypatch, request):
+    reset = pair.reset
+    sibling_goal = getattr(request, "param", 202)
+
+    def reset_with_linked_schedules():
+        reset()
+        pgcluster.psql(
+            "INSERT INTO reporting.report_schedules (id, user_id, account_id, name, periodicity, "
+            "created_at, last_run_at, ai_provider_fallback, link_group_id) VALUES "
+            f"(201, {ADMIN}, {seed.ADMIN_ACCOUNT}, 'Linked schedule', 'daily', "
+            "'2026-09-02', NULL, true, 'schedule-group'), "
+            f"(202, {ADMIN}, {seed.PROP_ACCOUNT}, 'Linked schedule', 'daily', "
+            "'2026-09-03', '2026-09-04', true, 'schedule-group'), "
+            f"(203, {USER}, {seed.USER_ACCOUNT}, 'Unrelated schedule', 'weekly', "
+            "'2026-09-04', NULL, false, 'schedule-group'); "
+            "INSERT INTO reporting.report_schedule_goals (schedule_id, goal_id) VALUES "
+            f"(201, 201), (202, {sibling_goal}), (203, 2)",
+            pair.run_db,
+        )
+
+    monkeypatch.setattr(pair, "reset", reset_with_linked_schedules)
+    return sibling_goal == 202
+
+
+@pytest.mark.covers("GET /api/reports/schedules")
+@pytest.mark.parametrize("linked_schedules", [202, 3], indirect=True, ids=["matching-goals", "goal-drift"])
+def test_list_schedules_linked_goal_drift_is_owner_scoped(pair, linked_schedules):
+    result = get(pair, ADMIN, "/api/reports/schedules", params={"account_id": seed.ADMIN_ACCOUNT}).assert_same()
+    schedules = {schedule["id"]: schedule for schedule in result.rs.json}
+    assert set(schedules) == {2, 201}
+    assert schedules[201]["link_group_id"] == "schedule-group"
+    assert schedules[201]["linked_account_ids"] == [seed.ADMIN_ACCOUNT, seed.PROP_ACCOUNT]
+    assert schedules[201]["in_sync"] is linked_schedules
+    assert schedules[201]["goal_ids"] == [201]
+    assert schedules[201]["ai_provider_fallback"] is True
+
+
 @pytest.mark.covers("GET /api/reports/schedules")
 def test_list_schedules(pair):
     get(pair, USER, "/api/reports/schedules").assert_same()
@@ -385,6 +482,7 @@ def test_create_schedule_weekly(pair):
             "goal_ids": [3],
             "recipients": [{"email": "boss@parity.test"}],
             "ai_provider": "openai",
+            "ai_provider_fallback": True,
         },
         ignore=["created_at", "updated_at", "next_run_at"],
         tables=("reporting.report_schedules", "reporting.report_schedule_goals"),
@@ -471,7 +569,7 @@ def test_create_schedule_viewer_bad_body(pair):
 def test_update_schedule_rename(pair):
     put(
         pair, ADMIN, "/api/reports/schedules/2",
-        {"name": "Monthly renamed", "is_enabled": False},
+        {"name": "Monthly renamed", "is_enabled": False, "ai_provider_fallback": True},
         ignore=["updated_at"],
         tables=("reporting.report_schedules",),
         ignore_columns=["reporting.report_schedules.updated_at"],

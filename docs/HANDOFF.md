@@ -24,3 +24,19 @@ that preserves trader capacity. Verify per-page permits under simultaneous warmu
 reads, coalesce identical cache misses, and cover native gap fill, synthetic intervals,
 response shape and errors with route parity tests. Keep the route ledger unchanged until then.
 The ledger at the branch base counts 312 verified routes and 93 portable routes left.
+
+## Linked report responses
+
+Rust goal list, plain create, and update responses include the link group,
+same-owner linked account IDs, and whether linked definitions and expense
+items match. Account-filtered lists keep their account's expense totals.
+Schedules report the same link metadata and compare their goal links and
+recipients while ignoring run timestamps. Schedule writes persist the AI
+provider fallback preference. Single goal and schedule deletes return an empty
+`deleted_linked_ids` list.
+
+The linked report routes stay pinned to Python. Goal creation with
+`link_account_ids`, linked deletion, and standalone link and sync actions
+still need Rust implementations. Before porting linked deletion, address the
+Python singleton cleanup for goals and schedules. It looks up group IDs
+without filtering by owner, so a collision can clear another owner's link.
