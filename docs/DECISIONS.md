@@ -44,6 +44,23 @@ have no caller in the frontend or scripts and are retire candidates (confirm no 
 
 **Deploy source stays v5 tags** (decided 2026-12-13 earlier): a v3.x deploy would revert the live v5 frontend.
 
+## 2026-12-14 07:00 cross-owner linking and syncing (Louis's rule, adopted)
+
+Louis: copying a bot onto another account you manage is fine; syncing goes manager -> managed only, never the reverse, unless
+manager access was granted in both directions. Decision: adopt it, expressed as ONE permission rule instead of a direction flag:
+a sync is a push started by the caller, and it may write to a sibling bot/goal/schedule only if the caller has ACTIVE WRITE access
+to that sibling's account (owner, or active manager membership). Manager -> managed then works, managed -> manager is refused
+(the owner has no write access to the manager's account), and two-way manager grants make it work both ways.
+Today (rust-0.9.82+, Python identical): siblings must also have the same owner as the source, so a cross-owner twin (created by a
+manager's link/copy-to-account, owned by the account's owner) never syncs and is hidden from linked_account_ids. Work to do, in
+BOTH backends together with parity tests: (1) replace the same-owner sibling filter with the write-access filter in sync_to_linked,
+sync-preview, link metadata/in_sync maps, and the unlink lone-survivor cleanup (group counts must stop being owner-only; a pair
+across owners must not be dissolved by the helper added in rust-0.9.80); (2) never push owner-specific fields across owners
+(wallet_address, rpc_url, dex_router; secrets are already excluded); (3) keep the live-risk acknowledgement; (4) tests: manager push
+works, owner push back is refused, revoked/expired manager refused, bidirectional grant, third owner untouched, previews match.
+Blocker: the Python half cannot reach prod until the Python release path (queue item 6) exists; Rust serves these routes in prod
+now. Sequence after the permission-gate slice.
+
 ## 2026-12-14 05:00 branch and PR hygiene
 
 Closed all seven dependabot PRs (#48 to #54) with a comment and deleted their branches: every target version is already in
