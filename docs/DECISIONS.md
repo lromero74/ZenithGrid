@@ -221,8 +221,8 @@ too short (fixed in 0.9.82); the host's network is a 5G hotspot and multi-minute
 |---|---|---|
 | Rust conversion | rust-0.9.85 live, 320 of 415 routes on Rust; rust-0.9.86 (4 more: transfers, sessions) shipping | Slice 3 (report goal/schedule unpin), cross-owner sync |
 | v5 as trunk | Decided (Option A, first release `v5.0.0`); waits for the 0.9.86 ship to finish | cut release commit, fast-forward main, tag, `zgctl deploy` |
-| Portfolio latency (DeFi account, 10 to 38 s) | Worker building timing log + cache + negative price cache | review, ship in v5.0.x |
-| MCP access + user API keys (Louis) | Not started. API keys are the foundation (decision 10:00); MCP P2 rides on them. Designed in phases (docs/DECISIONS.md 2026-12-14 09:30). Phase 1 read-only stdio server is independent of server releases and is the NEXT worker slot after the portfolio cache. | P1 read-only; P2 scoped tokens (needs v5.0.0); P3 write toggles; P4 remote |
+| Portfolio latency (DeFi account, 10 to 38 s) | Built, reviewed, my 5 mutants killed, merged into feature/v5 (cache + single-flight + stale-while-revalidate + price miss cache + timing log); rides in v5.0.0 | measure real latency from the new log after deploy; then P2 parallel balance reads, P4 timeouts |
+| MCP access + user API keys (Louis) | Not started; next worker slot (read-only server). API keys are the foundation (decision 10:00); MCP P2 rides on them. Designed in phases (docs/DECISIONS.md 2026-12-14 09:30). Phase 1 read-only stdio server is independent of server releases and is the NEXT worker slot after the portfolio cache. | P1 read-only; P2 scoped tokens (needs v5.0.0); P3 write toggles; P4 remote |
 | Prod health | all services active, both domains 200, stream at plateau | n/a |
 
 ### Priority queue (Claude's order, with reasons)
