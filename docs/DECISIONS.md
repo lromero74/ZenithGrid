@@ -44,6 +44,31 @@ have no caller in the frontend or scripts and are retire candidates (confirm no 
 
 **Deploy source stays v5 tags** (decided 2026-12-13 earlier): a v3.x deploy would revert the live v5 frontend.
 
+## 2026-12-14
+
+**Page error ("Failed to fetch dynamically imported module", MarketSentimentCards chunk) validated, rolled forward.**
+While Claude was out of budget another agent and Louis cleared Cloudflare, hand-edited the host nginx asset header from
+`max-age=31536000, immutable` to `max-age=300`, and rolled the live frontend back to v3.70.22 (built at 23:33 from the Mac
+main checkout; nothing was pushed to git). Findings: frontend-v5.0.0-rc.7 itself is intact (127 files, 119 chunk
+references, 0 missing). The real cause was our nginx config: `add_header Cache-Control "...immutable" always;` on
+`/assets/` also stamped 404s, so a request for a chunk that was missing at that instant (a tab on the previous release
+during a swap, or a probe) was cached by Cloudflare for a year and stayed broken after the file existed. Claude restored
+rc.7 (Louis wants v5 and the Budget Percentage fix), verified all 119 assets return 200 with the right content type on both
+domains, and committed the permanent fix (no `always`, 300 s) with a guard test (44a2cd4e7). That repo file is installed by the
+next Rust activation, so it also stops the activation script from reverting the host hand-edit.
+Lesson (mine): never `curl` an asset URL that may not exist yet; the 404 got cached on the bot domain for a few minutes.
+
+**Host maintenance window 2026-12-13 22:42 to about 23:3x** was `fedora-host-update.sh` (not an outage): it stopped the
+Python web, trader, Postgres and Valkey on purpose and restored them. All services were back and healthy by 02:27 (uptime 6
+weeks, warmup 1490/1513, gap 0, 0 trader errors, nginx pins intact).
+
+**No benchmark for rust-0.9.82/0.9.83.** The benchmark calls Coinbase-backed routes, and the 0.9.82 smoke runs had just throttled
+the stream. The benchmark of the next shipped tag (rust-0.9.84) will stand as the record for all three.
+
+**Next release is rust-0.9.84, not 0.9.83**, because it must also carry the nginx fix above and the smoke robustness fixes
+(Rust untradable probe pacing and 429 retry; live_parity retry of a differing exchange-probing route). rust-0.9.83 stays
+tagged and unshipped.
+
 ### STOPPING POINT 2026-12-13 ~22:40 PT (Claude at 91% usage; Louis asked for a stable stop)
 
 **Prod state (verified):** rust-0.9.82 live (live parity 223/223, 321 of 415 routes on Rust incl. the three sync-to-linked
