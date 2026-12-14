@@ -44,6 +44,21 @@ have no caller in the frontend or scripts and are retire candidates (confirm no 
 
 **Deploy source stays v5 tags** (decided 2026-12-13 earlier): a v3.x deploy would revert the live v5 frontend.
 
+## 2026-12-14 09:00 DeFi account portfolio latency (10 to 38 s): analysis and plan
+
+Analysis: docs/PORTFOLIO_LATENCY_ANALYSIS.md. Root cause (by code): the DEX portfolio path (portfolio_fetch_service.get_dex_portfolio)
+has no result cache and no single-flight, so every poll and every window focus recomputes 12 serial token balance reads (3 blocking RPC
+calls plus a sleep each) and serial CoinGecko price requests (0.5 s sleep each, 10 s timeout); the missing-price token is never
+negative-cached; the RPC library's default 30 s timeout and 5 retries give a ~35 to 40 s tail under 429s. Python only; Rust delegates
+this route, so no Rust change.
+Decision, in order: P0 timing logs per stage; P1 result cache with single-flight and stale-while-revalidate keyed by account_id, chain,
+wallet and rpc (rule 12; a wallet edit invalidates it); P3a negative cache for tokens with no price. Then, as separate slices: P2 bounded
+parallel balance reads (risk: more RPC 429s, so after measuring), P4 web3 timeout/retry kwargs plus an overall deadline, P5 release the DB
+connection before I/O and fix the ETH/BTC price lookup (`limit(1)` runs before the credential check, so ETH can price at 0).
+Not changing the price source (CoinGecko) now: a Coinbase-first source would change displayed valuations; revisit only if Louis asks.
+Side findings to fix later: web3 error text can leak a keyed rpc_url into logs (secret in logs), and the same token list is defined in two places.
+These Python changes ship in v5.0.x after v5.0.0 (they need the Python release path above).
+
 ## 2026-12-14 08:30 v5 becomes the trunk: Option A, first full release `v5.0.0` (queue item 6 decided)
 
 Analysis: docs/PYTHON_RELEASE_PATH.md. Facts: history is one straight line (release/v3.x tip v3.70.22 < main < feature/v5), so main
