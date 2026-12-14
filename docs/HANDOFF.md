@@ -1,5 +1,46 @@
 # v5 worktree handoff
 
+## HANDOFF 2026-12-14 (Claude to Codex): read this first, then docs/DECISIONS.md
+
+Louis ran you until your tokens ran out (2026-12-13 ~03:00 PT). Claude ran v5 until 2026-12-14 ~10:00 PT with Louis as CEO only
+(Claude decided, acted and reported after; keep updates short). **docs/DECISIONS.md is the full log (newest first) with every decision, the
+reason, the status scoreboard and the priority queue.** This page is the one-page summary. Older text below is history; where it differs, this wins.
+
+**Live now (verify, do not trust this page):** Rust `rust-0.9.86` (324 of 415 routes on Rust); frontend `frontend-v5.0.0-rc.7`
+(`frontend/dist -> releases/v5.0.0-rc.7`); Python web and trader still the `v3.70.22` checkout on the host. All accounts are paper (zero
+live trading is intentional: preserve it). Prod host: `ssh 100.124.187.80` (Tailscale IP; `fedora.local` flaps). Its network is a 5G hotspot, so
+multi-minute internet outages are normal; services recover on their own (a 2026-12-13 outage did).
+
+**Shipped by Claude since you left** (CHANGELOG has user-facing text): Rust unlink, sync-preview, sync-to-linked (bots, goals, schedules), bot
+link-to-account, transfers and session-termination permission gates, 60 s Python-delegation timeout, paced Coinbase probes; frontend rc.7
+(Budget Percentage input accepts two decimals); `panic-sell-status` and `conversion-status` routes pinned to Python in the ledger (Rust's task store is empty, so
+polling a real panic-sell task would have 404'd); nginx `/assets/` cache header fixed (no `always`, 300 s) after Cloudflare cached a 404 as immutable for a year.
+Cloudflare edge TTL was also lowered by hand to 5 minutes.
+
+**On feature/v5 but NOT in production (Python only, needs the Python release below):** link-group lone-survivor cleanup scoped by owner
+(`services/link_groups.py`), goal-sync flush fix, transfers `occurred_at` as `NaiveUtcDatetime`, sessions terminate de-duplication, container
+guard changes (deployment/zenithgrid-container-guard.sh; the host symlinks it, do not move it), DeFi portfolio cache (`app/utils/swr_cache.py`,
+timing log, price-miss cache), and the read-only MCP server `mcp_server/` (phase 1, not connected to anything).
+
+**NEXT STEP, not started: cut `v5.0.0`.** Analysis: docs/PYTHON_RELEASE_PATH.md. Plan (decision 2026-12-14 08:30): (1) release commit on feature/v5 with CHANGELOG `[v5.0.0]` and
+docs/architecture/index.json version; it must carry NO other tag (git describe returns the alphabetically first tag on a commit, and the tip carries `rust-*`, which would make
+the app report `rust-0.9.8x` and make zgctl refuse); run `python3 scripts/check_version_consistency.py --expected v5.0.0`; (2) fast-forward `main` to it (plain push; main only forbids force-push and deletion); (3) tag
+`v5.0.0` (needs admin bypass of the tag ruleset); (4) build `frontend/releases/v5.0.0` FROM the tag in a clean worktree and upload it; (5) on the host `python3 deployment/zgctl.py deploy v5.0.0`
+(dry run, then `--yes`; restarts web and trader, one quote warmup, no migration so no DB backup needed) and track warmup until it plateaus (`scripts/watch_warmup.py`); (6) verify both `/api/health` roles
+say `v5.0.0`, `/build-info.json` matches, and exercise a changed route. Rollback: checkout `v3.70.22` on the host + `zgctl.py restart web trader --yes`; NEVER `zgctl deploy v3.70.22` (it would activate the v3 frontend and revert the UI).
+Do not overlap it with a Rust activation. Afterwards: update the text that still says "prod ships v3 tags from release/v3.x" (CLAUDE.md, AGENTS.md, docs/DEPLOYMENT.md, docs/CI_CD.md, .claude/commands/shipit.md), flip the CI/select_tests default base to main, add `v5` to scripts/check_purpose.py LINE_ENUM, ship the `git describe` hardening (`--match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*'`) in Python and Rust together, retire release/v3.x later (keep tag v3.70.22).
+
+**Queue after that (see the scoreboard in DECISIONS.md):** (a) **MCP and user API keys** (Louis's request): MCP P1 read-only server is built and merged; next is the key system (scoped, revocable, hashed, audit-logged, identical in Python and Rust, one security design consult first),
+then MCP P2/P3 on top; add an `mcp` suite to scripts/select_tests.py and CI; connecting it to Louis's Claude Desktop needs his go-ahead. (b) **Cross-owner link/sync rule** (Louis): a sync is a push by the caller and may write a sibling only if the caller has active write access to the sibling's account (manager to managed works, the reverse is refused unless granted both ways);
+needs both backends; do not push wallet/RPC fields across owners; the unlink lone-survivor helper must stop counting per owner. (c) Slice 3: unpin 8 report goal/schedule routes. (d) DeFi portfolio: measure with the new timing log, then bounded-parallel balance reads, web3 timeouts, release the DB connection before I/O, the ETH/BTC price lookup bug. (e) Remaining pinned routes: propguard reset, PUT /api/bots/rebalancer, PATCH position settings stay pinned (trading-adjacent, need sign-off); docs/RUST_ROUTE_CLASSIFICATION.md lists all 91 remaining routes by tier.
+Parked: Windows/Nuitka CI (the branch `fix/installer-venv-selfref` is deliberately kept, NOT folded into v5); the iPhone landscape gap.
+
+**Release procedure for Rust (worked every time once the traps were known):** `deployment/rust/ship-rust.sh rust-X.Y.Z` from a detached worktree at the tag with `backend/venv` symlinked, a clean tree and a free `PARITY_PG_PORT`/`PARITY_PG_DIR` (check `lsof`); ~65 min of parity, then build, upload, activate, live smoke, prune, benchmark; then merge `origin/bench/<tag>` into feature/v5 with `--no-ff`, delete that branch, stop your parity cluster, remove the worktree.
+Traps: (1) the live smoke makes real Coinbase calls; never rerun it repeatedly (429s throttled the stream and dented warmup for an hour). It now retries Coinbase-probing routes once; if it still flakes, read the Rust journal for `HTTP 429` and wait. (2) "Rust backend failed its health check" can be a slow Rust start (S3 brand read); check `readlink ~/ZenithGrid-rs/current` and `curl 127.0.0.1:8200/api/health` before rolling back. (3) Never `curl` a frontend asset URL that may 404 (cached by Cloudflare). (4) Workers never commit; reviews are done by the orchestrator: rerun the gates and your own mutants. (5) Never create a `v4.*` tag. (6) Commits touching secret-looking test fixtures trip gitleaks: build fakes at runtime.
+Python tests: run pytest from `backend/` without `-p no:cacheprovider`; `python3 scripts/select_tests.py --base origin/feature/v5 --only backend --run` is the critical-path gate. `scripts/symbol_registry.py --write` after adding Python functions.
+
+**Housekeeping state:** remote branches: main, feature/v5, release/v3.x, fix/installer-venv-selfref (dependabot PRs #48 to #54 closed: v5 carries them). Local old-history branches (backup/*, docs/*, merge/*, prep/*, release/v3.x-stale-20261030, ...) are still to prune. No worker, cluster, ship worktree or background job is left running from Claude. Claude's own private notes are not visible to you; everything you need is in docs/DECISIONS.md and this page.
+
 Local branch `feature/v5` explores improvements from the v4 trunk. See the worktree's
 ignored PURPOSE.md for measurements and test evidence. Frontend RC6 (d5b9c8516) is live.
 On RC5 the iPhone reported 430×873 before switching to 932×371 with both offsets
