@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v5.0.0] - 2026-12-14
+
+### Changed
+- The web app and trading service now ship together on version 5. Existing trading settings are preserved.
+- Improved linked-account cleanup, goal synchronization and handling of timestamps on manual transfers.
+
 - Added a read-only MCP server (a separate program in `mcp_server/`) that lets an AI assistant such as Claude Desktop or Claude Code look at your accounts, positions, bots, reports and settings. It can only read: it refuses every other kind of request, hides anything that looks like a key or password, and caches answers briefly so it adds no extra load. It is not connected to anything yet; changing settings through it and scoped API keys come in later phases.
 - The portfolio of a wallet (DeFi) account now loads quickly: each wallet's result is cached for 45 seconds, and after that the last good result is shown at once while one refresh runs in the background (only one at a time, and a failed refresh keeps the last good value). Tokens that have no price are remembered for 10 minutes instead of being asked about on every page view. Before, every page view and refresh re-read the whole wallet, which took 10 to 38 seconds. The server now also logs how long each stage takes.
 - The host's container health check now reports a failure, instead of staying silent, when the trading stack will not start after the container is restarted.
