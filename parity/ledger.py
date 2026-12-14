@@ -307,6 +307,15 @@ PYTHON_ROUTED = {
     # absolute value, so every absolute set 400s with "No settings provided".
     # Unpin when Rust implements grace_safety_orders and parity re-verifies.
     "PATCH /api/positions/{position_id}/settings",
+    # Task-status polls (2026-12-13): these read an in-process task registry
+    # that only the Python process fills. The POSTs that create the tasks
+    # (POST /api/positions/panic-sell, POST /api/account/sell-portfolio-to-base,
+    # and the panic-sell conversion phase) are Python-side, so Rust's own task
+    # store is always empty and every poll of a real task id 404s (PanicSellModal
+    # polls panic-sell-status). Unpin condition: when the Rust port owns the
+    # creating POSTs AND the live task registry, together, never one alone.
+    "GET /api/positions/panic-sell-status/{task_id}",
+    "GET /api/account/conversion-status/{task_id}",
 }
 PYTHON_ROUTED |= UNWIRED_SIDE_EFFECTS
 

@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 
+## [rust-0.9.83] - 2026-12-13
+
+### Fixed
+- The progress checks for a panic sell and for a portfolio-to-base conversion are now answered by the Python backend, which is the one that starts those tasks. They had been routed to the Rust backend, which has no record of them, so the progress window could have reported "Task not found" while the sells were running. A test now keeps them on Python until Rust starts those tasks itself.
+
 ## [rust-0.9.82] - 2026-12-13
 
 Includes everything in rust-0.9.81, which was never activated on its own.
