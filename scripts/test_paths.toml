@@ -77,6 +77,15 @@ suites = { rust = "all" }
 globs = ["parity/**"]
 suites = { parity = "all" }
 
+# mcp_server/ is a standalone read-only MCP server with its OWN virtualenv and tests (it needs the
+# `mcp` SDK, which the backend venv does not have). select_tests does not run them yet, so `suites = {}`
+# here means "not run by this tool", NOT "no tests needed". Run them with:
+#   cd mcp_server && .venv/bin/python -m pytest -W error -q tests
+# TODO (docs/DECISIONS.md, MCP): add an `mcp` suite to scripts/select_tests.py SUITE_DIRS and CI.
+[[rule]]
+globs = ["mcp_server/**"]
+suites = {}
+
 [[rule]]
 globs = ["deployment/**"]
 suites = { backend = ["tests/deployment"] }
