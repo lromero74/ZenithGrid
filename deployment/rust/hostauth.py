@@ -31,7 +31,7 @@ def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def mint_access_token(user_id: int, ttl_seconds: int = 300) -> str:
+def mint_access_token(user_id: int, ttl_seconds: int = 1800) -> str:
     secret = _env_value("JWT_SECRET_KEY")
     if not secret:
         raise SystemExit("JWT_SECRET_KEY not found in backend/.env")

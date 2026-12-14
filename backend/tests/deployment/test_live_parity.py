@@ -7,6 +7,7 @@ carved out (Rust has no signed exchange client; the math itself is proven by
 the parity suite on paper accounts).
 """
 
+import base64
 import http.client
 import importlib.util
 import json
@@ -249,6 +250,31 @@ def test_main_reports_unreachable_param_source_without_traceback(monkeypatch, tm
         live_parity.main()
     assert exit_info.value.code == 1
     assert "FAIL" in capsys.readouterr().out
+
+
+def _token_claims(token):
+    payload = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+
+
+def test_smoke_token_default_ttl_outlasts_a_full_parity_run(monkeypatch):
+    # A full live-parity run can exceed 5 minutes; the default must not expire mid-run.
+    monkeypatch.setattr(live_parity.hostauth, "_env_value", lambda key: "test-secret")
+    claims = _token_claims(live_parity.hostauth.mint_access_token(7))
+    assert claims["exp"] - claims["iat"] == 1800
+    assert claims["sub"] == "7" and claims["type"] == "access"
+
+
+def test_smoke_token_explicit_ttl_still_wins(monkeypatch):
+    monkeypatch.setattr(live_parity.hostauth, "_env_value", lambda key: "test-secret")
+    claims = _token_claims(live_parity.hostauth.mint_access_token(7, ttl_seconds=900))
+    assert claims["exp"] - claims["iat"] == 900
+
+
+def test_smoke_token_without_secret_refuses_to_mint(monkeypatch):
+    monkeypatch.setattr(live_parity.hostauth, "_env_value", lambda key: None)
+    with pytest.raises(SystemExit):
+        live_parity.hostauth.mint_access_token(7)
 
 
 def test_probe_retries_a_single_timeout_once():

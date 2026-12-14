@@ -19,8 +19,10 @@
 //!   and friends), which the local stack owns.
 //! - Upstream base URL comes from `ZENITH_PY_UPSTREAM` (default
 //!   `http://127.0.0.1:8100`); per-request timeout from
-//!   `ZENITH_PY_UPSTREAM_TIMEOUT_SECS` (default 30). Transport and timeout
-//!   failures are 502, never a silent fallback.
+//!   `ZENITH_PY_UPSTREAM_TIMEOUT_SECS` (default 60: the frontend gives up
+//!   after 45 s, so a stricter limit would 502 a response Python is still
+//!   about to deliver). Transport and timeout failures are 502, never a
+//!   silent fallback.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -36,7 +38,7 @@ use crate::error::{ApiError, ApiResult};
 pub const LOOP_GUARD_HEADER: &str = "x-zenith-delegated";
 const LOOP_GUARD_VALUE: &str = "1";
 const DEFAULT_UPSTREAM: &str = "http://127.0.0.1:8100";
-const DEFAULT_TIMEOUT_SECS: u64 = 30;
+const DEFAULT_TIMEOUT_SECS: u64 = 60;
 
 /// Request headers forwarded to Python (plus the loop guard, set by us).
 const FORWARD_HEADERS: [&str; 6] = [
@@ -64,9 +66,18 @@ fn upstream_base() -> String {
 }
 
 fn upstream_timeout() -> Duration {
-    std::env::var("ZENITH_PY_UPSTREAM_TIMEOUT_SECS")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
+    timeout_from(
+        std::env::var("ZENITH_PY_UPSTREAM_TIMEOUT_SECS")
+            .ok()
+            .as_deref(),
+    )
+}
+
+/// Resolve the per-request timeout from the raw override value. Unset or
+/// unparsable values fall back to the default. Pure so tests need not mutate
+/// the process environment.
+fn timeout_from(raw: Option<&str>) -> Duration {
+    raw.and_then(|s| s.parse::<u64>().ok())
         .map(Duration::from_secs)
         .unwrap_or(Duration::from_secs(DEFAULT_TIMEOUT_SECS))
 }
@@ -141,4 +152,30 @@ pub async fn delegate_to_python(
     builder
         .body(axum::body::Body::from(bytes))
         .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unset_override_uses_the_default_timeout() {
+        assert_eq!(timeout_from(None), Duration::from_secs(60));
+        assert_eq!(
+            timeout_from(None),
+            Duration::from_secs(DEFAULT_TIMEOUT_SECS)
+        );
+    }
+
+    #[test]
+    fn override_replaces_the_default_timeout() {
+        assert_eq!(timeout_from(Some("5")), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn unparsable_override_falls_back_to_the_default_timeout() {
+        assert_eq!(timeout_from(Some("soon")), Duration::from_secs(60));
+        assert_eq!(timeout_from(Some("")), Duration::from_secs(60));
+        assert_eq!(timeout_from(Some("-3")), Duration::from_secs(60));
+    }
 }

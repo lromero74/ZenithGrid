@@ -43,7 +43,8 @@ systemctl --user daemon-reload
 systemctl --user enable --now zenithgrid-rs.service >/dev/null
 systemctl --user restart zenithgrid-rs.service
 
-for _ in $(seq 1 50); do health 8200 >/dev/null 2>&1 && break; sleep 0.2; done
+# Wait up to 60 s: a startup can be delayed ~16 s when the S3 brand read times out.
+for _ in $(seq 1 300); do health 8200 >/dev/null 2>&1 && break; sleep 0.2; done
 RS=$(health 8200) || die "Rust backend failed its health check; run --rollback"
 RS_VERSION=$(echo "$RS" | python3 -c 'import json,sys;print(json.load(sys.stdin)["version"])')
 [ "$RS_VERSION" = "$PY_VERSION" ] || die "Rust reports version $RS_VERSION, Python $PY_VERSION"
