@@ -44,6 +44,23 @@ have no caller in the frontend or scripts and are retire candidates (confirm no 
 
 **Deploy source stays v5 tags** (decided 2026-12-13 earlier): a v3.x deploy would revert the live v5 frontend.
 
+## 2026-12-14 08:30 v5 becomes the trunk: Option A, first full release `v5.0.0` (queue item 6 decided)
+
+Analysis: docs/PYTHON_RELEASE_PATH.md. Facts: history is one straight line (release/v3.x tip v3.70.22 < main < feature/v5), so main
+fast-forwards to v5; v3.70.22 -> v5 changes only 8 Python app files with no migrations, requirements, model or unit-file changes;
+no tag/deploy tool limits the major version (the "validator through v4" was only scripts/check_purpose.py LINE_ENUM).
+Decision: cut a dedicated release commit (CHANGELOG `[v5.0.0]`, docs/architecture/index.json version) that carries NO other tag
+(git describe picks the alphabetically first tag on a commit, and the tip carries rust-*, which would make the app report `rust-0.9.8x`
+as its version and make zgctl refuse), fast-forward main to it, tag `v5.0.0` (admin bypass of the tag ruleset), build
+frontend/releases/v5.0.0 from that tag, then `python3 deployment/zgctl.py deploy v5.0.0` (dry run, then --yes; restarts web and
+trader, one quote warmup, no migration, so no DB backup needed; all accounts are paper). Track warmup until it plateaus. Rollback:
+checkout v3.70.22 + `zgctl.py restart web trader --yes`; NEVER `zgctl deploy v3.70.22` (it would activate the v3 frontend and revert the UI).
+Timing: after rust-0.9.86 is live and the stream is at plateau, never overlapping a Rust activation. Afterwards: retire
+release/v3.x later (admin protection lift; keep tag v3.70.22 and fix/installer-venv-selfref), update CLAUDE.md/AGENTS.md/DEPLOYMENT.md
+text that still says "prod ships v3 tags from release/v3.x", flip the CI default base to main, add v5 to check_purpose.py, and ship
+the git-describe tie hardening (`--match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*'`) in Python + Rust together. This also unblocks
+every Python half of dual-implementation work (cross-owner sync, transfers tz fix, session de-dup, link-group cleanup).
+
 ## 2026-12-14 07:00 cross-owner linking and syncing (Louis's rule, adopted)
 
 Louis: copying a bot onto another account you manage is fine; syncing goes manager -> managed only, never the reverse, unless
