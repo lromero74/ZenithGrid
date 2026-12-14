@@ -377,3 +377,32 @@ class TestTimingLog:
             await _call(account)
         for secret in (RPC_SECRET, "SECRETAPIKEY123", WALLET_A, WALLET_A.lower()):
             assert secret not in caplog.text, secret
+
+
+class TestIncompleteWalletReads:
+    @pytest.mark.parametrize("failure", ["native", "token", "price", "client", "ok"])
+    async def test_incomplete_reads_are_not_cached(self, failure, monkeypatch):
+        import importlib
+        wallet = importlib.import_module("app.services.dex_wallet_service")
+        service = pfs.dex_wallet_service
+        monkeypatch.setattr(wallet, "TOKEN_ADDRESSES", {1: {"TEST": WALLET_B}})
+        monkeypatch.setattr(service, "_get_web3", MagicMock(side_effect=RuntimeError("offline")))
+        if failure != "native":
+            monkeypatch.setattr(service, "get_native_balance", AsyncMock(return_value=Decimal("0")))
+        if failure != "token":
+            monkeypatch.setattr(service, "get_token_balance", AsyncMock(return_value=None))
+        formatter = AsyncMock(return_value={"holdings": [], "total_usd_value": 0})
+        monkeypatch.setattr(service, "format_portfolio_for_api", formatter)
+        coinbase = AsyncMock()
+        coinbase.get_current_price.return_value = 3500.0
+        coinbase.get_btc_usd_price.return_value = 100000.0
+        if failure == "price":
+            coinbase.get_current_price.side_effect = RuntimeError("offline")
+        client = AsyncMock(return_value=coinbase)
+        if failure == "client":
+            client.side_effect = RuntimeError("offline")
+        db = make_db(SimpleNamespace(api_key_name="k", api_private_key="p"))
+        account = make_account(9180)
+        for _ in range(2):
+            await _call(account, db, client)
+        assert formatter.await_count == (1 if failure == "ok" else 2)

@@ -238,9 +238,8 @@ describe('BrandContext', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('loaded').textContent).toBe('true')
+      expect(document.title).toBe('TestBot - Test Platform')
     })
-
-    expect(document.title).toBe('TestBot - Test Platform')
   })
 
   test('uses default title when no custom brand is fetched', async () => {
@@ -257,9 +256,8 @@ describe('BrandContext', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('loaded').textContent).toBe('true')
+      expect(document.title).toBe('Zenith Grid - Multi-Strategy Trading Platform')
     })
-
-    expect(document.title).toBe('Zenith Grid - Multi-Strategy Trading Platform')
   })
 
   test('handles fetch failure gracefully — sets brandLoaded true with defaults', async () => {

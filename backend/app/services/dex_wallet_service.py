@@ -305,6 +305,7 @@ class DexWalletService:
         chain_id: int,
         wallet_address: str,
         rpc_url: Optional[str] = None,
+        *, failures: Optional[List[str]] = None,
     ) -> Decimal:
         """Get native token balance (ETH, MATIC, etc)"""
         try:
@@ -319,6 +320,8 @@ class DexWalletService:
 
             return Decimal(str(w3.from_wei(balance_wei, 'ether')))
         except Exception as e:
+            if failures is not None:
+                failures.append("get_native_balance")
             logger.error(f"Error fetching native balance: {e}")
             return Decimal("0")
 
@@ -328,6 +331,7 @@ class DexWalletService:
         wallet_address: str,
         token_address: str,
         rpc_url: Optional[str] = None,
+        *, failures: Optional[List[str]] = None,
     ) -> Optional[TokenBalance]:
         """Get ERC20 token balance"""
         try:
@@ -367,6 +371,8 @@ class DexWalletService:
                 raw_balance=raw_balance,
             )
         except Exception as e:
+            if failures is not None:
+                failures.append("get_token_balance")
             logger.warning(f"Error fetching token {token_address}: {e}")
             return None
 
@@ -390,9 +396,10 @@ class DexWalletService:
             WalletPortfolio with native and token balances
         """
         try:
-            # Get native balance
+            # Keep partial results usable without mistaking failed reads for empty holdings.
+            failures: List[str] = []
             native_balance = await self.get_native_balance(
-                chain_id, wallet_address, rpc_url
+                chain_id, wallet_address, rpc_url, failures=failures
             )
 
             token_balances = []
@@ -404,12 +411,15 @@ class DexWalletService:
                 # Fetch token balances sequentially with delay to avoid rate limits
                 for symbol, addr in tokens.items():
                     try:
-                        result = await self.get_token_balance(chain_id, wallet_address, addr, rpc_url)
+                        result = await self.get_token_balance(
+                            chain_id, wallet_address, addr, rpc_url, failures=failures
+                        )
                         if result is not None:
                             token_balances.append(result)
                         # Small delay between requests to avoid rate limiting
                         await asyncio.sleep(0.2)
                     except Exception as e:
+                        failures.append(symbol)
                         logger.warning(f"Error fetching {symbol}: {e}")
 
             return WalletPortfolio(
@@ -418,6 +428,7 @@ class DexWalletService:
                 native_balance=native_balance,
                 native_symbol=self._get_native_symbol(chain_id),
                 token_balances=token_balances,
+                error="Incomplete wallet balances" if failures else None,
             )
         except Exception as e:
             logger.error(f"Error fetching wallet portfolio: {e}")

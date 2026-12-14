@@ -191,8 +191,8 @@ async def _resolve_dex_price_client(user_id: int, db: AsyncSession, get_coinbase
     """Build the Coinbase client used for ETH/BTC prices from the user's CEX account.
 
     Runs on the request's own session BEFORE any (possibly background) live read, so
-    the cached fetch never holds the request session. Returns None when no client is
-    available; prices are then reported as unavailable (0), never a stale guess.
+    the cached fetch never holds the request session. Return the client and lookup
+    success separately so a temporary failure cannot poison the cache.
     """
     try:
         cex_result = await db.execute(
@@ -205,13 +205,15 @@ async def _resolve_dex_price_client(user_id: int, db: AsyncSession, get_coinbase
         )
         cex_account = cex_result.scalar_one_or_none()
         if cex_account and cex_account.api_key_name and cex_account.api_private_key:
-            return await get_coinbase_for_account_func(cex_account)
+            client = await get_coinbase_for_account_func(cex_account)
+            return client, client is not None
         logger.warning(
             "DEX portfolio: no CEX account with credentials for price data; reporting prices as unavailable (0)"
         )
     except Exception:
         logger.warning("DEX portfolio: price fetch failed; reporting prices as unavailable (0)", exc_info=True)
-    return None
+        return None, False
+    return None, True  # No configured price source is a valid wallet-only read.
 
 
 async def _fetch_dex_reference_prices(coinbase) -> tuple:
@@ -239,6 +241,7 @@ async def _fetch_dex_portfolio_live(
     wallet_address: str,
     rpc_url: Optional[str],
     coinbase,
+    client_lookup_ok: bool,
 ) -> tuple:
     """One uncached read of a DEX wallet: prices, balances, valuation. Takes primitives only
     (never the request session) because the shared fetch can outlive the request."""
@@ -281,7 +284,8 @@ async def _fetch_dex_portfolio_live(
     live = _DexLive(formatted=formatted, native_balance=float(portfolio.native_balance), timings=timings)
     # A wallet read that reported an error is returned to a waiting caller (as before)
     # but never cached and never replaces a last good value.
-    return live, not portfolio.error
+    prices_ok = client_lookup_ok and (coinbase is None or (eth_usd_price > 0 and btc_usd_price > 0))
+    return live, prices_ok and not portfolio.error
 
 
 def _build_dex_response(account: Account, live: _DexLive) -> dict:
@@ -336,7 +340,9 @@ async def get_dex_portfolio(
     else:
         # A live read is needed (cold) or wanted (stale): resolve what it needs from
         # the request session now, then let the read run without it.
-        coinbase = await _resolve_dex_price_client(account.user_id, db, get_coinbase_for_account_func)
+        coinbase, client_lookup_ok = await _resolve_dex_price_client(
+            account.user_id, db, get_coinbase_for_account_func
+        )
         fetch = functools.partial(
             _fetch_dex_portfolio_live,
             account_id=account_id,
@@ -344,6 +350,7 @@ async def get_dex_portfolio(
             wallet_address=account.wallet_address or "",
             rpc_url=account.rpc_url,
             coinbase=coinbase,
+            client_lookup_ok=client_lookup_ok,
         )
         live, status = await swr_get(
             key, fetch,
