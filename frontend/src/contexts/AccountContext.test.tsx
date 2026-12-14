@@ -220,9 +220,8 @@ describe('AccountProvider', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('loading').textContent).toBe('false')
+      expect(screen.getByTestId('selected-id').textContent).toBe('2')
     })
-
-    expect(screen.getByTestId('selected-id').textContent).toBe('2')
     expect(screen.getByTestId('selected-name').textContent).toBe('MetaMask Wallet')
   })
 
@@ -307,10 +306,8 @@ describe('AccountProvider', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('loading').textContent).toBe('false')
+      expect(screen.getByTestId('selected-id').textContent).toBe('1')
     })
-
-    // Should auto-select the first account
-    expect(screen.getByTestId('selected-id').textContent).toBe('1')
   })
 
   test('shows loading state initially', () => {
