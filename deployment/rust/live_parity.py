@@ -344,6 +344,24 @@ VOLATILE_TOL = {
     "/api/accounts/{account_id}/dust-sweep-settings": 3e-2,
 }
 REPROBE_ATTEMPTS = 3
+# Routes whose Python AND Rust handlers make live Coinbase calls on every
+# request (Python: untradable_positions_router -> public_market_data catalog +
+# product probes; accounts_query_router.get_account_portfolio and
+# account_router.get_portfolio/get_balances -> portfolio_aggregate_service ->
+# the exchange client). A Coinbase rate-limit window or a cold cache can make
+# the first Python-vs-Rust compare differ for a few seconds, and re-probing
+# immediately only adds exchange load, so on a first-compare difference these
+# (and only these) routes pause EXCHANGE_RETRY_PAUSE_S and compare once more.
+# A difference that survives the pause still fails; every other route fails on
+# its first compare (plus the existing back-to-back re-probes), never paused.
+EXCHANGE_PROBING = {
+    "/api/untradable-positions",
+    "/api/accounts/{account_id}/portfolio",
+    "/api/account/portfolio",
+    "/api/account/balances",
+}
+EXCHANGE_RETRY_PAUSE_S = 8.0
+NOTE_MAX_CHARS = 300
 # C-095: market-price-derived floats move ~0.03% between sequential fetches,
 # so the volatile float tolerance is wide; ints stay exact (neither value
 # route emits int fields today) and an int/float mix is always a divergence.
@@ -766,7 +784,19 @@ def check_latency(template, path, token, fetcher=fetch, time_fn=time.monotonic, 
     )
 
 
-def probe(template, path, token, fetcher=fetch, wait=None):
+def _differed_note(ps, pb, rs, rb):
+    """Compact 'what differed' for the RETRY line: both statuses plus the first differing JSON paths."""
+    note = f"first compare differed: python={ps} rust={rs}"
+    try:
+        lines = first_diffs(json.loads(pb), json.loads(rb), limit=3)
+    except (ValueError, TypeError):
+        lines = []
+    if lines:
+        note += "; " + "; ".join(lines)
+    return note if len(note) <= NOTE_MAX_CHARS else note[:NOTE_MAX_CHARS] + "..."
+
+
+def probe(template, path, token, fetcher=fetch, wait=None, sleep=time.sleep, pause_s=EXCHANGE_RETRY_PAUSE_S):
     """Fetch one path from both backends; (same: bool, report: str).
 
     Shape-only routes assert status + top-level keys once (values are
@@ -777,6 +807,12 @@ def probe(template, path, token, fetcher=fetch, wait=None):
     re-probe (a row landing between the two fetches). Status mismatches never
     re-probe; a persistent DIFF logs both (truncated) bodies. Every fetch is
     retried once on a transport error before the route is failed.
+
+    An EXCHANGE_PROBING route whose first compare differs (status or body)
+    additionally waits `pause_s` and compares once more before anything else;
+    it reports `RETRY identical after pause` when that rescues it, and falls
+    through to the normal re-probes and DIFF report when it does not. `sleep`
+    and `pause_s` are injectable for tests.
     """
     port = 8100
     try:
@@ -792,6 +828,20 @@ def probe(template, path, token, fetcher=fetch, wait=None):
     same_body = live or bodies_equal
     if ps == rs and same_body(template, pb, rb):
         return True, f"OK   GET {path} python={ps} rust={rs}"
+    if template in EXCHANGE_PROBING:
+        note = _differed_note(ps, pb, rs, rb)
+        sleep(pause_s)
+        port = 8100
+        try:
+            (ps, pb), port = fetch_retry(8100, path, token, fetcher=fetcher, wait=wait), 8200
+            rs, rb = fetch_retry(8200, path, token, fetcher=fetcher, wait=wait)
+        except TRANSIENT_ERRORS as exc:
+            return False, f"FAIL GET {path} backend :{port} unreachable after pause ({exc!r})"
+        if ps == rs and same_body(template, pb, rb):
+            return True, (
+                f"RETRY identical after pause: {path}\n"
+                f"OK   GET {path} python={ps} rust={rs} (settled after the {pause_s:g}s pause; {note})"
+            )
     if ps == rs == 200:
         # Live routes get REPROBE_ATTEMPTS pairs in all; an ordinary route gets
         # one back-to-back re-probe (a row landing between the two fetches).

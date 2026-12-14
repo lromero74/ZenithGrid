@@ -7,10 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- A page asset that was missing at one instant (a release swap, or an open tab asking for an old file) used to be marked cacheable for a year, so Cloudflare kept answering "not found" for it after the file existed, and lazy-loaded parts of the app such as the market sentiment cards failed to load. Not-found answers no longer carry a cache header, and page assets are cached for five minutes at most.
 - The host's container health check now reports a failure, instead of staying silent, when the trading stack will not start after the container is restarted.
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
+
+## [rust-0.9.84] - 2026-12-14
+
+Includes rust-0.9.83 (the panic-sell progress pin below), which was never activated on its own.
+
+### Fixed
+- A page asset that was missing at one instant (a release swap, or an open tab asking for an old file) used to be marked cacheable for a year, so Cloudflare kept answering "not found" for it after the file existed, and lazy-loaded parts of the app such as the market sentiment cards failed to load. Not-found answers no longer carry a cache header, and page assets are cached for five minutes at most.
+- The check for held products Coinbase no longer lists now spaces out its requests and retries once when Coinbase asks it to slow down. Right after a restart it used to send a burst of about fourteen requests, hit Coinbase's shared rate limit and come back incomplete.
+- The live check after each deploy waits and compares once more for the few routes that call Coinbase, so one moment of Coinbase rate limiting no longer fails a release and no longer triggers repeated Coinbase calls.
 
 ## [rust-0.9.83] - 2026-12-13
 
