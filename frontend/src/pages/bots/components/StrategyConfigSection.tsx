@@ -740,7 +740,7 @@ function StrategyParameterGroups({
               <div className="flex items-center gap-2">
                 <input
                   type="number"
-                  step="0.1"
+                  step="0.01"
                   min="0"
                   max="150"
                   value={
