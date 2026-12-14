@@ -26,7 +26,6 @@ Offline notes (parity blocks Python's network; seed rows carry no credentials):
 import pytest
 
 import seed
-from harness import RBAC_GAP
 
 VERSION = "GET /api/version"
 CHANGELOG = "GET /api/changelog"
@@ -320,22 +319,27 @@ def test_transfers_create_ok(pair):
 
 @pytest.mark.covers(TR_CREATE)
 def test_transfers_create_unix_timestamp(pair):
-    """pydantic datetimes accept Unix timestamps."""
+    """pydantic datetimes accept Unix timestamps; stored as naive UTC."""
     body = dict(GOOD_TRANSFER, account_id=seed.ADMIN_ACCOUNT,
                 occurred_at=1725148800)
-    pair.call("POST", "/api/transfers", token=ADMIN, json_body=body,
-              tables=TRANSFERS, ignore={"created_at"},
-              ignore_columns=TS).assert_same()
+    res = pair.call("POST", "/api/transfers", token=ADMIN, json_body=body,
+                    tables=TRANSFERS, ignore={"created_at"},
+                    ignore_columns=TS).assert_same()
+    assert res.py.status == 200
+    assert res.py.json["occurred_at"] == "2024-09-01T00:00:00"
 
 
 @pytest.mark.covers(TR_CREATE)
 @pytest.mark.parametrize("user", [OTHER, ADMIN])
 def test_transfers_create_not_owned(pair, user):
-    """Members and strangers get the same 404: the account must be OWNED."""
-    res = pair.call("POST", "/api/transfers", token=user,
-                    json_body=dict(GOOD_TRANSFER))
-    # v3.60.0: the viewer (OTHER) is denied by orders:write on Python (RBAC gap).
-    res.assert_rbac_gap(RBAC_GAP) if user == OTHER else res.assert_same()
+    """A stranger (ADMIN, a superuser) gets the 404: the account must be OWNED.
+
+    OTHER (a shadow member without orders:write) is refused with 403 on both
+    backends; the member-WITH-the-permission 404 is in
+    test_perm_gates_transfers_sessions.py.
+    """
+    pair.call("POST", "/api/transfers", token=user,
+              json_body=dict(GOOD_TRANSFER)).assert_same()
 
 
 @pytest.mark.covers(TR_CREATE)

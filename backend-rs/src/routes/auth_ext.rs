@@ -20,6 +20,10 @@
 //!   commit, so Python rolls the expiry back — the Rust side filters expired
 //!   rows in the query and writes nothing. `POST /terminate-others` DOES
 //!   commit, so its expiry marks persist (with `ended_at = expires_at`).
+//! - `POST /api/sessions/terminate` and `/terminate-others` carry Python's
+//!   `require_permission(preferences:write)`; the gate resolves before body
+//!   validation and before any lookup, and `end_session` only ever writes the
+//!   caller's own session rows.
 //! - Login for a user with no session-policy limits creates no session row
 //!   and mints sid-less tokens, exactly like Python's `has_any_limits` skip.
 //! - Nested collections are deterministic: groups come `ORDER BY g.id` and
@@ -53,6 +57,7 @@ use super::mfa::{
     create_refresh_token, has_any_limits, load_group_policies, load_mfa_user, policy_count,
     policy_minutes_seconds, resolve_session_policy, user_json, user_json_for, verify_password,
 };
+use super::users::PREFERENCES_WRITE;
 
 const ADMIN_USERS: &str = "admin:users";
 
@@ -1111,20 +1116,23 @@ async fn logout(
         if let Some(sid) = payload.get("sid").and_then(Value::as_str)
             && !sid.is_empty()
         {
-            end_session(&state.db, sid).await?;
+            end_session(&state.db, sid, user.user.id).await?;
         }
     }
     Ok(Json(json!({"message": "Logged out successfully"})))
 }
 
-/// `session_service.end_session`: deactivate and stamp `ended_at`.
-async fn end_session(db: &sqlx::PgPool, session_id: &str) -> ApiResult<bool> {
+/// `session_service.end_session`: deactivate and stamp `ended_at`. Scoped to
+/// the session's owner as well (rule 12): the caller has already matched the
+/// row to `user_id`, so the write never reaches another user's session.
+async fn end_session(db: &sqlx::PgPool, session_id: &str, user_id: i32) -> ApiResult<bool> {
     let done = sqlx::query(
         "UPDATE auth.active_sessions SET is_active = FALSE, ended_at = $2 \
-         WHERE session_id = $1 AND is_active IS TRUE",
+         WHERE session_id = $1 AND user_id = $3 AND is_active IS TRUE",
     )
     .bind(session_id)
     .bind(utcnow())
+    .bind(user_id)
     .execute(db)
     .await?;
     Ok(done.rows_affected() > 0)
@@ -1873,13 +1881,16 @@ async fn list_active_sessions(
     Ok(Json(Value::Array(out)))
 }
 
-/// POST /api/sessions/terminate — end the listed sessions. The caller's own
-/// session and foreign/missing ids are silently skipped.
+/// POST /api/sessions/terminate — end the listed sessions (`preferences:write`).
+/// The caller's own session and foreign/missing ids are silently skipped.
 async fn terminate_sessions(
     State(state): State<AppState>,
     user: CurrentUser,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    // The permission dependency solves before body validation (probed): a
+    // caller without preferences:write gets 403 even for a garbage body.
+    require_permission(&user, PREFERENCES_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
     let session_ids = match &obj {
@@ -1903,20 +1914,21 @@ async fn terminate_sessions(
         if row.is_none_or(|(uid,)| uid != user.user.id) {
             continue;
         }
-        if end_session(&state.db, target).await? {
+        if end_session(&state.db, target, user.user.id).await? {
             terminated += 1;
         }
     }
     Ok(Json(json!({"terminated": terminated})))
 }
 
-/// POST /api/sessions/terminate-others — end every other session.
-/// Unlike the GET above, this endpoint commits, so the stale-session expiry
-/// persists with `ended_at = expires_at` (mirrored below).
+/// POST /api/sessions/terminate-others — end every other session
+/// (`preferences:write`). Unlike the GET above, this endpoint commits, so the
+/// stale-session expiry persists with `ended_at = expires_at` (mirrored below).
 async fn terminate_others(
     State(state): State<AppState>,
     user: CurrentUser,
 ) -> ApiResult<Json<Value>> {
+    require_permission(&user, PREFERENCES_WRITE)?;
     let now = utcnow();
     let mut tx = state.db.begin().await?;
     // Expire stale rows first (persisted: ended_at = the expiry time).
