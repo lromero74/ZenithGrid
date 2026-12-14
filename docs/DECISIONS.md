@@ -198,6 +198,16 @@ two `zg_python` lines, `sudo nginx -t`, `sudo systemctl reload nginx`, then chec
 processes); never run the smoke repeatedly against Coinbase-backed routes; the smoke token and activation health wait were
 too short (fixed in 0.9.82); the host's network is a 5G hotspot and multi-minute outages are normal.
 
+### Status scoreboard (Claude updates this and quotes it in every status report; Louis asked for MCP to be included, 2026-12-14)
+
+| Track | Status (2026-12-14 09:45) | Next |
+|---|---|---|
+| Rust conversion | rust-0.9.85 live, 320 of 415 routes on Rust; rust-0.9.86 (4 more: transfers, sessions) shipping | Slice 3 (report goal/schedule unpin), cross-owner sync |
+| v5 as trunk | Decided (Option A, first release `v5.0.0`); waits for the 0.9.86 ship to finish | cut release commit, fast-forward main, tag, `zgctl deploy` |
+| Portfolio latency (DeFi account, 10 to 38 s) | Worker building timing log + cache + negative price cache | review, ship in v5.0.x |
+| MCP access (Louis) | Not started. Designed in phases (docs/DECISIONS.md 2026-12-14 09:30). Phase 1 read-only stdio server is independent of server releases and is the NEXT worker slot after the portfolio cache. | P1 read-only; P2 scoped tokens (needs v5.0.0); P3 write toggles; P4 remote |
+| Prod health | all services active, both domains 200, stream at plateau | n/a |
+
 ### Priority queue (Claude's order, with reasons)
 
 1. **Finish rust-0.9.82**: smoke, nginx route map, stream restart, benchmark merge. Until it lands, the three new routes
@@ -222,3 +232,4 @@ too short (fixed in 0.9.82); the host's network is a 5G hotspot and multi-minute
    (queued Python changes: link-group cleanup, goal sync fix, container guard). Write the plan before touching tags.
 7. **Windows/Nuitka CI**: deferred by Louis ("we'll circle back").
 8. **Retroactive review of Codex's v5 commits** when Louis asks.
+9. **MCP access to the app** (Louis, 2026-12-14): phases in the 09:30 entry; report phase status in every status update.
