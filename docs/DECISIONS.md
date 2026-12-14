@@ -44,6 +44,17 @@ have no caller in the frontend or scripts and are retire candidates (confirm no 
 
 **Deploy source stays v5 tags** (decided 2026-12-13 earlier): a v3.x deploy would revert the live v5 frontend.
 
+## 2026-12-14 05:00 branch and PR hygiene
+
+Closed all seven dependabot PRs (#48 to #54) with a comment and deleted their branches: every target version is already in
+feature/v5 (react-router 7.18.7, minimatch 11.0.10, typescript-eslint 8.74.0, follow-redirects 1.16.3, cross-spawn 7.1.2,
+postcss-selector-parser 6.1.6, rustls 0.23.46, jsonwebtoken 10.3.0), checked against the lockfiles. Reversible (reopen a PR).
+Remote branches now: main, feature/v5, release/v3.x, fix/installer-venv-selfref.
+KEPT on purpose: `fix/installer-venv-selfref` is NOT folded into v5 (16 commits, none matched by patch-id, installer files still
+differ; Codex ported that work by hand). It is the Windows/Nuitka CI work Louis parked ("we'll circle back"); revisit it with
+that work and diff it against v5 before deleting. `release/v3.x` stays until the trunk plan (item 6 below) decides how Python
+releases are tagged. Local-only old-history branches (backup/*, docs/*, merge/*, prep/*, ...) are still to prune.
+
 ## 2026-12-14 04:45 UPDATE: rust-0.9.84 SHIPPED (supersedes the manual-state warnings in the 2026-12-13 STOPPING POINT)
 
 rust-0.9.84 is live (live parity 223/223 on the first compare, no retry needed; 319 of 415 routes on Rust; shadow stream healthy;
