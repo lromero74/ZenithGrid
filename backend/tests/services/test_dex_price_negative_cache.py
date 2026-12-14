@@ -132,7 +132,7 @@ class TestNegativeCache:
     async def test_a_positive_price_is_not_negative_cached_and_wins_over_a_stale_miss(self):
         service = DexWalletService()
         await api_cache.mark_not_found(dws._price_miss_key(1, PRICED.lower()), 600)
-        dws._price_cache[PRICED.lower()] = (2.5, __import__("time").time())
+        dws._price_cache[1, PRICED.lower()] = (2.5, __import__("time").time())
         prices, session = await fetch(service, 1, [PRICED], [])
         assert prices == {PRICED.lower(): 2.5}
         assert session.get.call_count == 0
@@ -152,3 +152,22 @@ class TestNegativeCache:
         holding = result["holdings"][0]
         assert holding["current_price_usd"] == 0 and holding["usd_value"] == 0.0
         assert result["total_usd_value"] == 0.0
+
+    @pytest.mark.parametrize("status", [200, 429, 503, None])
+    async def test_price_failure_blocks_wallet_cache(self, status):
+        portfolio = dws.WalletPortfolio(
+            chain_id=1, wallet_address="0xw", native_balance=Decimal("0"), native_symbol="ETH",
+            token_balances=[TokenBalance("GALA", UNPRICED, Decimal("1"), 8, 100_000_000)],
+        )
+        session, mocked = fake_coingecko([{}], status=status)
+        if status is None:
+            session.get.side_effect = TimeoutError()
+        with mocked, patch.object(dws.asyncio, "sleep", new_callable=AsyncMock):
+            await DexWalletService().format_portfolio_for_api(portfolio)
+        assert (portfolio.error is not None) == (status != 200)
+
+    async def test_same_address_different_chain_uses_own_price(self):
+        service = DexWalletService()
+        await fetch(service, 1, [PRICED], [{PRICED: {"usd": 2.5}}])
+        prices, _ = await fetch(service, 137, [PRICED], [{PRICED: {"usd": 7}}])
+        assert prices[PRICED.lower()] == 7

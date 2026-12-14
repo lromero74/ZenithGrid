@@ -29,7 +29,7 @@ COINGECKO_PLATFORM_IDS = {
 }
 
 # Cache for token prices (simple in-memory cache)
-_price_cache: Dict[str, tuple] = {}  # {address: (price, timestamp)}
+_price_cache: Dict[tuple[int, str], tuple] = {}  # {(chain, address): (price, timestamp)}
 PRICE_CACHE_TTL = 60  # seconds
 MAX_PRICE_CACHE_SIZE = 500  # Evict oldest entries beyond this
 
@@ -188,6 +188,7 @@ class DexWalletService:
         self,
         chain_id: int,
         token_addresses: List[str],
+        *, failures: Optional[List[str]] = None,
     ) -> Dict[str, float]:
         """
         Fetch USD prices for tokens from CoinGecko API.
@@ -217,8 +218,8 @@ class DexWalletService:
 
         for addr in token_addresses:
             addr_lower = addr.lower()
-            if addr_lower in _price_cache:
-                cached_price, cached_time = _price_cache[addr_lower]
+            if (chain_id, addr_lower) in _price_cache:
+                cached_price, cached_time = _price_cache[chain_id, addr_lower]
                 if now - cached_time < PRICE_CACHE_TTL:
                     prices[addr_lower] = cached_price
                     logger.info(f"Using cached price for {addr_lower}: ${cached_price}")
@@ -250,7 +251,7 @@ class DexWalletService:
                                     addr_lower = token_addr.lower()
                                     usd_price = price_data.get("usd", 0)
                                     prices[addr_lower] = usd_price
-                                    _price_cache[addr_lower] = (usd_price, now)
+                                    _price_cache[chain_id, addr_lower] = (usd_price, now)
                                     logger.info(f"CoinGecko price for {addr}: ${usd_price}")
                             else:
                                 logger.warning(f"No price data returned for {addr}")
@@ -258,12 +259,18 @@ class DexWalletService:
                                     _price_miss_key(chain_id, addr.lower()), PRICE_MISS_TTL
                                 )
                         elif response.status == 429:
+                            if failures is not None:
+                                failures.append(addr)
                             logger.warning("CoinGecko rate limit hit, stopping price fetch")
                             break
                         else:
+                            if failures is not None:
+                                failures.append(addr)
                             text = await response.text()
                             logger.warning(f"CoinGecko API error {response.status} for {addr}: {text[:200]}")
                 except Exception as e:
+                    if failures is not None:
+                        failures.append(addr)
                     logger.error(f"Error fetching price for {addr}: {e}")
 
                 # Small delay between requests to avoid rate limiting
@@ -471,7 +478,10 @@ class DexWalletService:
                 mapped_addr = LEGACY_TOKEN_PRICE_MAP[addr_lower]
                 if mapped_addr not in [a.lower() for a in token_addresses]:
                     token_addresses.append(mapped_addr)
-        token_prices = await self.fetch_token_prices(portfolio.chain_id, token_addresses)
+        failures: List[str] = []
+        token_prices = await self.fetch_token_prices(portfolio.chain_id, token_addresses, failures=failures)
+        if failures and not portfolio.error:
+            portfolio.error = "Incomplete token prices"
 
         # Add native token
         if portfolio.native_balance > 0:

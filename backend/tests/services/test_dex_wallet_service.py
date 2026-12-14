@@ -378,7 +378,7 @@ class TestFetchTokenPrices:
         service = DexWalletService()
 
         # Set fresh cache
-        dws._price_cache["0xcached"] = (42.0, time.time())
+        dws._price_cache[1, "0xcached"] = (42.0, time.time())
 
         result = await service.fetch_token_prices(1, ["0xCached"])
 
