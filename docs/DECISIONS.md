@@ -33,15 +33,15 @@ is wrong. Reason: a finished worker sat unnoticed for 2.5 hours behind an "inter
 
 1. **Finish rust-0.9.82**: smoke, nginx route map, stream restart, benchmark merge. Until it lands, the three new routes
    stay on Python and the 30 s portfolio weakness stays live.
-2. **Host reliability, without Ethernet.** Louis (2026-12-13): the host cannot be wired any time soon; revisit in
-   six months (about 2027-06-13). Evidence from the 2026-12-13 outage: at about 8:40 PM the host lost its internet
-   (NetworkManager went to CONNECTED_SITE at 20:43), then at 20:47:03 the WiFi access point (the home gateway,
-   192.168.12.1) stopped answering authentication and the host reconnected at 20:50:02. Power-save is off and the signal is
-   strong (-45 dBm, 866 Mbit). The internet loss came first, so Ethernet would only have avoided the last part of it;
-   the gateway or ISP is the likelier root. Software mitigations I drive instead: (a) the backstop now also checks the
-   public site and reports a non-200 straight away; (b) the Rust web service should not delay listening on an S3 brand read
-   (16 s on a bad network); (c) confirm the stream and trader recover on their own after an outage (they did: warmup went
-   from 1009 to 1350 of 1513 series ready within about 30 minutes with no intervention).
+2. **Host reliability on a 5G hotspot.** The home network's router is a 5G hotspot, and it lost its upstream
+   connection on 2026-12-13 from about 8:40 to 8:50 PM (confirmed by Louis; the host logs agree: internet lost first, then
+   the hotspot's WiFi stopped answering at 20:47 and the host rejoined at 20:50). Ethernet would not have helped, so there
+   is nothing to revisit on that. Treat multi-minute internet loss as normal operating conditions and design for it:
+   (a) the backstop checks the public site every 7 minutes and tells Louis at once on a non-200 twice in a row;
+   (b) the Rust web service should not delay listening on an S3 brand read (16 s without internet);
+   (c) tooling must not false-fail on a slow or offline moment (done for activation); (d) confirm every service recovers
+   on its own (stream warmup went from 1009 to 1350 of 1513 series ready in about 30 minutes with no intervention;
+   cloudflared and Tailscale reconnected by themselves).
 3. **Rust conversion, next slices.** Classify the ~84 remaining portable routes by risk and effort (read-only
    analysis), then port in small tested slices. Skip exchange-touching and trader-bound routes. Row-creating link
    routes (link-to-account, copy-to-account) after the read-only and update routes.
