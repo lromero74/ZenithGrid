@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- The portfolio of a wallet (DeFi) account now loads quickly: each wallet's result is cached for 45 seconds, and after that the last good result is shown at once while one refresh runs in the background (only one at a time, and a failed refresh keeps the last good value). Tokens that have no price are remembered for 10 minutes instead of being asked about on every page view. Before, every page view and refresh re-read the whole wallet, which took 10 to 38 seconds. The server now also logs how long each stage takes.
 - The host's container health check now reports a failure, instead of staying silent, when the trading stack will not start after the container is restarted.
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
