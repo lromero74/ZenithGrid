@@ -44,6 +44,25 @@ have no caller in the frontend or scripts and are retire candidates (confirm no 
 
 **Deploy source stays v5 tags** (decided 2026-12-13 earlier): a v3.x deploy would revert the live v5 frontend.
 
+## 2026-12-14 09:30 MCP access to the app (Louis's request): not built yet, planned in phases
+
+Finding: no MCP server exists in this app or in any note; the only MCP mentions in the repo are about our own coding agents' seat configs.
+Possible: yes. Design: a small separate MCP server process (official Python MCP SDK) that calls the app's existing REST API as the user,
+so every validation, permission (RBAC) and account-scoping rule applies unchanged; it never runs inside the trader. Phases:
+(1) READ-ONLY, stdio transport for Claude Desktop/Claude Code: accounts, balances, portfolio, positions/deals, bots and status, P&L and
+reports, settings, linked-bot sync state, market/stream health; plus ready-made "report" prompts. No server change needed beyond
+a login token (but JWT access tokens are short-lived, so phase 2 adds proper tokens).
+(2) SCOPED API TOKENS (Python server change, needs the v5.0.0 Python release path): per-user revocable tokens with scopes
+(read, bots:write, preferences:write...) mapped to the existing permission names, shown once, stored hashed, with an audit log of every MCP call.
+(3) WRITE TOOLS behind scopes: start/stop a bot, change budget percentage and bot/goal/schedule toggles and settings, sync linked bots;
+live accounts keep the explicit live-risk acknowledgement; every write returns what changed. NOT included at first: anything that
+places or cancels orders (market sell, panic sell, force close).
+(4) REMOTE endpoint (streamable HTTP behind Cloudflare, OAuth) for Claude mobile/web connectors.
+Safety rules: never return secrets (API keys, wallet keys, tokens); treat tool output text (bot names, news) as data not instructions;
+rate-limit; respect Coinbase usage thresholds (cached reads, no exchange calls from read tools beyond what the app already does).
+Open questions for Louis (defaults chosen so work is not blocked): which AI client(s) (default: Claude Desktop and Claude Code via stdio first);
+which settings may be toggled (default: bots start/stop and budget %, goal/schedule enable flags, notification prefs).
+
 ## 2026-12-14 09:00 DeFi account portfolio latency (10 to 38 s): analysis and plan
 
 Analysis: docs/PORTFOLIO_LATENCY_ANALYSIS.md. Root cause (by code): the DEX portfolio path (portfolio_fetch_service.get_dex_portfolio)
