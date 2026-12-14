@@ -3,7 +3,14 @@ Per-exchange portfolio fetchers — Coinbase CEX, DEX wallets, generic CEX, pape
 """
 
 import asyncio
+import copy
+import functools
+import hashlib
 import logging
+import time
+from dataclasses import dataclass
+from typing import Optional
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.exceptions import ExchangeUnavailableError
@@ -19,8 +26,15 @@ from app.services.portfolio_calculations import (
     _compute_balance_breakdown,
     _compute_position_pnl,
 )
+from app.utils.swr_cache import swr_get, swr_peek
 
 logger = logging.getLogger(__name__)
+
+# DEX portfolio result cache (balances and prices on a wallet move slowly; a live
+# read costs 10-38 s). Fresh values are served as-is; for DEX_PORTFOLIO_STALE_SECONDS
+# after that the last good value is served while ONE background refresh runs.
+DEX_PORTFOLIO_FRESH_SECONDS = 45
+DEX_PORTFOLIO_STALE_SECONDS = 600
 
 
 async def get_cex_portfolio(
@@ -145,56 +159,104 @@ async def get_cex_portfolio(
     return result
 
 
-async def get_dex_portfolio(
-    account: Account,
-    db: AsyncSession,
-    get_coinbase_for_account_func,
-) -> dict:
-    """
-    Get portfolio for a DEX (wallet) account.
+@dataclass(frozen=True)
+class _DexLive:
+    """What one live DEX read produced; this (not the account-specific response) is cached."""
 
-    Args:
-        account: The DEX account to get portfolio for
-        db: Database session
-        get_coinbase_for_account_func: Function to create a Coinbase client for an account
+    formatted: dict
+    native_balance: float
+    timings: dict
 
-    Returns:
-        Dict with portfolio data including holdings and balances
+
+def _dex_cache_key(account_id: int, chain_id: int, wallet_address: str, rpc_url: Optional[str]) -> str:
+    """Cache key for one account's DEX portfolio.
+
+    Scoped to the account (rule 12) and to everything that changes what is read, so
+    editing the wallet, chain or RPC misses the old entry. The RPC URL can embed a
+    provider API key, so only a hash of it goes into the key.
     """
-    # Get ETH/USD price for valuations (from same user's CEX account or fallback)
+    rpc_fingerprint = hashlib.sha256((rpc_url or "").encode()).hexdigest()[:16]
+    return f"portfolio_dex:{account_id}:{chain_id}:{(wallet_address or '').lower()}:{rpc_fingerprint}"
+
+
+def _log_dex_timing(account_id: int, cache: str, total_ms: int, timings: Optional[dict] = None) -> None:
+    """One structured INFO line per DEX portfolio request (never wallet, RPC URL or keys)."""
+    parts = [f"account_id={account_id}", f"cache={cache}", f"total_ms={total_ms}"]
+    if timings:
+        parts.extend(f"{name}={value}" for name, value in timings.items())
+    logger.info("dex_portfolio_timing %s", " ".join(parts))
+
+
+async def _resolve_dex_price_client(user_id: int, db: AsyncSession, get_coinbase_for_account_func):
+    """Build the Coinbase client used for ETH/BTC prices from the user's CEX account.
+
+    Runs on the request's own session BEFORE any (possibly background) live read, so
+    the cached fetch never holds the request session. Returns None when no client is
+    available; prices are then reported as unavailable (0), never a stale guess.
+    """
     try:
-        # Find a CEX account belonging to the same user for price data
         cex_result = await db.execute(
             select(Account).where(
-                Account.user_id == account.user_id,
+                Account.user_id == user_id,
                 Account.type == "cex",
                 Account.is_active.is_(True)
             ).order_by(Account.is_default.desc(), Account.created_at)
             .limit(1)
         )
         cex_account = cex_result.scalar_one_or_none()
-
         if cex_account and cex_account.api_key_name and cex_account.api_private_key:
-            coinbase = await get_coinbase_for_account_func(cex_account)
-            eth_usd_price = await coinbase.get_current_price("ETH-USD")
-            btc_usd_price = await coinbase.get_btc_usd_price()
-        else:
-            raise ValueError("No CEX account available for price data")
+            return await get_coinbase_for_account_func(cex_account)
+        logger.warning(
+            "DEX portfolio: no CEX account with credentials for price data; reporting prices as unavailable (0)"
+        )
     except Exception:
-        # Fallback prices if Coinbase is not available
-        # No live price source — surface missing data as zero-valued rather than a stale
-        # hardcoded guess that silently misvalues the portfolio (rule 13 spirit).
         logger.warning("DEX portfolio: price fetch failed; reporting prices as unavailable (0)", exc_info=True)
-        eth_usd_price = 0.0
-        btc_usd_price = 0.0
+    return None
 
-    # Fetch wallet portfolio from blockchain
+
+async def _fetch_dex_reference_prices(coinbase) -> tuple:
+    """ETH/USD and BTC/USD for valuations; (0.0, 0.0) when unavailable.
+
+    No live price source means surface missing data as zero-valued rather than a stale
+    hardcoded guess that silently misvalues the portfolio (rule 13 spirit).
+    """
+    if coinbase is None:
+        return 0.0, 0.0
+    try:
+        eth_usd_price = await coinbase.get_current_price("ETH-USD")
+        btc_usd_price = await coinbase.get_btc_usd_price()
+        return eth_usd_price, btc_usd_price
+    except Exception:
+        logger.warning("DEX portfolio: price fetch failed; reporting prices as unavailable (0)", exc_info=True)
+        return 0.0, 0.0
+
+
+async def _fetch_dex_portfolio_live(
+    reason: str,
+    *,
+    account_id: int,
+    chain_id: int,
+    wallet_address: str,
+    rpc_url: Optional[str],
+    coinbase,
+) -> tuple:
+    """One uncached read of a DEX wallet: prices, balances, valuation. Takes primitives only
+    (never the request session) because the shared fetch can outlive the request."""
+
+    def _ms(start: float, end: float) -> int:
+        return int((end - start) * 1000)
+
+    t0 = time.perf_counter()
+    eth_usd_price, btc_usd_price = await _fetch_dex_reference_prices(coinbase)
+    t1 = time.perf_counter()
+
     portfolio = await dex_wallet_service.get_wallet_portfolio(
-        chain_id=account.chain_id or 1,
-        wallet_address=account.wallet_address or "",
-        rpc_url=account.rpc_url,
+        chain_id=chain_id,
+        wallet_address=wallet_address,
+        rpc_url=rpc_url,
         include_tokens=True,
     )
+    t2 = time.perf_counter()
 
     if portfolio.error:
         logger.warning(f"Error fetching DEX portfolio: {portfolio.error}")
@@ -205,8 +267,26 @@ async def get_dex_portfolio(
         eth_usd_price=eth_usd_price,
         btc_usd_price=btc_usd_price,
     )
+    t3 = time.perf_counter()
 
-    # Add account info and PnL placeholders
+    timings = {
+        "coinbase_ms": _ms(t0, t1),
+        "balance_ms": _ms(t1, t2),
+        "price_ms": _ms(t2, t3),
+        "tokens": len(portfolio.token_balances),
+    }
+    if reason == "refresh":
+        # No request is waiting on a background refresh, so it logs its own line.
+        _log_dex_timing(account_id, "refresh", _ms(t0, t3), timings)
+    live = _DexLive(formatted=formatted, native_balance=float(portfolio.native_balance), timings=timings)
+    # A wallet read that reported an error is returned to a waiting caller (as before)
+    # but never cached and never replaces a last good value.
+    return live, not portfolio.error
+
+
+def _build_dex_response(account: Account, live: _DexLive) -> dict:
+    """Per-request response: the cached read plus this account's own name/PnL placeholders."""
+    formatted = copy.deepcopy(live.formatted)
     formatted["account_id"] = account.id
     formatted["account_name"] = account.name
     formatted["account_type"] = "dex"
@@ -216,14 +296,67 @@ async def get_dex_portfolio(
     }
     formatted["balance_breakdown"] = {
         "eth": {
-            "total": float(portfolio.native_balance),
+            "total": live.native_balance,
             "reserved_by_bots": 0.0,
             "in_open_positions": 0.0,
-            "free": float(portfolio.native_balance),
+            "free": live.native_balance,
         }
     }
-
     return formatted
+
+
+async def get_dex_portfolio(
+    account: Account,
+    db: AsyncSession,
+    get_coinbase_for_account_func,
+) -> dict:
+    """
+    Get portfolio for a DEX (wallet) account.
+
+    A live read takes 10-38 s, so results are cached per account with single-flight
+    and stale-while-revalidate (see app.utils.swr_cache): concurrent cold callers
+    share one read, and a stale value is served at once while one background refresh
+    runs. A failed refresh keeps the last good value; errors are never cached.
+
+    Args:
+        account: The DEX account to get portfolio for
+        db: Database session
+        get_coinbase_for_account_func: Function to create a Coinbase client for an account
+
+    Returns:
+        Dict with portfolio data including holdings and balances
+    """
+    started = time.perf_counter()
+    account_id = account.id
+    key = _dex_cache_key(account_id, account.chain_id or 1, account.wallet_address or "", account.rpc_url)
+
+    live, state = await swr_peek(key)
+    if state == "fresh":
+        status = "hit"
+    else:
+        # A live read is needed (cold) or wanted (stale): resolve what it needs from
+        # the request session now, then let the read run without it.
+        coinbase = await _resolve_dex_price_client(account.user_id, db, get_coinbase_for_account_func)
+        fetch = functools.partial(
+            _fetch_dex_portfolio_live,
+            account_id=account_id,
+            chain_id=account.chain_id or 1,
+            wallet_address=account.wallet_address or "",
+            rpc_url=account.rpc_url,
+            coinbase=coinbase,
+        )
+        live, status = await swr_get(
+            key, fetch,
+            fresh_seconds=DEX_PORTFOLIO_FRESH_SECONDS,
+            stale_seconds=DEX_PORTFOLIO_STALE_SECONDS,
+            label=f"dex_portfolio account_id={account_id}",
+        )
+
+    _log_dex_timing(
+        account_id, status, int((time.perf_counter() - started) * 1000),
+        live.timings if status == "miss" else None,
+    )
+    return _build_dex_response(account, live)
 
 
 async def get_generic_cex_portfolio(

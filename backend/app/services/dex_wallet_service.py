@@ -15,6 +15,7 @@ from typing import Dict, List, Optional
 import aiohttp
 from web3 import Web3
 
+from app.cache import api_cache
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,14 @@ COINGECKO_PLATFORM_IDS = {
 _price_cache: Dict[str, tuple] = {}  # {address: (price, timestamp)}
 PRICE_CACHE_TTL = 60  # seconds
 MAX_PRICE_CACHE_SIZE = 500  # Evict oldest entries beyond this
+
+# Negative cache: CoinGecko answered 200 with an empty body (it has no price for this
+# token). Remember that per (chain, address) so the miss stops costing a request per call.
+PRICE_MISS_TTL = 600  # seconds
+
+
+def _price_miss_key(chain_id: int, addr_lower: str) -> str:
+    return f"dex_price_miss:{chain_id}:{addr_lower}"
 
 
 def prune_price_cache() -> int:
@@ -214,6 +223,11 @@ class DexWalletService:
                     prices[addr_lower] = cached_price
                     logger.info(f"Using cached price for {addr_lower}: ${cached_price}")
                     continue
+            if await api_cache.is_not_found(_price_miss_key(chain_id, addr_lower)):
+                # CoinGecko recently had no price for this token: skip the request. It
+                # simply has no entry in `prices`, so it is valued exactly as before.
+                logger.debug(f"Skipping price lookup for {addr_lower}: recently had no price data")
+                continue
             addresses_to_fetch.append(addr)
 
         if not addresses_to_fetch:
@@ -240,6 +254,9 @@ class DexWalletService:
                                     logger.info(f"CoinGecko price for {addr}: ${usd_price}")
                             else:
                                 logger.warning(f"No price data returned for {addr}")
+                                await api_cache.mark_not_found(
+                                    _price_miss_key(chain_id, addr.lower()), PRICE_MISS_TTL
+                                )
                         elif response.status == 429:
                             logger.warning("CoinGecko rate limit hit, stopping price fetch")
                             break
