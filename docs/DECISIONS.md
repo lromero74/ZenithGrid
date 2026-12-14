@@ -44,6 +44,45 @@ have no caller in the frontend or scripts and are retire candidates (confirm no 
 
 **Deploy source stays v5 tags** (decided 2026-12-13 earlier): a v3.x deploy would revert the live v5 frontend.
 
+### STOPPING POINT 2026-12-13 ~22:40 PT (Claude at 91% usage; Louis asked for a stable stop)
+
+**Prod state (verified):** rust-0.9.82 live (live parity 223/223, 321 of 415 routes on Rust incl. the three sync-to-linked
+routes, 60 s delegation timeout). Python web and trader unchanged (host checkout v3.70.22). Frontend rc.7 live. All five
+services active, public site 200. Stream warmup was recovering from the 8:40 PM 5G-hotspot outage plus my smoke runs
+(1263 -> 1463 of 1513 series ready within minutes); trading evaluation never blocked; all accounts paper.
+
+**Manual state on the host that is NOT in the live release (important):** `/etc/nginx/zenithgrid/rust-routes.conf` has
+`GET /api/positions/panic-sell-status/{id}` and `GET /api/account/conversion-status/{id}` pointed at `zg_python` by hand
+(backups `rust-routes.conf.bak-claude-20261213-panic-status` and `...-status2`). ANY Rust activation of a release older than
+rust-0.9.83 reinstalls the map and puts them back on Rust, which breaks panic-sell progress polling. rust-0.9.83 (tagged
+and pushed, on feature/v5) carries the permanent ledger pin; ship it next. Until then, after any activation re-apply the
+two `zg_python` lines, `sudo nginx -t`, `sudo systemctl reload nginx`, then check `x-zenith-backend` is not `rust`.
+
+**Not done yet, in this order:**
+1. Benchmark for rust-0.9.82 was NOT recorded (held back on purpose: it hammers routes, and the stream's repair budget was
+   throttled by my smoke runs). Once warmup is at plateau: on the host `python3 ~/ZenithGrid-rs/releases/rust-0.9.82/bench_routes.py
+   ~/ZenithGrid-rs/releases/rust-0.9.82/route_ledger.json --tag rust-0.9.82 > docs/rust_perf/rust-0.9.82.json`, then
+   `python3 deployment/rust/perf_report.py` and commit both on a bench branch.
+2. Fix the release smoke's two weaknesses BEFORE shipping again (each failed attempt makes real Coinbase calls and tripped
+   429s that dented the stream): (a) Rust `untradable.rs` probes ~14 public products in a burst after every restart (cold
+   in-process dead cache) so Coinbase answers 429 and the answer is incomplete; pace the probes and retry 429 once;
+   (b) `live_parity.py` should retry a differing result once after a pause for routes that probe Coinbase
+   (untradable-positions, accounts/{id}/portfolio). Workaround used tonight: a copy of the activation script that warms
+   the cache before the unchanged smoke, kept on the host at `~/ZenithGrid-rs/tmp/activate-warm-0982.sh` (run it with the
+   tag; it is the stock script plus a two-call warm-up before the smoke).
+3. Ship rust-0.9.83 (`deployment/rust/ship-rust.sh rust-0.9.83` from a detached worktree with `backend/venv` symlinked and a
+   free PARITY_PG_PORT). Check `readlink ~/ZenithGrid-rs/current` and port 8200 health before trusting a "health check
+   failed" message: a slow S3 brand read once delayed Rust's startup by 16 s (fixed in 0.9.82's activation wait).
+4. Next Rust slice: bot link-to-account (4-route link/copy family per docs/RUST_ROUTE_CLASSIFICATION.md). A worker was
+   stopped mid-way; its UNREVIEWED, uncommitted files are in `.claude/worktrees/rust-bot-link-to-account`
+   (`backend-rs/src/routes/bots/link_to_account.rs`, `parity/test_bot_link_to_account.py`, edit to `bots.rs`). Treat as a
+   draft: review fully and run mutants, or restart the slice from scratch.
+5. Then the rest of the queue below. Ssh to the host with the Tailscale IP 100.124.187.80 when `fedora.local` flaps.
+
+**Lessons:** a worker's "interim / waiting on background work" notice can hide a finished worker (check its transcript and
+processes); never run the smoke repeatedly against Coinbase-backed routes; the smoke token and activation health wait were
+too short (fixed in 0.9.82); the host's network is a 5G hotspot and multi-minute outages are normal.
+
 ### Priority queue (Claude's order, with reasons)
 
 1. **Finish rust-0.9.82**: smoke, nginx route map, stream restart, benchmark merge. Until it lands, the three new routes
