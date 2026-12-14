@@ -337,6 +337,43 @@ class TestCreateManualTransfer:
             )
         assert exc_info.value.status_code == 404
 
+    @pytest.mark.parametrize("raw,expected", [
+        ("2026-09-01T12:30:45+02:00", datetime(2026, 9, 1, 10, 30, 45)),
+        ("2026-09-01T12:30:45Z", datetime(2026, 9, 1, 12, 30, 45)),
+        ("2026-09-01T12:30:45-05:00", datetime(2026, 9, 1, 17, 30, 45)),
+        (1725148800, datetime(2024, 9, 1, 0, 0, 0)),
+        ("2026-09-01T12:30:45", datetime(2026, 9, 1, 12, 30, 45)),
+    ])
+    def test_manual_transfer_schema_normalizes_occurred_at_to_naive_utc(self, raw, expected):
+        """Aware inputs (offset, Z, Unix timestamp) become naive UTC at the boundary.
+
+        pydantic parses them as AWARE datetimes; the column is naive UTC and
+        asyncpg rejects an aware value, which made the route answer 500.
+        """
+        from app.routers.transfers_router import ManualTransferCreate
+
+        body = ManualTransferCreate(
+            account_id=1, transfer_type="deposit", amount=1.0, currency="USD",
+            occurred_at=raw,
+        )
+        assert body.occurred_at.tzinfo is None
+        assert body.occurred_at == expected
+
+    @pytest.mark.asyncio
+    async def test_create_manual_transfer_with_offset_datetime_stores_utc(self, db_session, transfers_user):
+        """An offset timestamp is stored (and echoed) as naive UTC instead of failing."""
+        from app.routers.transfers_router import (
+            create_manual_transfer, ManualTransferCreate,
+        )
+
+        user, account = transfers_user
+        body = ManualTransferCreate(
+            account_id=account.id, transfer_type="deposit", amount=5.0, currency="USD",
+            occurred_at="2026-09-01T12:30:45+02:00",
+        )
+        result = await create_manual_transfer(body=body, db=db_session, current_user=user)
+        assert result["occurred_at"] == "2026-09-01T10:30:45"
+
     def test_manual_transfer_schema_rejects_invalid_type(self):
         """Failure: transfer_type must be 'deposit' or 'withdrawal'."""
         from pydantic import ValidationError

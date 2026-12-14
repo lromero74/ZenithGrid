@@ -109,7 +109,8 @@ async def terminate_sessions(
     Any authenticated user can manage their own sessions.
     """
     terminated = 0
-    for sid in body.session_ids:
+    # De-duplicate (order kept): a repeated id would otherwise be counted twice.
+    for sid in dict.fromkeys(body.session_ids):
         if sid == current_sid:
             continue  # Never terminate own session
         # Verify ownership — silently skip sessions that don't belong to the caller

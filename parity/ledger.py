@@ -253,18 +253,16 @@ PYTHON_ROUTED = {
     # for the 20 DB-local routes (alert-rules, blacklist overrides, bot
     # logs/scanner-logs, news voice-subscriptions, sources, telegram,
     # templates, users display-name) and unpinned them; they are gone from
-    # this set. What remains below stays pinned: engine/safety-adjacent
-    # mutations whose Rust handlers still lack the checks AND whose effects
-    # reach beyond local prefs (rebalancer config drives live trading,
-    # send-mfa is a panic-sell flow step, propguard reset re-arms a killed
-    # account, sessions terminate ends live sessions, transfers move money).
+    # this set. The manual transfer create/delete (orders:write) and the two
+    # sessions terminate routes (preferences:write) followed on 2026-12-14
+    # (parity/test_perm_gates_transfers_sessions.py). What remains below
+    # stays pinned: engine/safety-adjacent mutations whose Rust handlers
+    # still lack the checks AND whose effects reach beyond local prefs
+    # (rebalancer config drives live trading, send-mfa is a panic-sell flow
+    # step, propguard reset re-arms a killed account).
     "PUT /api/bots/rebalancer",
     "POST /api/positions/panic-sell-send-mfa",
     "POST /api/propguard/{account_id}/reset",
-    "POST /api/sessions/terminate",
-    "POST /api/sessions/terminate-others",
-    "POST /api/transfers",
-    "DELETE /api/transfers/{transfer_id}",
     # v3.60.0 owner rule: trading-path routes stay on Python (see
     # TRADING_PATH below) until Rust has a live exchange client and the
     # route is certified.

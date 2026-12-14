@@ -51,6 +51,9 @@ use crate::pytime::{isoformat, opt_iso, utcnow};
 use crate::routes::accounts::ACCOUNTS_WRITE;
 use crate::version::is_release_tag;
 
+/// Permission string of `Perm.ORDERS_WRITE` (guards the manual transfer routes).
+pub const ORDERS_WRITE: &str = "orders:write";
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route("/api/health", get(health_check))
@@ -1118,11 +1121,10 @@ fn req_datetime(
                 None
             }
         },
-        // Numbers (and bools, which are ints to pydantic) parse as Unix
-        // timestamps — but tz-AWARE ones, which the naive column rejects at
-        // INSERT (probed 500). Validation itself passes, so the caller
-        // records the shape and fails after the account lookup, exactly like
-        // Python (missing account still 404s first).
+        // Numbers parse as Unix timestamps; like every tz-aware input they are
+        // stored as naive UTC (Python normalizes with `NaiveUtcDatetime`).
+        // Numbers beyond the year 0000..9999 range also 422 in both backends,
+        // but pydantic's message differs (not mirrored; no client sends them).
         Value::Number(n) => match parse_py_datetime(&n.to_string()) {
             Ok(dt) => Some(dt),
             Err(e) => {
@@ -1133,34 +1135,26 @@ fn req_datetime(
                 None
             }
         },
-        Value::Bool(b) => match parse_py_datetime(if *b { "1" } else { "0" }) {
-            Ok(dt) => Some(dt),
-            Err(e) => {
-                errors.push(json!({"type": "datetime_from_date_parsing",
-                    "loc": ["body", name],
-                    "msg": format!("Input should be a valid datetime or date, {e}"),
-                    "input": v, "ctx": {"error": e}}));
-                None
-            }
-        },
+        // null, bool, array, object: pydantic's datetime_type (bool is NOT an
+        // int here, probed on the pinned pydantic).
         _ => {
-            errors.push(
-                json!({"type": "datetime_from_date_parsing", "loc": ["body", name],
-                "msg": "Input should be a valid datetime or date, input is not a valid datetime",
-                "input": v}),
-            );
+            errors.push(json!({"type": "datetime_type", "loc": ["body", name],
+                "msg": "Input should be a valid datetime", "input": v}));
             None
         }
     }
 }
 
-/// POST /api/transfers (manual entry; the account must be OWNED, not merely
-/// shared — members get the same 404 as strangers).
+/// POST /api/transfers (manual entry; `orders:write`; the account must be
+/// OWNED, not merely shared — members get the same 404 as strangers).
 async fn create_manual_transfer(
     State(state): State<AppState>,
     user: CurrentUser,
     body: Bytes,
 ) -> ApiResult<Json<Value>> {
+    // The permission dependency solves before body validation (probed): a
+    // caller without orders:write gets 403 even for a garbage body.
+    require_permission(&user, ORDERS_WRITE)?;
     let mut errors = Errors::default();
     let obj = jbody::parse_object(&body, &mut errors);
     // A missing/unparseable body short-circuits to its single error —
@@ -1193,22 +1187,18 @@ async fn create_manual_transfer(
     );
     let amount_usd = amount_usd.expect("validated");
 
+    // Out-of-i32 ids 500 at the integer-column bind (asyncpg int4 overflow in
+    // Python) — never saturate (reports.rs `i32col` convention).
+    let account_id =
+        i32::try_from(account_id).map_err(|_| ApiError::internal("integer out of range"))?;
     let owned: Option<(i32,)> =
         sqlx::query_as("SELECT id FROM trading.accounts WHERE id = $1 AND user_id = $2")
-            .bind(id32(Some(account_id)))
+            .bind(account_id)
             .bind(user.user.id)
             .fetch_optional(&state.db)
             .await?;
     if owned.is_none() {
         return Err(ApiError::not_found("Account not found"));
-    }
-    // Numeric/bool datetimes validate but insert tz-aware into a naive
-    // column: Python 500s here. Mirror the failure point, not the message.
-    if matches!(
-        o.get("occurred_at"),
-        Some(Value::Number(_)) | Some(Value::Bool(_))
-    ) {
-        return Err(ApiError::internal("tz-aware occurred_at"));
     }
     let now = utcnow();
     let row: TransferRow = sqlx::query_as(
@@ -1219,7 +1209,7 @@ async fn create_manual_transfer(
          occurred_at, source, created_at",
     )
     .bind(user.user.id)
-    .bind(id32(Some(account_id)))
+    .bind(account_id)
     .bind(&transfer_type)
     .bind(amount)
     .bind(&currency)
@@ -1231,16 +1221,22 @@ async fn create_manual_transfer(
     Ok(Json(transfer_json(&row)))
 }
 
-/// DELETE /api/transfers/{transfer_id} (manual entries; user-scoped)
+/// DELETE /api/transfers/{transfer_id} (`orders:write`; user-scoped)
 async fn delete_transfer(
     State(state): State<AppState>,
     user: CurrentUser,
     Path(raw_id): Path<String>,
 ) -> ApiResult<Json<Value>> {
+    // The permission dependency solves before the path id is validated and
+    // before the 404 (probed): no orders:write is a 403 for any id.
+    require_permission(&user, ORDERS_WRITE)?;
     let mut p = Params::new(None);
     let id = p.path_int("transfer_id", &raw_id);
     p.finish()?;
-    let tid = id32(id);
+    // Out-of-i32 ids 500 at the integer-column bind (asyncpg int4 overflow in
+    // Python) — never saturate (reports.rs `i32col` convention).
+    let tid = i32::try_from(id.expect("validated"))
+        .map_err(|_| ApiError::internal("integer out of range"))?;
     let hit: Option<(i32,)> =
         sqlx::query_as("SELECT id FROM reporting.account_transfers WHERE id = $1 AND user_id = $2")
             .bind(tid)
@@ -1250,8 +1246,10 @@ async fn delete_transfer(
     if hit.is_none() {
         return Err(ApiError::not_found("Transfer not found"));
     }
-    sqlx::query("DELETE FROM reporting.account_transfers WHERE id = $1")
+    // Scoped again on the write (rule 12): the row was just matched on user_id.
+    sqlx::query("DELETE FROM reporting.account_transfers WHERE id = $1 AND user_id = $2")
         .bind(tid)
+        .bind(user.user.id)
         .execute(&state.db)
         .await?;
     Ok(Json(json!({ "detail": "Transfer deleted" })))

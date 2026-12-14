@@ -9,7 +9,7 @@ Endpoints for managing deposit/withdrawal tracking:
 """
 
 import logging
-from app.utils.timeutil import utcnow
+from app.utils.timeutil import NaiveUtcDatetime, utcnow
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -36,7 +36,7 @@ class ManualTransferCreate(BaseModel):
     amount: float = Field(..., gt=0)
     currency: str = Field(..., min_length=1, max_length=10)
     amount_usd: Optional[float] = Field(None, ge=0)
-    occurred_at: datetime
+    occurred_at: NaiveUtcDatetime
 
 
 class TransferOut(BaseModel):

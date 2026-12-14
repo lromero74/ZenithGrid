@@ -268,6 +268,37 @@ class TestSessionsAuthRequired:
 
 class TestTerminateEdgeCases:
     @pytest.mark.asyncio
+    async def test_terminate_duplicate_ids_counted_once(self, app, db_session, test_user):
+        """The same session id listed twice ends it once and reports terminated: 1.
+
+        Production sessions run with autoflush=False (app.database), so the first
+        end_session is still unflushed when the duplicate is looked up: the same
+        object was ended and counted twice. Mirror that here.
+        """
+        db_session.sync_session.autoflush = False
+        for sid in ["dup-current", "dup-target"]:
+            await create_session(
+                user_id=test_user.id, session_id=sid,
+                ip_address="10.0.0.1", user_agent=None, expires_at=None, db=db_session,
+            )
+        await db_session.flush()
+
+        _apply_user_and_sid_overrides(app, test_user, "dup-current")
+
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            resp = await client.post(
+                "/api/sessions/terminate",
+                json={"session_ids": ["dup-target", "dup-target"]},
+            )
+
+        assert resp.status_code == 200
+        assert resp.json()["terminated"] == 1
+        remaining = {s.session_id for s in await get_user_sessions(test_user.id, db_session)}
+        assert remaining == {"dup-current"}
+
+    @pytest.mark.asyncio
     async def test_terminate_nonexistent_session(self, app, db_session, test_user):
         """Terminate a session that doesn't exist succeeds with terminated: 0."""
         _apply_user_and_sid_overrides(app, test_user, "my-sid")

@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 
+## [rust-0.9.86] - 2026-12-14
+
+### Changed
+- Creating and deleting manual transfers, and ending your other sessions, are now served by the Rust backend, with the same results as before. Each now checks the same permission as the Python backend before doing anything else (transfers need order-writing rights, session changes need preference-writing rights), and the transfer delete and session end only ever touch your own rows.
+
+### Fixed
+- A manual transfer with a time zone in its date (an offset, a trailing Z or a Unix timestamp) used to fail with a server error; it is now stored as UTC. Both backends behave the same way.
+- Ending sessions with the same session id listed twice no longer counts it twice.
+
 ## [rust-0.9.85] - 2026-12-14
 
 ### Changed
