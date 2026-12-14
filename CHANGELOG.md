@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 
+## [frontend-v5.0.0-rc.7] - 2026-12-13
+
+### Fixed
+- The bot editor now saves a Budget Percentage with two decimals, such as the 33.33 the Bot Budget Rebalancer sets. The browser used to refuse the save because the field only accepted one decimal.
+
 ## [rust-0.9.81] - 2026-12-13
 
 ### Changed
