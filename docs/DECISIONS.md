@@ -44,6 +44,23 @@ have no caller in the frontend or scripts and are retire candidates (confirm no 
 
 **Deploy source stays v5 tags** (decided 2026-12-13 earlier): a v3.x deploy would revert the live v5 frontend.
 
+## 2026-12-14 10:00 user API keys (Louis: "standard API key access for users to their accounts"): first-class feature, MCP P2 rides on it
+
+Requirement: every user can create API keys for their own accounts and use them from any HTTP client (and from MCP). Decision: one
+scoped, revocable API-key system serves both, so MCP phase 2 IS this feature. Design (defaults, to be security-reviewed before build):
+key format `zgk_<id>_<secret>` sent as `Authorization: Bearer` (the auth layer tells it from a JWT by prefix); store only a hash of the secret
+(constant-time compare), shown once at creation with a prefix kept for display; per key: name, scopes (`read`, plus the existing permission
+names such as bots:write, preferences:write, reports:write; `orders:write` off by default), optional account allowlist (rule 12), optional
+expiry, last-used time and IP, per-key rate limit, instant revoke; every call written to an audit log. A key never grants admin and can never
+change credentials/MFA/password, create or list other keys, or manage sessions; creating a key needs a fresh login (and MFA if enabled).
+Order-placing, cancelling and panic-sell routes stay out of reach of keys until explicitly designed. Needs: a new table (migration: backup,
+stop writers, migrate PostgreSQL alone per CLAUDE.md), the auth check in BOTH backends (Python and Rust serve different routes behind the
+same nginx map, so a key must authenticate identically on both; parity tests incl. revoked/expired/wrong-scope/other-user/other-account),
+a settings page to manage keys, user-facing API docs (OpenAPI is the base), and a multiuser-security review. Because it is security-critical I
+will use a one-shot higher-thinking design/abuse consult (allowed for hard design choices) before the build. Depends on the v5.0.0 Python
+release path. Sequence: v5.0.0 first, then keys design review, then the build slice, then MCP P2/P3 on top; MCP P1 (read-only, today's login)
+can start earlier.
+
 ## 2026-12-14 09:30 MCP access to the app (Louis's request): not built yet, planned in phases
 
 Finding: no MCP server exists in this app or in any note; the only MCP mentions in the repo are about our own coding agents' seat configs.
@@ -205,7 +222,7 @@ too short (fixed in 0.9.82); the host's network is a 5G hotspot and multi-minute
 | Rust conversion | rust-0.9.85 live, 320 of 415 routes on Rust; rust-0.9.86 (4 more: transfers, sessions) shipping | Slice 3 (report goal/schedule unpin), cross-owner sync |
 | v5 as trunk | Decided (Option A, first release `v5.0.0`); waits for the 0.9.86 ship to finish | cut release commit, fast-forward main, tag, `zgctl deploy` |
 | Portfolio latency (DeFi account, 10 to 38 s) | Worker building timing log + cache + negative price cache | review, ship in v5.0.x |
-| MCP access (Louis) | Not started. Designed in phases (docs/DECISIONS.md 2026-12-14 09:30). Phase 1 read-only stdio server is independent of server releases and is the NEXT worker slot after the portfolio cache. | P1 read-only; P2 scoped tokens (needs v5.0.0); P3 write toggles; P4 remote |
+| MCP access + user API keys (Louis) | Not started. API keys are the foundation (decision 10:00); MCP P2 rides on them. Designed in phases (docs/DECISIONS.md 2026-12-14 09:30). Phase 1 read-only stdio server is independent of server releases and is the NEXT worker slot after the portfolio cache. | P1 read-only; P2 scoped tokens (needs v5.0.0); P3 write toggles; P4 remote |
 | Prod health | all services active, both domains 200, stream at plateau | n/a |
 
 ### Priority queue (Claude's order, with reasons)
@@ -232,4 +249,4 @@ too short (fixed in 0.9.82); the host's network is a 5G hotspot and multi-minute
    (queued Python changes: link-group cleanup, goal sync fix, container guard). Write the plan before touching tags.
 7. **Windows/Nuitka CI**: deferred by Louis ("we'll circle back").
 8. **Retroactive review of Codex's v5 commits** when Louis asks.
-9. **MCP access to the app** (Louis, 2026-12-14): phases in the 09:30 entry; report phase status in every status update.
+9. **MCP access to the app and user API keys** (Louis, 2026-12-14): MCP phases in the 09:30 entry, the API-key design in the 10:00 entry; report both in every status update.
