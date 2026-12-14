@@ -697,7 +697,7 @@ def test_aggregate_portfolio_drift_passes_and_structure_fails():
     assert live_parity.probe(AGG_PORTFOLIO, AGG_PORTFOLIO, "tok", fetcher=drift)[0]
     keyed = scripted([((200, body(near[0])),
                        (200, body(dict(near[1], extra=1))))])
-    assert not live_parity.probe(AGG_PORTFOLIO, AGG_PORTFOLIO, "tok", fetcher=keyed)[0]
+    assert not live_parity.probe(AGG_PORTFOLIO, AGG_PORTFOLIO, "tok", fetcher=keyed, sleep=no_sleep)[0]
 
 
 def test_portfolio_price_drift_passes_and_structure_fails():
@@ -718,7 +718,7 @@ def test_portfolio_price_drift_passes_and_structure_fails():
     assert live_parity.probe(PORTFOLIO, PORTFOLIO, "tok", fetcher=drift)[0]
     keyed = scripted([((200, body(near[0])),
                        (200, body({**near[1], "extra": 1})))])
-    assert not live_parity.probe(PORTFOLIO, PORTFOLIO, "tok", fetcher=keyed)[0]
+    assert not live_parity.probe(PORTFOLIO, PORTFOLIO, "tok", fetcher=keyed, sleep=no_sleep)[0]
 
 
 DUST_SWEEP = "/api/accounts/{account_id}/dust-sweep-settings"
@@ -769,7 +769,7 @@ def test_paper_price_staleness_passes_and_structure_fails():
          "holdings": [{"asset": "AAVE", "usd_value": 110000.0}]},
     )
     wide = scripted([((200, body(far[0])), (200, body(far[1])))])
-    assert not live_parity.probe(PORTFOLIO, PORTFOLIO, "tok", fetcher=wide)[0]
+    assert not live_parity.probe(PORTFOLIO, PORTFOLIO, "tok", fetcher=wide, sleep=no_sleep)[0]
 
 
 ACCT_BOTS = "/api/accounts/{account_id}/bots"
@@ -1322,3 +1322,128 @@ def test_coins_same_length_different_content_still_diffs():
     a = coins_body(["USD"], ["ALGO-USD"])
     b = coins_body(["EUR"], ["ALGO-EUR"])
     assert not live_parity.bodies_equal(COINS, a, b)
+
+
+# --- exchange-probing routes: one retry after a pause (T-smoke-robustness) ----
+# Some routes make live Coinbase calls on BOTH backends. A rate-limit window
+# (429) or a still-cold cache can make the first Python-vs-Rust compare differ
+# for a few seconds; an immediate re-probe would only add exchange load. Only
+# these named routes get ONE more compare after EXCHANGE_RETRY_PAUSE_S; every
+# other route still fails on its first compare.
+
+UNTRADABLE = "/api/untradable-positions"
+EXCHANGE_ROUTES = {
+    UNTRADABLE,
+    PORTFOLIO,
+    AGG_PORTFOLIO,
+    BAL,
+}
+EXCHANGE_PATHS = {
+    UNTRADABLE: UNTRADABLE,
+    PORTFOLIO: "/api/accounts/3/portfolio",
+    AGG_PORTFOLIO: AGG_PORTFOLIO,
+    BAL: BAL,
+}
+DIFFERING = ((200, body({"total": 1.0, "cash": 2.0})), (200, body({"total": 1.0})))
+IDENTICAL = ((200, body({"total": 1.0, "cash": 2.0})), (200, body({"total": 1.0, "cash": 2.0})))
+
+
+def no_sleep(seconds):
+    """Injected sleeper for tests whose retry is not under test: never waits."""
+
+
+def probe_recording_sleeps(route, pairs):
+    sleeps = []
+    fetch = scripted(pairs)
+    same, report = live_parity.probe(
+        route, EXCHANGE_PATHS.get(route, route), "tok", fetcher=fetch, sleep=sleeps.append
+    )
+    return same, report, fetch, sleeps
+
+
+def test_exchange_probing_set_is_exactly_the_named_routes():
+    assert live_parity.EXCHANGE_PROBING == EXCHANGE_ROUTES
+    assert live_parity.EXCHANGE_RETRY_PAUSE_S == 8.0
+
+
+def test_exchange_probing_routes_are_ledger_verified_probed_gets():
+    ledger = json.loads((ROOT / "parity" / "route_ledger.json").read_text())
+    probed = {
+        r["path"]
+        for r in ledger["routes"]
+        if r["rust"] and r["covered"] and r["method"] == "GET" and r["path"] not in live_parity.SKIP
+    }
+    assert live_parity.EXCHANGE_PROBING <= probed
+
+
+@pytest.mark.parametrize("route", sorted(EXCHANGE_ROUTES))
+def test_exchange_route_differing_then_identical_after_pause_passes(route):
+    same, report, fetch, sleeps = probe_recording_sleeps(route, [DIFFERING, IDENTICAL])
+    assert same
+    assert f"RETRY identical after pause: {EXCHANGE_PATHS[route]}" in report
+    assert sleeps == [live_parity.EXCHANGE_RETRY_PAUSE_S]
+    assert fetch.calls["n"] == 4  # first pair + the one pair after the pause
+
+
+@pytest.mark.parametrize("route", sorted(EXCHANGE_ROUTES))
+def test_exchange_route_persistent_diff_still_fails_after_one_pause(route):
+    same, report, fetch, sleeps = probe_recording_sleeps(route, [DIFFERING])
+    assert not same
+    assert report.startswith("DIFF GET")
+    assert "RETRY identical" not in report
+    assert sleeps == [live_parity.EXCHANGE_RETRY_PAUSE_S]  # exactly one pause
+    # first pair + the pair after the pause + the unchanged back-to-back re-probes
+    reprobes = live_parity.REPROBE_ATTEMPTS - 1 if route in live_parity.VOLATILE else 1
+    assert fetch.calls["n"] == 2 * (2 + reprobes)
+
+
+def test_exchange_route_status_mismatch_is_retried_once_after_the_pause():
+    boom = ((200, body({"a": 1})), (502, b"bad gateway"))
+    same, report, fetch, sleeps = probe_recording_sleeps(UNTRADABLE, [boom])
+    assert not same
+    assert sleeps == [live_parity.EXCHANGE_RETRY_PAUSE_S]
+    assert fetch.calls["n"] == 4  # status mismatches never get the back-to-back re-probes
+    same, report, _, sleeps = probe_recording_sleeps(UNTRADABLE, [boom, IDENTICAL])
+    assert same and "RETRY identical after pause" in report and len(sleeps) == 1
+
+
+def test_exchange_route_matching_first_compare_never_pauses():
+    same, report, fetch, sleeps = probe_recording_sleeps(UNTRADABLE, [IDENTICAL])
+    assert same and report.startswith("OK")
+    assert sleeps == []
+    assert fetch.calls["n"] == 2
+
+
+@pytest.mark.parametrize("route", [STATS, AGG, SUMMARY, "/api/bots/", "/api/positions/"])
+def test_routes_outside_the_set_are_never_pause_retried(route):
+    assert route not in live_parity.EXCHANGE_PROBING
+    same, report, fetch, sleeps = probe_recording_sleeps(
+        route, [((200, body({"a": 1})), (200, body({"a": 2}))), IDENTICAL]
+    )
+    assert sleeps == []
+    assert "RETRY identical" not in report
+
+
+def test_exchange_route_backend_gone_during_the_pause_fails_cleanly():
+    state = {"n": 0}
+
+    def dies_after_first_pair(port, path, token):
+        state["n"] += 1
+        if state["n"] > 2:
+            raise ConnectionRefusedError("down")
+        return DIFFERING[0] if port == 8100 else DIFFERING[1]
+
+    same, report = live_parity.probe(
+        UNTRADABLE, UNTRADABLE, "tok", fetcher=dies_after_first_pair, sleep=no_sleep
+    )
+    assert not same
+    assert "unreachable after pause" in report and "8100" in report
+
+
+def test_pause_length_is_injectable():
+    sleeps = []
+    live_parity.probe(
+        UNTRADABLE, UNTRADABLE, "tok", fetcher=scripted([DIFFERING, IDENTICAL]),
+        sleep=sleeps.append, pause_s=0.25,
+    )
+    assert sleeps == [0.25]

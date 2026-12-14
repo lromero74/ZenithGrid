@@ -9,6 +9,7 @@
 //! product endpoint, like Python).
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,14 @@ const ABSENT_CACHE_LIMIT: usize = 512;
 const ABSENT_VERIFY_LIMIT: usize = 20;
 const DEAD_PRODUCT_TTL: Duration = Duration::from_secs(3600);
 const DELISTED_PRODUCT_BODY: &str = "valid product_id is required";
+/// Quiet time between consecutive network probes inside one handler call.
+/// Coinbase's public product endpoint shares an IP rate bucket with the stream
+/// and a cold dead-product cache fires one probe per held absent product.
+const PROBE_SPACING: Duration = Duration::from_millis(400);
+/// Pause before the single retry of a 429 that carries no usable `Retry-After`.
+const RATE_LIMIT_DEFAULT_PAUSE: Duration = Duration::from_secs(1);
+/// Longest pause honored from a `Retry-After` header.
+const RATE_LIMIT_MAX_PAUSE: Duration = Duration::from_secs(2);
 
 /// Proven-dead products: (kind, expiry). Mirrors
 /// `public_market_data.{is_product_dead,note_product_dead,clear_product_dead}`.
@@ -231,18 +240,101 @@ fn reason_for_listed(product: &Value) -> Option<String> {
     }
 }
 
-/// Unsigned per-product fetch. Mirrors `public_market_data.get_product`:
-/// stable pairs short-circuit, a proven-dead id raises before any HTTP, a
-/// success clears the dead record, and only dead answers are recorded.
-async fn fetch_public_product(product_id: &str) -> ApiResult<Value> {
+/// Raw HTTP answer from the public product endpoint, before interpretation.
+struct ProductAnswer {
+    status: u16,
+    body: String,
+    /// Raw `Retry-After` header text, if the answer carried one.
+    retry_after: Option<String>,
+}
+
+/// How long to pause before retrying a 429: the `Retry-After` header when it
+/// is a whole number of seconds, else the default, never above the cap.
+fn rate_limit_pause(retry_after: Option<&str>) -> Duration {
+    retry_after
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(RATE_LIMIT_DEFAULT_PAUSE, Duration::from_secs)
+        .min(RATE_LIMIT_MAX_PAUSE)
+}
+
+/// Spaces the network probes of ONE handler call. Answers that need no
+/// network (cached dead, stable synthetic) never go through it.
+#[derive(Default)]
+struct ProbePacer {
+    probed: bool,
+}
+
+impl ProbePacer {
+    /// Call right before a network request: every request after the first in
+    /// this handler call waits `PROBE_SPACING` first.
+    async fn wait_turn(&mut self) {
+        if self.probed {
+            tokio::time::sleep(PROBE_SPACING).await;
+        }
+        self.probed = true;
+    }
+}
+
+/// Answers that need no network: stable pairs short-circuit, and a
+/// proven-dead id fails before any HTTP. Mirrors `public_market_data.get_product`.
+fn local_product_answer(product_id: &str) -> Option<ApiResult<Value>> {
     if let Some(synthetic) = stable_synthetic(product_id) {
-        return Ok(synthetic);
+        return Some(Ok(synthetic));
     }
     if dead_kind(product_id).is_some() {
-        return Err(ApiError::internal(format!(
+        return Some(Err(ApiError::internal(format!(
             "product {product_id} proven dead (cached)"
+        ))));
+    }
+    None
+}
+
+/// Interpret one raw answer: a success clears the dead record, and only dead
+/// answers are recorded. Everything else (429, 5xx, ...) just fails.
+fn interpret_answer(product_id: &str, answer: &ProductAnswer) -> ApiResult<Value> {
+    if !(200..300).contains(&answer.status) {
+        if let Some(kind) = is_dead_answer(answer.status, &answer.body, product_id) {
+            note_dead(product_id, kind);
+        }
+        return Err(ApiError::internal(format!(
+            "public product {product_id} HTTP {}",
+            answer.status
         )));
     }
+    let value: Value = serde_json::from_str(&answer.body).map_err(ApiError::internal)?;
+    clear_dead(product_id);
+    Ok(value)
+}
+
+/// Unsigned per-product probe. `fetch` performs ONE HTTP request; it is a
+/// parameter so pacing and retry are testable without a network. A 429 is
+/// retried once after a short pause; a 429 that persists is just a failure
+/// (never recorded dead), so the caller treats the product as unknown.
+/// Mirrors `public_market_data.get_product`, which Python additionally
+/// paces through its shared client.
+async fn probe_public_product<F, Fut>(
+    product_id: &str,
+    pacer: &mut ProbePacer,
+    mut fetch: F,
+) -> ApiResult<Value>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = ApiResult<ProductAnswer>>,
+{
+    if let Some(local) = local_product_answer(product_id) {
+        return local;
+    }
+    pacer.wait_turn().await;
+    let mut answer = fetch().await?;
+    if answer.status == 429 {
+        tokio::time::sleep(rate_limit_pause(answer.retry_after.as_deref())).await;
+        answer = fetch().await?;
+    }
+    interpret_answer(product_id, &answer)
+}
+
+/// The real single request against Coinbase's public product endpoint.
+async fn request_public_product(product_id: String) -> ApiResult<ProductAnswer> {
     let client = crate::stream::service::http_client().map_err(ApiError::internal)?;
     let url = format!(
         "{}/api/v3/brokerage/market/products/{product_id}",
@@ -250,18 +342,63 @@ async fn fetch_public_product(product_id: &str) -> ApiResult<Value> {
     );
     let resp = client.get(&url).send().await.map_err(ApiError::internal)?;
     let status = resp.status().as_u16();
+    let retry_after = resp
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
     let body = resp.text().await.map_err(ApiError::internal)?;
-    if !(200..300).contains(&status) {
-        if let Some(kind) = is_dead_answer(status, &body, product_id) {
-            note_dead(product_id, kind);
+    Ok(ProductAnswer {
+        status,
+        body,
+        retry_after,
+    })
+}
+
+/// Verdicts for the held products missing from the catalog: returns the
+/// proven-dead ones (key -> reason). Unverifiable ones stay unflagged.
+async fn verify_absent_products<F, Fut>(absent: &[String], mut fetch: F) -> HashMap<String, String>
+where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = ApiResult<ProductAnswer>>,
+{
+    let mut pacer = ProbePacer::default();
+    let mut verified_dead: HashMap<String, String> = HashMap::new();
+    let mut new_verifications = 0usize;
+    for product_id in absent {
+        let key = product_id.to_uppercase();
+        if let Some(kind) = dead_kind(&key) {
+            verified_dead.insert(
+                key,
+                format!("Coinbase confirmed {product_id} is no longer available ({kind})."),
+            );
+            continue;
         }
-        return Err(ApiError::internal(format!(
-            "public product {product_id} HTTP {status}"
-        )));
+        if AbsentCache::get_valid(&key).is_some() {
+            continue;
+        }
+        if new_verifications >= ABSENT_VERIFY_LIMIT {
+            continue;
+        }
+        new_verifications += 1;
+        let now = Instant::now();
+        match probe_public_product(product_id, &mut pacer, || fetch(product_id.clone())).await {
+            Err(_) => {
+                if let Some(kind) = dead_kind(&key) {
+                    verified_dead.insert(
+                        key,
+                        format!("Coinbase confirmed {product_id} is no longer available ({kind})."),
+                    );
+                } else {
+                    AbsentCache::insert(&key, "unknown", now + ABSENT_UNKNOWN_TTL);
+                }
+            }
+            Ok(_) => {
+                AbsentCache::insert(&key, "alive", now + ABSENT_ALIVE_TTL);
+            }
+        }
     }
-    let value: Value = serde_json::from_str(&body).map_err(ApiError::internal)?;
-    clear_dead(product_id);
-    Ok(value)
+    verified_dead
 }
 
 /// One position+account row: (id, product_id, account_type, exchange).
@@ -348,41 +485,7 @@ async fn get_untradable_positions(
             absent.push(pid.clone());
         }
     }
-    let mut verified_dead: HashMap<String, String> = HashMap::new();
-    let mut new_verifications = 0usize;
-    for product_id in &absent {
-        let key = product_id.to_uppercase();
-        if let Some(kind) = dead_kind(&key) {
-            verified_dead.insert(
-                key,
-                format!("Coinbase confirmed {product_id} is no longer available ({kind})."),
-            );
-            continue;
-        }
-        if AbsentCache::get_valid(&key).is_some() {
-            continue;
-        }
-        if new_verifications >= ABSENT_VERIFY_LIMIT {
-            continue;
-        }
-        new_verifications += 1;
-        let now = Instant::now();
-        match fetch_public_product(product_id).await {
-            Err(_) => {
-                if let Some(kind) = dead_kind(&key) {
-                    verified_dead.insert(
-                        key,
-                        format!("Coinbase confirmed {product_id} is no longer available ({kind})."),
-                    );
-                } else {
-                    AbsentCache::insert(&key, "unknown", now + ABSENT_UNKNOWN_TTL);
-                }
-            }
-            Ok(_) => {
-                AbsentCache::insert(&key, "alive", now + ABSENT_ALIVE_TTL);
-            }
-        }
-    }
+    let verified_dead = verify_absent_products(&absent, request_public_product).await;
     let mut result = vec![];
     for (id, pid) in &coinbase {
         match listed.get(&pid.to_uppercase()) {
@@ -504,5 +607,290 @@ mod tests {
                 .map
                 .contains_key(&format!("P{:04}-USD", ABSENT_CACHE_LIMIT + 4))
         );
+    }
+
+    // ---- pacing and 429 retry (offline: scripted fetch + tokio paused clock) ----
+
+    use std::cell::RefCell;
+    use tokio::time::Instant as TokioInstant;
+
+    const DEAD_404: &str =
+        r#"{"error":"NOT_FOUND","message":"ProductID \"{ID}\" could not be found"}"#;
+
+    fn raw(status: u16, body: &str, retry_after: Option<&str>) -> ApiResult<ProductAnswer> {
+        Ok(ProductAnswer {
+            status,
+            body: body.to_string(),
+            retry_after: retry_after.map(str::to_string),
+        })
+    }
+
+    fn alive() -> ApiResult<ProductAnswer> {
+        raw(200, r#"{"status":"online"}"#, None)
+    }
+
+    fn dead_404(id: &str) -> ApiResult<ProductAnswer> {
+        raw(404, &DEAD_404.replace("{ID}", id), None)
+    }
+
+    /// A scripted exchange: per-product queues of answers, plus the paused-clock
+    /// instant of every request. An unscripted request is a test bug -> panic.
+    struct FakeExchange {
+        scripts: RefCell<HashMap<String, VecDeque<ApiResult<ProductAnswer>>>>,
+        calls: RefCell<Vec<(String, TokioInstant)>>,
+    }
+
+    impl FakeExchange {
+        fn new(scripts: Vec<(&str, Vec<ApiResult<ProductAnswer>>)>) -> Self {
+            FakeExchange {
+                scripts: RefCell::new(
+                    scripts
+                        .into_iter()
+                        .map(|(id, answers)| (id.to_string(), answers.into()))
+                        .collect(),
+                ),
+                calls: RefCell::new(vec![]),
+            }
+        }
+
+        async fn fetch(&self, product_id: String) -> ApiResult<ProductAnswer> {
+            self.calls
+                .borrow_mut()
+                .push((product_id.clone(), TokioInstant::now()));
+            self.scripts
+                .borrow_mut()
+                .get_mut(&product_id)
+                .and_then(|queue| queue.pop_front())
+                .unwrap_or_else(|| panic!("unscripted request for {product_id}"))
+        }
+
+        fn call_count(&self) -> usize {
+            self.calls.borrow().len()
+        }
+
+        /// Offsets of every request from `t0`, in call order.
+        fn offsets(&self, t0: TokioInstant) -> Vec<Duration> {
+            self.calls.borrow().iter().map(|(_, t)| *t - t0).collect()
+        }
+
+        fn unconsumed(&self, product_id: &str) -> usize {
+            self.scripts
+                .borrow()
+                .get(product_id)
+                .map_or(0, VecDeque::len)
+        }
+    }
+
+    /// The paused clock advances to the timer deadline (rounded up to a
+    /// millisecond tick), so compare with a small tolerance instead of `==`.
+    fn assert_gap(actual: Duration, expected: Duration) {
+        assert!(
+            actual >= expected && actual < expected + Duration::from_millis(5),
+            "expected a gap of {expected:?}, got {actual:?}"
+        );
+    }
+
+    #[test]
+    fn rate_limit_pause_honors_whole_second_retry_after_capped() {
+        assert_eq!(rate_limit_pause(None), Duration::from_secs(1));
+        assert_eq!(rate_limit_pause(Some("2")), Duration::from_secs(2));
+        assert_eq!(rate_limit_pause(Some(" 2 ")), Duration::from_secs(2));
+        assert_eq!(rate_limit_pause(Some("30")), Duration::from_secs(2));
+        assert_eq!(rate_limit_pause(Some("")), Duration::from_secs(1));
+        assert_eq!(rate_limit_pause(Some("-1")), Duration::from_secs(1));
+        assert_eq!(
+            rate_limit_pause(Some("Wed, 21 Oct 2026 07:28:00 GMT")),
+            Duration::from_secs(1)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn network_probes_are_spaced_and_the_first_does_not_wait() {
+        let absent: Vec<String> = ["PACE1A-USD", "PACE1B-USD", "PACE1C-USD"]
+            .map(String::from)
+            .to_vec();
+        let ex = FakeExchange::new(vec![
+            ("PACE1A-USD", vec![alive()]),
+            ("PACE1B-USD", vec![alive()]),
+            ("PACE1C-USD", vec![alive()]),
+        ]);
+        let t0 = TokioInstant::now();
+        let dead = verify_absent_products(&absent, |id| ex.fetch(id)).await;
+        assert!(dead.is_empty());
+        let at = ex.offsets(t0);
+        assert_eq!(at.len(), 3);
+        assert_eq!(at[0], Duration::ZERO, "the first probe must not wait");
+        assert_gap(at[1] - at[0], PROBE_SPACING);
+        assert_gap(at[2] - at[1], PROBE_SPACING);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cached_dead_and_synthetic_answers_do_not_wait() {
+        note_dead("PACE2DEAD-USD", "not_found");
+        let absent: Vec<String> = ["PACE2A-USD", "USDS-USD", "PACE2DEAD-USD", "PACE2B-USD"]
+            .map(String::from)
+            .to_vec();
+        let ex = FakeExchange::new(vec![
+            ("PACE2A-USD", vec![alive()]),
+            ("PACE2B-USD", vec![alive()]),
+        ]);
+        let t0 = TokioInstant::now();
+        let dead = verify_absent_products(&absent, |id| ex.fetch(id)).await;
+        // Only the two real products hit the network, one spacing apart; the
+        // synthetic stable pair and the cached-dead id added no waiting.
+        let at = ex.offsets(t0);
+        assert_eq!(at.len(), 2);
+        assert_eq!(at[0], Duration::ZERO);
+        assert_gap(at[1], PROBE_SPACING);
+        assert_eq!(TokioInstant::now() - t0, at[1]);
+        assert!(dead["PACE2DEAD-USD"].contains("(not_found)"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn local_answers_never_wait_even_after_a_network_probe() {
+        note_dead("PACE3DEAD-USD", "invalid_argument");
+        let mut pacer = ProbePacer::default();
+        let ex = FakeExchange::new(vec![("PACE3A-USD", vec![alive()])]);
+        probe_public_product("PACE3A-USD", &mut pacer, || ex.fetch("PACE3A-USD".into()))
+            .await
+            .expect("alive");
+        let before = TokioInstant::now();
+        let synthetic =
+            probe_public_product("DAI-USD", &mut pacer, || ex.fetch("DAI-USD".into())).await;
+        let cached_dead = probe_public_product("PACE3DEAD-USD", &mut pacer, || {
+            ex.fetch("PACE3DEAD-USD".into())
+        })
+        .await;
+        assert_eq!(TokioInstant::now() - before, Duration::ZERO);
+        assert_eq!(synthetic.expect("stable pair")["status"], json!("online"));
+        assert!(cached_dead.is_err());
+        assert_eq!(
+            ex.call_count(),
+            1,
+            "local answers must not reach the network"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_429_is_retried_once_after_the_default_pause() {
+        let mut pacer = ProbePacer::default();
+        let ex = FakeExchange::new(vec![("PACE4-USD", vec![raw(429, "{}", None), alive()])]);
+        let t0 = TokioInstant::now();
+        let got = probe_public_product("PACE4-USD", &mut pacer, || ex.fetch("PACE4-USD".into()))
+            .await
+            .expect("the retry succeeds");
+        assert_eq!(got["status"], json!("online"));
+        let at = ex.offsets(t0);
+        assert_eq!(at.len(), 2);
+        assert_gap(at[1] - at[0], RATE_LIMIT_DEFAULT_PAUSE);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn retry_after_header_sets_the_pause_and_is_capped() {
+        for (id, header, expected) in [
+            ("PACE5A-USD", "2", Duration::from_secs(2)),
+            ("PACE5B-USD", "30", RATE_LIMIT_MAX_PAUSE),
+        ] {
+            let mut pacer = ProbePacer::default();
+            let ex = FakeExchange::new(vec![(id, vec![raw(429, "{}", Some(header)), alive()])]);
+            let t0 = TokioInstant::now();
+            probe_public_product(id, &mut pacer, || ex.fetch(id.into()))
+                .await
+                .expect("the retry succeeds");
+            let at = ex.offsets(t0);
+            assert_gap(at[1] - at[0], expected);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_persistent_429_is_not_retried_again_and_is_not_dead() {
+        let mut pacer = ProbePacer::default();
+        let ex = FakeExchange::new(vec![(
+            "PACE6-USD",
+            vec![raw(429, "{}", None), raw(429, "{}", None), alive()],
+        )]);
+        let got =
+            probe_public_product("PACE6-USD", &mut pacer, || ex.fetch("PACE6-USD".into())).await;
+        assert!(got.is_err(), "a persisting 429 fails open (unknown)");
+        assert_eq!(ex.call_count(), 2, "exactly one retry");
+        assert_eq!(ex.unconsumed("PACE6-USD"), 1);
+        assert_eq!(
+            dead_kind("PACE6-USD"),
+            None,
+            "429 never proves a product dead"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dead_404_is_recorded_and_not_retried() {
+        let mut pacer = ProbePacer::default();
+        let ex = FakeExchange::new(vec![("PACE7-USD", vec![dead_404("PACE7-USD"), alive()])]);
+        let got =
+            probe_public_product("PACE7-USD", &mut pacer, || ex.fetch("PACE7-USD".into())).await;
+        assert!(got.is_err());
+        assert_eq!(ex.call_count(), 1);
+        assert_eq!(dead_kind("PACE7-USD").as_deref(), Some("not_found"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dead_answer_after_the_retry_is_still_recorded() {
+        let mut pacer = ProbePacer::default();
+        let ex = FakeExchange::new(vec![(
+            "PACE8-USD",
+            vec![raw(429, "{}", None), dead_404("PACE8-USD")],
+        )]);
+        let got =
+            probe_public_product("PACE8-USD", &mut pacer, || ex.fetch("PACE8-USD".into())).await;
+        assert!(got.is_err());
+        assert_eq!(ex.call_count(), 2);
+        assert_eq!(dead_kind("PACE8-USD").as_deref(), Some("not_found"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn other_failures_are_not_retried() {
+        let mut pacer = ProbePacer::default();
+        let ex = FakeExchange::new(vec![
+            ("PACE9A-USD", vec![raw(500, "boom", None), alive()]),
+            (
+                "PACE9B-USD",
+                vec![Err(ApiError::internal("transport down")), alive()],
+            ),
+        ]);
+        for id in ["PACE9A-USD", "PACE9B-USD"] {
+            let got = probe_public_product(id, &mut pacer, || ex.fetch(id.into())).await;
+            assert!(got.is_err());
+        }
+        assert_eq!(ex.call_count(), 2, "5xx and transport errors get no retry");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_throttled_product_stays_unflagged_and_does_not_block_later_ones() {
+        let absent: Vec<String> = ["PACE10A-USD", "PACE10B-USD"].map(String::from).to_vec();
+        let ex = FakeExchange::new(vec![
+            (
+                "PACE10A-USD",
+                vec![raw(429, "{}", None), raw(429, "{}", None)],
+            ),
+            ("PACE10B-USD", vec![dead_404("PACE10B-USD")]),
+        ]);
+        let t0 = TokioInstant::now();
+        let dead = verify_absent_products(&absent, |id| ex.fetch(id)).await;
+        assert_eq!(dead.len(), 1);
+        assert!(dead["PACE10B-USD"].contains("is no longer available (not_found)"));
+        let at = ex.offsets(t0);
+        assert_eq!(at.len(), 3);
+        assert_gap(at[1] - at[0], RATE_LIMIT_DEFAULT_PAUSE);
+        assert_gap(at[2] - at[1], PROBE_SPACING);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn verification_stays_bounded_by_the_verify_limit() {
+        let ids: Vec<String> = (0..ABSENT_VERIFY_LIMIT + 5)
+            .map(|i| format!("PACE11N{i:02}-USD"))
+            .collect();
+        let scripts = ids.iter().map(|id| (id.as_str(), vec![alive()])).collect();
+        let ex = FakeExchange::new(scripts);
+        verify_absent_products(&ids, |id| ex.fetch(id)).await;
+        assert_eq!(ex.call_count(), ABSENT_VERIFY_LIMIT);
     }
 }
