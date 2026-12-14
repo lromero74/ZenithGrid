@@ -11,6 +11,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 
+## [rust-0.9.81] - 2026-12-13
+
+### Changed
+- Syncing a bot, report goal or report schedule to its linked copies is now served by the Rust backend, with the same results as before. It only touches your own rows on accounts you can write to, still asks you to confirm before changing a live account, and a bot sync never starts or pauses a bot.
+
+### Fixed
+- Syncing a goal's expense items now recalculates each linked copy's target from its final items. It used to read the totals from before the sync's own additions and removals, so the target could be stale. Both backends behave the same way.
+- Syncing a goal's items no longer overwrites the target of a linked balance or profit goal, which is not derived from items.
+
 ## [rust-0.9.80] - 2026-12-13
 
 ### Changed

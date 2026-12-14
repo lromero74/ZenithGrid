@@ -46,6 +46,7 @@ use crate::pytime::{isoformat, local_today, opt_iso, utcnow};
 mod goal_links;
 mod schedule_links;
 pub(crate) mod sync_preview;
+pub(crate) mod sync_to_linked;
 pub(crate) mod unlink;
 
 use goal_links::load_goal_links;
@@ -82,6 +83,10 @@ pub fn router() -> Router<AppState> {
             "/api/reports/goals/{goal_id}/sync-preview",
             get(sync_preview::goal_sync_preview),
         )
+        .route(
+            "/api/reports/goals/{goal_id}/sync-to-linked",
+            post(sync_to_linked::sync_goal_to_linked),
+        )
         .route("/api/reports/goals/{goal_id}/trend", get(get_goal_trend))
         .route(
             "/api/reports/goals/{goal_id}/unlink",
@@ -98,6 +103,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/reports/schedules/{schedule_id}/sync-preview",
             get(sync_preview::schedule_sync_preview),
+        )
+        .route(
+            "/api/reports/schedules/{schedule_id}/sync-to-linked",
+            post(sync_to_linked::sync_schedule_to_linked),
         )
         .route(
             "/api/reports/schedules/{schedule_id}/unlink",
@@ -5115,8 +5124,10 @@ async fn create_expense_item(
     )))
 }
 
-async fn recalculate_in_tx(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+/// The sum behind `recalculate_goal_target`: the goal's active fixed-amount items normalised to
+/// `expense_period`, rounded to cents. Reads only; the caller decides what to write.
+async fn goal_target_from_items(
+    conn: &mut sqlx::PgConnection,
     goal_id: i32,
     expense_period: Option<&str>,
 ) -> Result<f64, ApiError> {
@@ -5127,7 +5138,7 @@ async fn recalculate_in_tx(
          WHERE goal_id = $1 AND is_active IS TRUE ORDER BY id"
     ))
     .bind(goal_id)
-    .fetch_all(&mut **tx)
+    .fetch_all(&mut *conn)
     .await?;
     let mut total_monthly = 0.0;
     for item in &items {
@@ -5141,7 +5152,15 @@ async fn recalculate_in_tx(
     let period = expense_period.unwrap_or("monthly");
     let total = normalize_monthly_to_period(total_monthly, period)
         .map_err(|()| ApiError::internal(format!("Unknown period: {period}")))?;
-    let new_target = py_round(total, 2);
+    Ok(py_round(total, 2))
+}
+
+async fn recalculate_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    goal_id: i32,
+    expense_period: Option<&str>,
+) -> Result<f64, ApiError> {
+    let new_target = goal_target_from_items(tx, goal_id, expense_period).await?;
     sqlx::query(
         "UPDATE reporting.report_goals SET target_value = $1, updated_at = $2 WHERE id = $3",
     )

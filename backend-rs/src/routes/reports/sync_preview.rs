@@ -25,7 +25,7 @@ use crate::pytime::isoformat;
 /// Synced fields in order, as (name, JSON-safe value) pairs.
 pub(crate) type Fields = Vec<(&'static str, Value)>;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scope {
     All,
     Definition,
@@ -33,12 +33,31 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
-    fn has_definition(self) -> bool {
+    /// The `Literal["all", "definition", "items"]` values.
+    pub(crate) fn parse(raw: &str) -> Option<Scope> {
+        match raw {
+            "all" => Some(Scope::All),
+            "definition" => Some(Scope::Definition),
+            "items" => Some(Scope::Items),
+            _ => None,
+        }
+    }
+    pub(crate) fn has_definition(self) -> bool {
         matches!(self, Scope::All | Scope::Definition)
     }
-    fn has_items(self) -> bool {
+    pub(crate) fn has_items(self) -> bool {
         matches!(self, Scope::All | Scope::Items)
     }
+}
+
+/// The pydantic `literal_error` for a bad `scope`, located under `loc_root` ("query" / "body").
+pub(crate) fn scope_literal_error(loc_root: &str, input: Value) -> Value {
+    json!({
+        "type": "literal_error", "loc": [loc_root, "scope"],
+        "msg": "Input should be 'all', 'definition' or 'items'",
+        "input": input,
+        "ctx": {"expected": "'all', 'definition' or 'items'"},
+    })
 }
 
 /// Finish query validation the way FastAPI does for
@@ -46,20 +65,11 @@ impl Scope {
 /// path and earlier query params come first, the scope error last.
 pub(crate) fn finish_with_scope(p: Params, raw_scope: Option<String>) -> ApiResult<Scope> {
     let scope = match raw_scope.as_deref() {
-        None | Some("all") => Some(Scope::All),
-        Some("definition") => Some(Scope::Definition),
-        Some("items") => Some(Scope::Items),
-        Some(_) => None,
+        None => Some(Scope::All),
+        Some(raw) => Scope::parse(raw),
     };
     let bad = raw_scope.filter(|_| scope.is_none());
-    let scope_error = bad.map(|raw| {
-        json!({
-            "type": "literal_error", "loc": ["query", "scope"],
-            "msg": "Input should be 'all', 'definition' or 'items'",
-            "input": raw,
-            "ctx": {"expected": "'all', 'definition' or 'items'"},
-        })
-    });
+    let scope_error = bad.map(|raw| scope_literal_error("query", json!(raw)));
     match (p.finish(), scope_error) {
         (Ok(()), None) => Ok(scope.expect("valid scope")),
         (Ok(()), Some(err)) => Err(ApiError {
