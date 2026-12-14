@@ -44,6 +44,17 @@ have no caller in the frontend or scripts and are retire candidates (confirm no 
 
 **Deploy source stays v5 tags** (decided 2026-12-13 earlier): a v3.x deploy would revert the live v5 frontend.
 
+## 2026-12-14 04:45 UPDATE: rust-0.9.84 SHIPPED (supersedes the manual-state warnings in the 2026-12-13 STOPPING POINT)
+
+rust-0.9.84 is live (live parity 223/223 on the first compare, no retry needed; 319 of 415 routes on Rust; shadow stream healthy;
+benchmark docs/rust_perf/rust-0.9.84.json merged, which also stands as the record for rust-0.9.82 and 0.9.83, neither of which
+has its own). It carries: the panic-sell and conversion status pins (the two routes are no longer in the generated nginx map, so
+nginx sends them to Python with no hand edit; verified), the nginx asset cache fix (host now has `max-age=300` without `always`,
+installed from the repo), Rust probe pacing with a 429 retry, and the live-smoke retry for Coinbase-probing routes.
+The hand-edited nginx pins in the 2026-12-13 STOPPING POINT are therefore OBSOLETE; the backstop's safety net for them can go.
+Still true from that section: ship with `ship-rust.sh` from a detached worktree; check `readlink ~/ZenithGrid-rs/current` and
+port 8200 before trusting a "health check failed" message; ssh to the host by Tailscale IP 100.124.187.80 when fedora.local flaps.
+
 ## 2026-12-14
 
 **Page error ("Failed to fetch dynamically imported module", MarketSentimentCards chunk) validated, rolled forward.**
@@ -69,7 +80,7 @@ the stream. The benchmark of the next shipped tag (rust-0.9.84) will stand as th
 (Rust untradable probe pacing and 429 retry; live_parity retry of a differing exchange-probing route). rust-0.9.83 stays
 tagged and unshipped.
 
-### STOPPING POINT 2026-12-13 ~22:40 PT (Claude at 91% usage; Louis asked for a stable stop)
+### STOPPING POINT 2026-12-13 ~22:40 PT (history; superseded by the 2026-12-14 04:45 update above) (Claude at 91% usage; Louis asked for a stable stop)
 
 **Prod state (verified):** rust-0.9.82 live (live parity 223/223, 321 of 415 routes on Rust incl. the three sync-to-linked
 routes, 60 s delegation timeout). Python web and trader unchanged (host checkout v3.70.22). Frontend rc.7 live. All five
