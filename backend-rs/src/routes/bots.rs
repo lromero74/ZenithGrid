@@ -42,6 +42,7 @@ use crate::pytime::{isoformat, opt_iso, utcnow};
 use crate::soft_block;
 
 mod link_metadata;
+mod link_to_account;
 mod sync_preview;
 mod sync_to_linked;
 mod unlink;
@@ -111,6 +112,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/bots/{bot_id}/indicator-logs/summary",
             get(get_indicator_logs_summary),
+        )
+        .route(
+            "/api/bots/{bot_id}/link-to-account",
+            post(link_to_account::link_bot_to_account),
         )
         .route(
             "/api/bots/{bot_id}/logs",
