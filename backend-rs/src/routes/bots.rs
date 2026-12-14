@@ -43,6 +43,7 @@ use crate::soft_block;
 
 mod link_metadata;
 mod sync_preview;
+mod sync_to_linked;
 mod unlink;
 
 use link_metadata::{add_bot_link_metadata, load_bot_links};
@@ -132,6 +133,10 @@ pub fn router() -> Router<AppState> {
             get(sync_preview::bot_sync_preview),
         )
         .route("/api/bots/{bot_id}/stop", post(stop_bot))
+        .route(
+            "/api/bots/{bot_id}/sync-to-linked",
+            post(sync_to_linked::sync_bot_to_linked),
+        )
         .route("/api/bots/{bot_id}/unlink", post(unlink::unlink_bot))
         .route(
             "/api/bots/{bot_id}/webhook-token",

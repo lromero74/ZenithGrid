@@ -19,29 +19,29 @@ use crate::routes::reports::sync_preview::{
 };
 
 #[derive(sqlx::FromRow)]
-struct SyncBot {
-    id: i32,
-    account_id: Option<i32>,
-    description: Option<String>,
-    strategy_type: Option<String>,
-    strategy_config: Option<Value>,
-    product_id: Option<String>,
-    product_ids: Option<Value>,
-    split_budget_across_pairs: Option<bool>,
-    budget_percentage: Option<f64>,
-    exchange_type: Option<String>,
-    market_type: Option<String>,
-    chain_id: Option<i32>,
-    dex_router: Option<String>,
-    rpc_url: Option<String>,
-    wallet_address: Option<String>,
-    check_interval_seconds: Option<i32>,
-    bot_rebalancer_enabled: bool,
-    bot_rebalancer_target_pct: f64,
+pub(super) struct SyncBot {
+    pub(super) id: i32,
+    pub(super) account_id: Option<i32>,
+    pub(super) description: Option<String>,
+    pub(super) strategy_type: Option<String>,
+    pub(super) strategy_config: Option<Value>,
+    pub(super) product_id: Option<String>,
+    pub(super) product_ids: Option<Value>,
+    pub(super) split_budget_across_pairs: Option<bool>,
+    pub(super) budget_percentage: Option<f64>,
+    pub(super) exchange_type: Option<String>,
+    pub(super) market_type: Option<String>,
+    pub(super) chain_id: Option<i32>,
+    pub(super) dex_router: Option<String>,
+    pub(super) rpc_url: Option<String>,
+    pub(super) wallet_address: Option<String>,
+    pub(super) check_interval_seconds: Option<i32>,
+    pub(super) bot_rebalancer_enabled: bool,
+    pub(super) bot_rebalancer_target_pct: f64,
 }
 
 // Runtime state, secrets (wallet private key) and trading state are never selected.
-const SYNC_BOT_COLUMNS: &str = "id, account_id, description, strategy_type, strategy_config, \
+pub(super) const SYNC_BOT_COLUMNS: &str = "id, account_id, description, strategy_type, strategy_config, \
      product_id, product_ids, split_budget_across_pairs, budget_percentage, exchange_type, \
      market_type, chain_id, dex_router, rpc_url, wallet_address, check_interval_seconds, \
      bot_rebalancer_enabled, bot_rebalancer_target_pct";

@@ -5,6 +5,7 @@ from datetime import timedelta
 import pytest
 from fastapi import HTTPException
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import Account, ExpenseItem, ReportGoal, ReportSchedule, User
 from app.reports_routers._shared import (
@@ -689,3 +690,84 @@ class TestPerAccountBalanceAndDetach:
         assert len(live_scheds) == 1
         # Sibling schedule detached: singleton cleanup clears its group.
         assert live_scheds[0]["link_group_id"] is None
+
+
+@pytest.fixture
+async def prod_session(async_engine):
+    """A session configured like production (database.py: autoflush=False), unlike ``db_session``."""
+    factory = async_sessionmaker(
+        async_engine, class_=AsyncSession, expire_on_commit=False, autoflush=False,
+    )
+    async with factory() as session:
+        yield session
+        await session.rollback()
+
+
+async def _linked_goal(db, user, account, group, name, items, target_type="expenses", target_value=1.0):
+    now = utcnow()
+    goal = ReportGoal(
+        user_id=user.id, account_id=account.id, name=name, target_type=target_type,
+        target_currency="USD", target_value=target_value, time_horizon_months=12, start_date=now,
+        target_date=now + timedelta(days=365), expense_period="monthly", link_group_id=group,
+    )
+    db.add(goal)
+    await db.flush()
+    for item_name, amount, item_group in items:
+        db.add(ExpenseItem(
+            goal_id=goal.id, user_id=user.id, category="Housing", name=item_name, amount=amount,
+            frequency="monthly", link_group_id=item_group, is_active=True,
+        ))
+    await db.flush()
+    return goal
+
+
+async def _stored_target(db, goal_id):
+    return (await db.execute(select(ReportGoal.target_value).where(ReportGoal.id == goal_id))).scalar_one()
+
+
+class TestGoalSyncDerivedTarget:
+    """sync_linked_goal_items derives the sibling's target_value from the sibling's FINAL items.
+
+    The production session runs autoflush=False, so the recalculation has to flush the item writes
+    first; it used to read the database as it was before them (created items missed, deleted
+    items still counted). It must also leave a non-expenses sibling's own target alone.
+    """
+
+    @pytest.mark.asyncio
+    async def test_target_reflects_created_and_deleted_items(self, prod_session):
+        db = prod_session
+        user, live, paper, _ = await _seed_user_accounts(db, "derived_target@example.com")
+        source = await _linked_goal(
+            db, user, live, "grp", "Source", [("Rent", 100.0, "rent"), ("Power", 50.0, "power")],
+        )
+        sibling = await _linked_goal(
+            db, user, paper, "grp", "Sibling", [("Rent", 70.0, "rent"), ("Gone", 500.0, "gone")],
+        )
+        await db.commit()
+
+        await sync_goal_to_linked(goal_id=source.id, body=GoalSyncRequest(), db=db, current_user=user)
+
+        names = (await db.execute(
+            select(ExpenseItem.name).where(ExpenseItem.goal_id == sibling.id).order_by(ExpenseItem.name)
+        )).scalars().all()
+        assert names == ["Power", "Rent"]
+        # Rent 100 + Power 50 (not 600: Gone still counted, Power missed).
+        assert await _stored_target(db, sibling.id) == pytest.approx(150.0)
+
+    @pytest.mark.asyncio
+    async def test_items_scope_leaves_a_balance_siblings_target_alone(self, prod_session):
+        db = prod_session
+        user, live, paper, _ = await _seed_user_accounts(db, "balance_sibling@example.com")
+        source = await _linked_goal(db, user, live, "grp", "Source", [("Rent", 100.0, "rent")])
+        sibling = await _linked_goal(
+            db, user, paper, "grp", "Balance sibling", [], target_type="balance", target_value=5000.0,
+        )
+        await db.commit()
+
+        await sync_goal_to_linked(
+            goal_id=source.id, body=GoalSyncRequest(scope="items"), db=db, current_user=user,
+        )
+
+        items = (await db.execute(select(ExpenseItem.name).where(ExpenseItem.goal_id == sibling.id))).scalars().all()
+        assert items == ["Rent"]
+        assert await _stored_target(db, sibling.id) == 5000.0

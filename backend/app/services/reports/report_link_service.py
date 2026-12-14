@@ -514,7 +514,13 @@ async def sync_linked_goal_items(
         for grp, stale in by_group.items():
             if grp not in source_groups:
                 await db.delete(stale)
-        await recalculate_goal_target(db, sib)
+        # Only an expenses goal has a derived target: a balance/profit sibling (reachable with
+        # scope="items") keeps the target the user set. The session is autoflush=False, so flush
+        # first or the recalculation reads the DB as it was before these item writes: created
+        # items would be missed and deleted ones would still count.
+        if sib.target_type == "expenses":
+            await db.flush()
+            await recalculate_goal_target(db, sib)
     await db.flush()
 
 
