@@ -11,6 +11,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 
+## [rust-0.9.82] - 2026-12-13
+
+Includes everything in rust-0.9.81, which was never activated on its own.
+
+### Fixed
+- Slow account pages no longer turn into errors. The Rust backend used to give up on a request it hands to the Python backend after 30 seconds, even though the app waits 45 and the web server allows 300. One account's portfolio can take over 30 seconds to load, and it came back as a "502" error. The limit is now 60 seconds.
+- Release tooling: the live check run after each deploy now uses a login token that lasts 30 minutes instead of 5, and the deploy script waits up to 60 seconds for the new backend to start instead of 10. Both were reporting false failures on a slow start.
+
 ## [frontend-v5.0.0-rc.7] - 2026-12-13
 
 ### Fixed
