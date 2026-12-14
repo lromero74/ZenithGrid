@@ -27,6 +27,21 @@ public bundle hash matches the build.
 stalled gates, mid-mutation worktrees, and read-only prod health. It reports to Louis only when something changed or
 is wrong. Reason: a finished worker sat unnoticed for 2.5 hours behind an "interim" notification.
 
+**Panic-sell and conversion status routes hotfixed, then pinned (rust-0.9.83).** The route classification found that
+`GET /api/positions/panic-sell-status/{task_id}` and `GET /api/account/conversion-status/{task_id}` were served by Rust, whose
+task store is always empty because the POSTs that create those tasks run on Python (PanicSellModal polls the first one).
+Verified in code and in the live nginx map, then fixed live within minutes by pointing both lines of
+`/etc/nginx/zenithgrid/rust-routes.conf` at Python (backup `rust-routes.conf.bak-claude-20261213-panic-status`), and made
+permanent by pinning both in `parity/ledger.py` with a test (tag rust-0.9.83). Reason for acting without asking: a panic
+sell is the one flow where a wrong progress screen is costly, and the change is reversible and tiny. The backstop and a
+watcher re-apply the hotfix if an older release's activation puts the lines back before 0.9.83 lands.
+
+**Next Rust slices (from docs/RUST_ROUTE_CLASSIFICATION.md, my order):** (1) link/copy-to-account family, 4 new routes
+(~30 h); (2) permission gates on transfers, sessions, propguard reset, PUT /api/bots/rebalancer, plus absolute
+grace_safety_orders on PATCH positions/{id}/settings, and certify three bot routes (~20 h); (3) unpin 8 report goal and
+schedule routes (~12 h). Tier C (exchange, cache, outbound) and Tier D (trader-bound) are not started. About 14 routes
+have no caller in the frontend or scripts and are retire candidates (confirm no external consumers first).
+
 **Deploy source stays v5 tags** (decided 2026-12-13 earlier): a v3.x deploy would revert the live v5 frontend.
 
 ### Priority queue (Claude's order, with reasons)
