@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restored archive and parity tooling after a trading model move.
 - Updated Windows installer verification and reduced concurrent compiler memory demand.
 
+## [rust-0.9.85] - 2026-12-14
+
+### Changed
+- Linking a bot to another of your accounts is now served by the Rust backend, with the same results as before. The new linked bot belongs to the target account's owner, starts stopped with no reserved balances, never gets the source's wallet key or webhook secret, and it asks you to confirm before touching a live account. The whole link happens in one step, so a failure leaves nothing behind.
+
 ## [rust-0.9.84] - 2026-12-14
 
 Includes rust-0.9.83 (the panic-sell progress pin below), which was never activated on its own.
