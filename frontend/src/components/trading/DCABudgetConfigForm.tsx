@@ -209,7 +209,9 @@ function DCABudgetConfigForm({
         effectiveDealsForMath,
         config.max_safety_orders ?? 5,
         config.safety_order_volume_scale ?? 1.0,
-        exchangeMinimum
+        exchangeMinimum,
+        config.safety_order_percentage ?? 50.0,
+        config.safety_order_type ?? 'percentage_of_base'
       )
 
       // Only update if values have changed to avoid infinite loop
@@ -232,6 +234,7 @@ function DCABudgetConfigForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [useBudgetCalculator, budgetPercentage, maxConcurrentDeals, effectiveDealsForMath,
       config.max_safety_orders, config.safety_order_volume_scale,
+      config.safety_order_percentage, config.safety_order_type,
       aggregateValue, exchangeMinimum])
 
   // Calculate minimum percentage needed to meet exchange minimum
@@ -938,7 +941,9 @@ function DCABudgetConfigForm({
                 effectiveDeals,
                 config.max_safety_orders ?? 5,
                 config.safety_order_volume_scale ?? 1.0,
-                exchangeMinimum
+                exchangeMinimum,
+                config.safety_order_percentage ?? 50.0,
+                config.safety_order_type ?? 'percentage_of_base'
               )
 
               return (

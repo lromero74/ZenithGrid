@@ -57,11 +57,34 @@ async def test_own_bot_is_excluded_and_the_other_bot_still_counts(db_session):
 
 
 def _exchange(balances):
+    """Live-shaped exchange mock: per-currency ABC balance methods.
+
+    ``validate_bidirectional_budget`` fetches raw balances through
+    ``get_usd/usdc/usdt/btc_balance`` (every live client requires an
+    ``account_id`` on ``get_account()``, so the validator never calls it).
+    """
     exchange = MagicMock()
 
-    async def _get_account():
+    async def _get_account(account_id):
         return balances
+
+    async def _usd():
+        return balances.get("USD", 0.0)
+
+    async def _usdc():
+        return balances.get("USDC", 0.0)
+
+    async def _usdt():
+        return balances.get("USDT", 0.0)
+
+    async def _btc():
+        return balances.get("BTC", 0.0)
+
     exchange.get_account = _get_account
+    exchange.get_usd_balance = _usd
+    exchange.get_usdc_balance = _usdc
+    exchange.get_usdt_balance = _usdt
+    exchange.get_btc_balance = _btc
     return exchange
 
 
