@@ -86,9 +86,9 @@ class _FakeAsyncClient:
 async def test_concurrent_public_requests_share_bounded_pool():
     """N concurrent fetchers must overlap in flight (wall ~ 1 latency, not N)."""
     count = 4
-    latency = 0.5
-    # Serialized lane costs count * (latency + 0.2 pacing) ~= 2.8s; a 4-wide
-    # pool finishes in ~1.1s (0.2s emission stagger + one latency).
+    latency = 0.15
+    # Serialized lane costs count * (latency + 0.2 pacing) ~= 1.4s; a 4-wide
+    # pool finishes in ~0.35s (0.2s emission stagger + one latency).
     with patch.object(pmd.httpx, "AsyncClient", new=lambda *a, **k: _FakeAsyncClient(latency)):
         start = time.monotonic()
         results = await asyncio.gather(*[
@@ -97,7 +97,7 @@ async def test_concurrent_public_requests_share_bounded_pool():
         ])
         wall = time.monotonic() - start
     assert all(r["ok"] is True for r in results)
-    assert wall < 2.0, (
+    assert wall < 1.0, (
         f"serialized REST lane: {count}x{latency}s fetchers took {wall:.2f}s wall "
         f"(>> single latency {latency}s) — no bounded pool"
     )

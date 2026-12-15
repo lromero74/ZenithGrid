@@ -3,6 +3,7 @@ import json
 import math
 import shutil
 import subprocess
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -60,6 +61,29 @@ def _result(
         evaluated_at=NOW,
         indicators=indicators,
     )
+
+
+async def _wait_until_payload_expired(store, route, candle_start, *, timeout_seconds=5.0):
+    """Poll until the committed result payload expires server-side.
+
+    Shadow-state expiry is computed from the Redis server TIME inside Lua, so
+    the ~1s minimum TTL cannot be shortened client-side; polling exits as soon
+    as expiry is observed instead of sleeping a fixed overshoot.
+    """
+    deadline = time.monotonic() + timeout_seconds
+    while await store.load_committed_result(route, candle_start) is not None:
+        if time.monotonic() >= deadline:
+            raise AssertionError("timed out waiting for result payload expiry")
+        await asyncio.sleep(0.05)
+
+
+async def _wait_until_keys_missing(redis, keys, *, timeout_seconds=5.0):
+    """Poll until Redis keys expire; exits as soon as expiry is observed."""
+    deadline = time.monotonic() + timeout_seconds
+    while await redis.exists(*keys) != 0:
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {keys} to expire")
+        await asyncio.sleep(0.05)
 
 
 def test_result_accepts_only_complete_bounded_comparison_fingerprints():
@@ -503,7 +527,7 @@ async def test_real_redis_preserves_watermark_after_payload_expiry(real_redis):
     claim = await store.claim_route(route, START)
     assert await store.commit_result(claim, _result(route)) is True
 
-    await asyncio.sleep(1.1)
+    await _wait_until_payload_expired(store, route, START)
 
     assert await store.claim_route(route, START - 60) is None
     assert await store.claim_route(route, START) is None
@@ -591,7 +615,7 @@ async def test_real_redis_monthly_prior_outlives_short_result_payload_ttl(real_r
         claim,
         _result(route, candle_start=start, indicators={"ONE_MONTH_RSI": 29.5}),
     ) is True
-    await asyncio.sleep(1.1)
+    await _wait_until_payload_expired(store, route, start)
     assert await store.claim_route(route, start + interval) is not None
 
     assert await store.load_previous_indicators(route) == {"ONE_MONTH_RSI": 29.5}
@@ -624,7 +648,7 @@ async def test_real_redis_expires_inactive_account_keys(real_redis):
     )
     assert await real_redis.exists(*keys) == 2
 
-    await asyncio.sleep(1.1)
+    await _wait_until_keys_missing(real_redis, keys)
 
     assert await real_redis.exists(*keys) == 0
 

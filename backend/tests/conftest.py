@@ -380,24 +380,78 @@ def pytest_configure(config):
     if test_db_url and _is_postgres_url(test_db_url):
         print("\n[TEST DB] PostgreSQL via TEST_DATABASE_URL (dedicated test DB)")
     elif settings.is_postgres:
-        print("\n[TEST DB] SQLite in-memory (app uses PostgreSQL in production)")
+        print("\n[TEST DB] SQLite file-backed per module (app uses PostgreSQL in production)")
     else:
-        print("\n[TEST DB] SQLite in-memory")
+        print("\n[TEST DB] SQLite file-backed per module")
+
+
+# SQLite has no named schemas: flatten the 6 PostgreSQL domain schemas
+# (auth, trading, reporting, social, content, system) to None. Shared by the
+# module file DB below and every per-test async engine.
+_SQLITE_SCHEMA_MAP = {
+    "auth": None,
+    "trading": None,
+    "reporting": None,
+    "social": None,
+    "content": None,
+    "system": None,
+}
+
+
+@pytest.fixture(scope="module")
+def _module_sqlite_db_file(tmp_path_factory):
+    """One file-backed SQLite DB per test module; None on PostgreSQL.
+
+    The full schema is created ONCE per module (synchronously — no event loop
+    involved, so no cross-loop hazards). Per-test engines connect to this file
+    instead of paying create_all/drop_all per test.
+
+    Why a file, and why per module: sharing one in-memory engine across tests
+    would reuse pooled connections across different event loops (every test
+    gets a fresh loop under asyncio_default_fixture_loop_scope=function), and
+    a multi-connection file engine would change write-serialization versus
+    today's single-connection in-memory engine. A per-module file with a
+    per-test single-connection engine keeps today's semantics while moving
+    the DDL cost from per-test to per-module. tmp_path_factory is
+    session-scoped, so each xdist worker gets its own files — no cross-worker
+    sharing.
+    """
+    test_db_url = os.environ.get("TEST_DATABASE_URL", "")
+    if test_db_url and _is_postgres_url(test_db_url):
+        return None
+    from sqlalchemy import create_engine
+
+    from app.models import Base
+
+    db_path = tmp_path_factory.mktemp("zg-test-db") / "test.db"
+    sync_engine = create_engine(
+        f"sqlite:///{db_path}",
+        execution_options={"schema_translate_map": _SQLITE_SCHEMA_MAP},
+    )
+    try:
+        Base.metadata.create_all(sync_engine)
+    finally:
+        sync_engine.dispose()
+    return db_path
 
 
 @pytest.fixture
-async def async_engine():
+async def async_engine(_module_sqlite_db_file):
     """Create an async test database engine.
 
     Tests always run against an isolated database — never production:
-    - Default: in-memory SQLite. Uses schema_translate_map to flatten the 6
-      PostgreSQL domain schemas (auth, trading, reporting, social, content,
-      system) to None, since SQLite has no named schema support.
+    - Default: file-backed SQLite shared per module (see
+      _module_sqlite_db_file). Each test gets its own single-connection
+      engine (StaticPool — the same serialization as the old per-test
+      in-memory engine) and teardown wipes every row, FK-safe, resetting
+      AUTOINCREMENT counters, so the next test starts empty with rowids from
+      1, exactly like a fresh database.
     - Set TEST_DATABASE_URL to a dedicated (non-production) PostgreSQL URL to
       run tests with full PostgreSQL fidelity. Tables are created and dropped
       per run. Never set this to the production DATABASE_URL.
     """
     import os
+    from sqlalchemy import text
     from app.models import Base
 
     test_db_url = os.environ.get("TEST_DATABASE_URL", "")
@@ -412,26 +466,26 @@ async def async_engine():
             await conn.run_sync(Base.metadata.drop_all)
         await engine.dispose()
     else:
-        # Default: in-memory SQLite with schema flattening
-        _SCHEMA_MAP = {
-            "auth": None,
-            "trading": None,
-            "reporting": None,
-            "social": None,
-            "content": None,
-            "system": None,
-        }
+        # Default: per-test engine on the shared per-module file DB.
+        from sqlalchemy.pool import StaticPool
+
         engine = create_async_engine(
-            "sqlite+aiosqlite:///:memory:",
+            f"sqlite+aiosqlite:///{_module_sqlite_db_file}",
             echo=False,
-            execution_options={"schema_translate_map": _SCHEMA_MAP},
+            poolclass=StaticPool,
+            execution_options={"schema_translate_map": _SQLITE_SCHEMA_MAP},
         )
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
         yield engine
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.drop_all)
-        await engine.dispose()
+        try:
+            async with engine.begin() as conn:
+                for table in reversed(Base.metadata.sorted_tables):
+                    await conn.execute(table.delete())
+                try:
+                    await conn.execute(text("DELETE FROM sqlite_sequence"))
+                except Exception:
+                    pass  # no AUTOINCREMENT tables — nothing to reset
+        finally:
+            await engine.dispose()
 
 
 @pytest.fixture
@@ -494,9 +548,13 @@ def mock_exchange_client():
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def sample_candles():
-    """Generate sample candle data for strategy tests."""
+    """Generate sample candle data for strategy tests.
+
+    Session scope: returns a pure factory closure with no shared mutable
+    state, so reuse across tests cannot leak order dependence.
+    """
     def _make_candles(prices, volume=100.0):
         return [
             {

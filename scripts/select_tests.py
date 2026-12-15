@@ -13,6 +13,8 @@ docs/CRITICAL_PATH_TESTING.md.
     python3 scripts/select_tests.py --files a.py b.ts
     python3 scripts/select_tests.py --run            # run the selection
     python3 scripts/select_tests.py --full --run     # everything, for assurance
+                                                      # (--full runs backend/parity with `-n auto`;
+                                                      # pass --serial for the timing-safe serial run)
     python3 scripts/select_tests.py --verify         # run the full suite once and report
                                                       # any failure the selection would miss
 
@@ -404,9 +406,21 @@ def full_plan() -> Plan:
     return Plan(suites={suite: ALL for suite in SUITE_DIRS})
 
 
-def commands(plan: Plan, only: str | None = None) -> list[tuple[str, list[str]]]:
+def commands(plan: Plan, only: str | None = None, *, parallel: bool = False,
+             workers: str = "auto") -> list[tuple[str, list[str]]]:
     """(suite, argv) pairs; each argv runs from REPO_ROOT / SUITE_DIRS[suite].
-    `only` narrows to one suite (CI runs each suite as its own step)."""
+    `only` narrows to one suite (CI runs each suite as its own step).
+    `parallel` adds `-n <workers>` (pytest-xdist) to the backend and parity
+    pytest argv; every other suite ignores it. Serial stays the default: the
+    timing-sensitive tests (TTL sleeps, budget-bound stalls) are only safe in
+    parallel because each worker is an isolated process — the per-module
+    SQLite file DB lives under tmp_path_factory (a per-worker directory, so
+    no file is shared across workers), the market-stream redis fixture uses
+    a unique unix socket per test, and the per-test network guard installs
+    itself per worker — but a shared TEST_DATABASE_URL PostgreSQL DB is NOT
+    worker-safe (per-test create_all/drop_all on one database), so main()
+    falls back to serial there. Callers selecting a hand-picked subset should
+    pass parallel=False (the default) unless they have checked the subset."""
     out = []
     for suite in SUITE_DIRS:
         target = plan.suites.get(suite)
@@ -414,7 +428,8 @@ def commands(plan: Plan, only: str | None = None) -> list[tuple[str, list[str]]]
             continue
         if suite == "backend":
             out.append((suite, ["./venv/bin/python3", "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                                *([] if target == ALL else target)]))
+                                *([] if target == ALL else target)]
+                        + (["-n", workers] if parallel else [])))
         elif suite == "frontend":
             out.append((suite, ["npx", "vitest", "run"] if target == ALL
                         else ["npx", "vitest", "related", "--run", *target]))
@@ -422,7 +437,8 @@ def commands(plan: Plan, only: str | None = None) -> list[tuple[str, list[str]]]
             out.append((suite, ["cargo", "test", "--quiet", "--no-fail-fast"]))
         elif suite == "parity":
             out.append((suite, ["../backend/venv/bin/python3", "-m", "pytest", "-q",
-                                *([] if target == ALL else target)]))
+                                *([] if target == ALL else target)]
+                        + (["-n", workers] if parallel else [])))
     return out
 
 
@@ -513,6 +529,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--run", action="store_true", help="run the selected suites")
     parser.add_argument("--only", choices=list(SUITE_DIRS), help="with --run, run just this suite "
                         "(CI gives each suite its own step for per-suite status and timing)")
+    parser.add_argument("--parallel", action="store_true",
+                        help="run backend/parity pytest with '-n <workers>' (pytest-xdist); "
+                             "implied by --full unless --serial is passed")
+    parser.add_argument("--serial", action="store_true",
+                        help="force serial pytest even with --full (safe default for "
+                             "timing-sensitive runs)")
+    parser.add_argument("--workers", default="auto",
+                        help="xdist worker count for --parallel (default: auto)")
     parser.add_argument("--allow-uncovered", action="store_true", help="do not fail on untested changes")
     parser.add_argument("--verify", action="store_true",
                         help="run the full backend suite once and report any failure the "
@@ -558,8 +582,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     if not args.run:
         return 0
+    parallel = (args.parallel or args.full) and not args.serial
+    if parallel and os.environ.get("TEST_DATABASE_URL", ""):
+        # Per-test create_all/drop_all on one shared PostgreSQL DB is not
+        # worker-safe: one worker drops tables another is using. Fall back.
+        print("TEST_DATABASE_URL is set (shared PostgreSQL): forcing serial run")
+        parallel = False
+    if parallel:
+        print(f"parallel pytest: -n {args.workers} (override with --serial or --workers N)")
     failed = False
-    for suite, argv_ in commands(plan, only=args.only):
+    for suite, argv_ in commands(plan, only=args.only, parallel=parallel, workers=args.workers):
         print(f"== {suite}: {' '.join(argv_[:8])}{' ...' if len(argv_) > 8 else ''}", flush=True)
         started = time.monotonic()
         rc = subprocess.run(argv_, cwd=REPO_ROOT / SUITE_DIRS[suite]).returncode

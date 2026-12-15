@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from unittest.mock import AsyncMock
 
 import pytest
@@ -51,6 +52,15 @@ async def _activate_route(redis, scope):
     await store.begin_stream_transition(scope, **transition)
     await store.activate_stream(scope, epoch=2, **transition)
     return store
+
+
+async def _wait_until_missing(redis, key, *, timeout_seconds=3.0):
+    """Poll until a Redis key expires; exits as soon as expiry is observed."""
+    deadline = time.monotonic() + timeout_seconds
+    while await redis.exists(key) != 0:
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {key} to expire")
+        await asyncio.sleep(0.05)
 
 
 def test_stream_ownership_lease_uses_same_account_cluster_slot():
@@ -259,12 +269,20 @@ async def test_real_redis_renew_extends_lease_beyond_original_deadline(real_mark
     await _activate_route(real_market_stream_redis, scope)
     lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=2)
     await lease.acquire(scope, **_fences())
+    lease_key = lease.lease_key(scope)
 
-    await asyncio.sleep(1.1)
+    initial_ttl = await real_market_stream_redis.pttl(lease_key)
+    assert 0 < initial_ttl <= 2000  # acquire arms the real server-side TTL
+
+    # Shorten the server-side deadline instead of waiting out the full TTL;
+    # expiry itself is still real (the key must actually expire to prove this).
+    assert await real_market_stream_redis.pexpire(lease_key, 500) == 1
+    await asyncio.sleep(0.2)
     assert await lease.renew(scope, **_fences()) is OwnershipLeaseRenewOutcome.RENEWED
-    await asyncio.sleep(1.1)
+    assert await real_market_stream_redis.pttl(lease_key) > 1000
+    await asyncio.sleep(0.4)  # past the shortened 500ms original deadline
 
-    assert await real_market_stream_redis.exists(lease.lease_key(scope)) == 1
+    assert await real_market_stream_redis.exists(lease_key) == 1
 
 
 @pytest.mark.asyncio
@@ -294,7 +312,11 @@ async def test_real_redis_lease_expiry_never_changes_durable_owner(real_market_s
     lease = StreamOwnershipLease(real_market_stream_redis, ttl_seconds=1)
     await lease.acquire(scope, **_fences())
 
-    await asyncio.sleep(1.1)
+    lease_key = lease.lease_key(scope)
+    initial_ttl = await real_market_stream_redis.pttl(lease_key)
+    assert 0 < initial_ttl <= 1000  # acquire arms the real server-side TTL
+    assert await real_market_stream_redis.pexpire(lease_key, 200) == 1
+    await _wait_until_missing(real_market_stream_redis, lease_key)
 
     assert await lease.renew(scope, **_fences()) is OwnershipLeaseRenewOutcome.MISSING
     assert (await store.load(scope)).engine is OwnershipEngine.STREAM
