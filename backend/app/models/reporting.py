@@ -402,7 +402,15 @@ class AccountTransfer(Base):
     reports, dashboard projections, and account value charts.
     """
     __tablename__ = "account_transfers"
-    __table_args__ = {'schema': 'reporting'}
+    __table_args__ = (
+        # Dedup scope is per-account: two accounts may sync the same Coinbase
+        # transaction (re-added account, shared key) and each owns its own row.
+        UniqueConstraint(
+            "account_id", "external_id",
+            name="uq_account_transfers_account_external",
+        ),
+        {'schema': 'reporting'},
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(
@@ -413,7 +421,7 @@ class AccountTransfer(Base):
         Integer, ForeignKey("trading.accounts.id", ondelete="CASCADE"),
         nullable=False, index=True,
     )
-    external_id = Column(String, unique=True, nullable=True)  # Coinbase txn ID (dedup)
+    external_id = Column(String, nullable=True)  # Coinbase txn ID (dedup, scoped to account_id)
     transfer_type = Column(String, nullable=False)  # 'deposit' or 'withdrawal'
     amount = Column(Float, nullable=False)
     currency = Column(String, nullable=False)  # 'USD', 'BTC', etc.

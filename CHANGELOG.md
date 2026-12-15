@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Transfer sync no longer matches or rewrites another account's row: dedup is scoped to `(account_id, external_id)` (migration 118), so each account syncs its own ledger row when two accounts overlap on the same Coinbase transaction.
+
 ## [v5.0.0] - 2026-12-14
 
 ### Changed

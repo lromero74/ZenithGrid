@@ -370,3 +370,64 @@ class TestSyncTransfersMultiAccount:
         count = await sync_transfers(db_session, user.id, account)
         assert count == n
         assert max_active <= svc.TRANSFER_FETCH_CONCURRENCY
+
+    @pytest.mark.asyncio
+    @patch("app.services.transfer_sync_service.get_coinbase_for_account")
+    async def test_same_external_id_on_other_account_inserts_separately(
+        self, mock_get_coinbase, db_session
+    ):
+        """Failure: an external_id owned by another account must not dedup
+        or mutate that row — each account syncs its own ledger row."""
+        from sqlalchemy import select
+
+        user, account_a = await _create_user_and_account(db_session, "xacct@test.com")
+        account_b = Account(
+            user_id=user.id, name="TestAccountB", type="cex",
+            is_active=True, api_key_name="key", api_private_key="secret",
+            is_paper_trading=False,
+        )
+        db_session.add(account_b)
+        await db_session.flush()
+
+        db_session.add(AccountTransfer(
+            user_id=user.id,
+            account_id=account_a.id,
+            external_id="shared-txn-1",
+            transfer_type="deposit",
+            amount=500.0,
+            currency="USD",
+            amount_usd=500.0,
+            occurred_at=datetime(2024, 1, 10),
+            source="coinbase_api",
+        ))
+        await db_session.commit()
+
+        mock_client = AsyncMock()
+        mock_client.get_accounts = AsyncMock(return_value=[{"uuid": "cb-1"}])
+        mock_client.get_deposit_withdrawals = AsyncMock(return_value=[{
+            "external_id": "shared-txn-1",
+            "status": "completed",
+            "transfer_type": "deposit",
+            "amount": 999.0,
+            "currency": "USD",
+            "amount_usd": 999.0,
+            "occurred_at": "2024-01-10T00:00:00Z",
+        }])
+        mock_get_coinbase.return_value = mock_client
+
+        count = await sync_transfers(db_session, user.id, account_b)
+        assert count == 1
+
+        rows_b = (await db_session.execute(
+            select(AccountTransfer).where(AccountTransfer.account_id == account_b.id)
+        )).scalars().all()
+        assert len(rows_b) == 1
+        assert rows_b[0].amount == 999.0
+
+        row_a = (await db_session.execute(
+            select(AccountTransfer).where(
+                AccountTransfer.account_id == account_a.id,
+                AccountTransfer.external_id == "shared-txn-1",
+            )
+        )).scalars().one()
+        assert row_a.amount == 500.0

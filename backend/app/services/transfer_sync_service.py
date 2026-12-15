@@ -2,7 +2,7 @@
 Transfer Sync Service
 
 Syncs deposit/withdrawal transactions from Coinbase into the
-account_transfers table. Deduplicates by external_id to avoid
+account_transfers table. Deduplicates by (account_id, external_id) to avoid
 double-counting.
 
 Can be called on-demand via API or scheduled as a daily background task.
@@ -172,7 +172,8 @@ async def sync_transfers(
 
     existing_result = await db.execute(
         select(AccountTransfer).where(
-            AccountTransfer.external_id.in_([t["external_id"] for t in valid_transfers])
+            AccountTransfer.account_id == account.id,
+            AccountTransfer.external_id.in_([t["external_id"] for t in valid_transfers]),
         )
     )
     existing = {row.external_id: row for row in existing_result.scalars().all()}
