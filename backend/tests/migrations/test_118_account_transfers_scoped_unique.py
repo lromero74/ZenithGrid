@@ -199,3 +199,53 @@ class TestScopedUniqueMigration:
             assert not _composite_index_present(db_path)
         finally:
             os.unlink(db_path)
+
+    def test_foreign_keys_survive_rebuild_and_still_cascade(self):
+        """Edge case: the SQLite rebuild must keep FOREIGN KEY ... ON DELETE
+        CASCADE clauses (the app enforces foreign_keys = ON)."""
+        fk_schema = (
+            "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT);"
+            "CREATE TABLE accounts (id INTEGER PRIMARY KEY AUTOINCREMENT);"
+            + _OLD_SCHEMA_SQL.replace(
+                "created_at DATETIME DEFAULT CURRENT_TIMESTAMP\n    );",
+                "created_at DATETIME DEFAULT CURRENT_TIMESTAMP,\n"
+                "        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,\n"
+                "        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE\n"
+                "    );",
+            )
+        )
+        db_path = _make_file_test_db(schema_sql=fk_schema)
+        try:
+            conn = sqlite3.connect(db_path)
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute("INSERT INTO users (id) VALUES (1)")
+            conn.execute("INSERT INTO accounts (id) VALUES (1)")
+            conn.execute(
+                "INSERT INTO account_transfers (user_id, account_id, external_id,"
+                " transfer_type, amount, currency, occurred_at)"
+                " VALUES (1, 1, 'fk-txn', 'deposit', 10.0, 'USD', '2024-01-10')"
+            )
+            conn.commit()
+            conn.close()
+
+            _run_migration(db_path)
+
+            conn = sqlite3.connect(db_path)
+            try:
+                conn.execute("PRAGMA foreign_keys = ON")
+                sql = conn.execute(
+                    "SELECT sql FROM sqlite_master WHERE type = 'table'"
+                    " AND name = 'account_transfers'"
+                ).fetchone()[0]
+                assert "FOREIGN KEY" in sql
+                assert "ON DELETE CASCADE" in sql
+                conn.execute("DELETE FROM accounts WHERE id = 1")
+                conn.commit()
+                left = conn.execute(
+                    "SELECT COUNT(*) FROM account_transfers"
+                ).fetchone()[0]
+                assert left == 0
+            finally:
+                conn.close()
+        finally:
+            os.unlink(db_path)

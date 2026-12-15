@@ -100,7 +100,7 @@ def _run_postgres(conn) -> None:
     cursor = conn.cursor()
     try:
         for name in _pg_unique_on(conn, ["external_id"]):
-            cursor.execute(f"ALTER TABLE {TABLE_PG} DROP CONSTRAINT IF EXISTS {name}")
+            cursor.execute(f'ALTER TABLE {TABLE_PG} DROP CONSTRAINT IF EXISTS "{name}"')
             print(f"Dropped old single-column unique constraint: {name}")
         cursor.execute(
             f"ALTER TABLE {TABLE_PG} ADD CONSTRAINT {NEW_CONSTRAINT} "
@@ -138,6 +138,38 @@ def _sqlite_indexes(conn):
         return cursor.fetchall()
     finally:
         cursor.close()
+
+
+def _sqlite_fk_clauses(conn):
+    """Table-level FOREIGN KEY clauses of the current table, to re-emit on rebuild.
+
+    PRAGMA table_info (used to rebuild the column list) does not report
+    foreign keys, so without this the rebuild would silently drop the
+    ON DELETE CASCADE clauses the app relies on (PRAGMA foreign_keys = ON
+    in app/database.py). Grouped by FK id so multi-column keys stay ordered.
+    """
+    cursor = conn.cursor()
+    try:
+        cursor.execute(f"PRAGMA foreign_key_list({TABLE_SQLITE})")
+        rows = cursor.fetchall()  # id, seq, table, from, to, on_update, on_delete, match
+    finally:
+        cursor.close()
+    by_id = {}
+    for _id, seq, table, fro, to, on_update, on_delete, _match in rows:
+        by_id.setdefault(_id, []).append((seq, table, fro, to, on_update, on_delete))
+    clauses = []
+    for _id in sorted(by_id):
+        parts = sorted(by_id[_id])
+        table = parts[0][1]
+        cols = ", ".join('"%s"' % p[2] for p in parts)
+        ref_cols = ", ".join('"%s"' % (p[3] or p[2]) for p in parts)
+        clause = 'FOREIGN KEY (%s) REFERENCES "%s" (%s)' % (cols, table, ref_cols)
+        if parts[0][5] and parts[0][5].upper() != "NO ACTION":
+            clause += " ON DELETE %s" % parts[0][5]
+        if parts[0][4] and parts[0][4].upper() != "NO ACTION":
+            clause += " ON UPDATE %s" % parts[0][4]
+        clauses.append(clause)
+    return clauses
 
 
 def _run_sqlite(conn) -> None:
@@ -189,6 +221,9 @@ def _run_sqlite(conn) -> None:
         col_defs.append(" ".join(parts))
     # Rebuilding from PRAGMA drops the old inline UNIQUE on external_id
     # (PRAGMA does not report uniqueness); the composite takes its place.
+    # Re-emit foreign keys too — PRAGMA table_info omits them (see
+    # _sqlite_fk_clauses), and the app enforces them (foreign_keys = ON).
+    col_defs.extend(_sqlite_fk_clauses(conn))
     col_defs.append("UNIQUE (account_id, external_id)")
 
     indexes = _sqlite_indexes(conn)
