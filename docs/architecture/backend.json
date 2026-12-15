@@ -1068,7 +1068,7 @@
         "source",
         "original_type"
       ],
-      "purpose": "Deposit/withdrawal tracking for accurate P&L calculation; synced from Coinbase API or entered manually"
+      "purpose": "Deposit/withdrawal tracking for accurate P&L calculation; synced from Coinbase API or entered manually. v5.0.1: uniqueness is the (account_id, external_id) pair (uq_account_transfers_account_external, migration 118); external_id alone is no longer globally unique."
     },
     {
       "name": "GoalProgressSnapshot",
@@ -1862,7 +1862,7 @@
     },
     {
       "file": "services/transfer_sync_service.py",
-      "purpose": "Syncs deposit/withdrawal transactions from Coinbase into account_transfers table with deduplication by external_id",
+      "purpose": "Syncs deposit/withdrawal transactions from Coinbase into account_transfers table with deduplication by external_id. v5.0.1: dedup is scoped to (account_id, external_id) so two accounts syncing the same Coinbase transaction each own their own row.",
       "type": "background"
     },
     {
