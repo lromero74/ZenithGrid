@@ -57,6 +57,12 @@ export const usePositionsData = ({ selectedAccountId }: UsePositionsDataProps) =
     staleTime: 60000,
   })
 
+  const { price: ethUsdPrice } = useMarketPrice({
+    productId: 'ETH-USD',
+    refetchInterval: 120000,
+    staleTime: 60000,
+  })
+
   const openPositions = useMemo(
     () => (allPositions || []).filter((position) => position.status === 'open'),
     [allPositions]
@@ -113,20 +119,21 @@ export const usePositionsData = ({ selectedAccountId }: UsePositionsDataProps) =
 
     return allPositions.map(position => {
       const currentPrice = currentPrices[position.product_id || 'ETH-BTC']
-      const pnl = calculateUnrealizedPnL(position, currentPrice, btcUsdPrice)
+      const pnl = calculateUnrealizedPnL(position, currentPrice, btcUsdPrice, ethUsdPrice)
 
       return {
         ...position,
         _cachedPnL: pnl // Cache the P&L calculation result
       }
     })
-  }, [allPositions, currentPrices, btcUsdPrice])
+  }, [allPositions, currentPrices, btcUsdPrice, ethUsdPrice])
 
   return {
     allPositions,
     positionsWithPnL,
     bots,
     btcUsdPrice,
+    ethUsdPrice,
     currentPrices,
     refetchPositions,
   }

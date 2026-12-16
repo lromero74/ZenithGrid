@@ -8,6 +8,7 @@
     "build": "node scripts/write-build-info.js && vite build",
     "preview": "vite preview",
     "lint": "eslint . --report-unused-disable-directives",
+    "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"

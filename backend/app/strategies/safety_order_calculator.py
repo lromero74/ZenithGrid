@@ -59,7 +59,7 @@ def get_total_multiplier(config: Dict) -> float:
     Example: If base is 1.0 and SO is 0.5 of base with 2 SOs, total multiplier is 1.0 + 0.5 + 0.5 = 2.0.
     Accounting for volume scaling using the same geometric series logic as calculate_base_order_size.
     """
-    max_safety_orders = config.get("max_safety_orders", 0)
+    max_safety_orders = config.get("max_safety_orders", 0) or 0
     if max_safety_orders <= 0:
         return 1.0
 

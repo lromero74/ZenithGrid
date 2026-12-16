@@ -10,7 +10,10 @@ export interface CachedPnL {
   quote: number
   quoteCurrency: string
   percent: number
-  usd: number
+  // Null when the quote has no USD conversion (e.g. ETH with no ETH-USD
+  // price yet, or an unknown quote): unknown, never a silent 0 that would
+  // understate aggregates and PnL displays.
+  usd: number | null
   currentPrice: number
 }
 
@@ -33,6 +36,7 @@ export const calculateUnrealizedPnL = (
   position: Position,
   currentPrice?: number,
   btcUsdPrice?: number,
+  ethUsdPrice?: number,
 ): CachedPnL | null => {
   if (position.status !== 'open') return null
 
@@ -45,14 +49,21 @@ export const calculateUnrealizedPnL = (
     entryFeesQuote: position.entry_fees_quote,
   })
 
+  // A quote converts only through a live price (> 0). Anything unpriced is
+  // null-unknown — never 0, so totals and labels cannot mistake it for flat.
+  const livePrice = (p?: number) => (typeof p === 'number' && p > 0 ? p : null)
   const quoteCurrency = position.product_id?.split('-')[1] || 'BTC'
-  let usd: number
+  let usd: number | null
   if (quoteCurrency === 'USD' || quoteCurrency === 'USDC' || quoteCurrency === 'USDT') {
     usd = netProfit
   } else if (quoteCurrency === 'BTC') {
-    usd = netProfit * (btcUsdPrice || position.btc_usd_price_at_open || 0)
+    const btc = livePrice(btcUsdPrice) ?? livePrice(position.btc_usd_price_at_open)
+    usd = btc === null ? null : netProfit * btc
+  } else if (quoteCurrency === 'ETH') {
+    const eth = livePrice(ethUsdPrice)
+    usd = eth === null ? null : netProfit * eth
   } else {
-    usd = 0 // Other quotes (ETH, etc.) — no conversion yet
+    usd = null // Other quotes — no conversion, unknown
   }
 
   return {
@@ -88,12 +99,20 @@ export const calculateOverallStats = (openPositions: PositionWithPnL[]) => {
 
   const uPnLByQuote: Record<string, number> = {}
   let totalUPnLUSD = 0
+  // Positions whose quote has no USD conversion (pnl.usd === null) are
+  // unknown, never a silent 0: count them so the USD total can be marked
+  // partial instead of understating.
+  let uPnLUsdUnknown = 0
   openPositions.forEach(pos => {
     const pnl = pos._cachedPnL
     if (pnl) {
       const qc = pnl.quoteCurrency || 'BTC'
       uPnLByQuote[qc] = (uPnLByQuote[qc] || 0) + (pnl.quote || 0)
-      totalUPnLUSD += (pnl.usd || 0)
+      if (pnl.usd === null || pnl.usd === undefined) {
+        uPnLUsdUnknown += 1
+      } else {
+        totalUPnLUSD += pnl.usd
+      }
     }
   })
 
@@ -102,7 +121,9 @@ export const calculateOverallStats = (openPositions: PositionWithPnL[]) => {
     reservedByQuote, // Reserved funds broken down by quote currency
     totalBudgetByQuote, // Total assigned budget (max_quote_allowed) by quote currency
     uPnLByQuote,
-    uPnLUSD: totalUPnLUSD
+    uPnLUSD: totalUPnLUSD,
+    // > 0 means uPnLUSD is a partial total (some positions unpriced).
+    uPnLUsdUnknown,
   }
 }
 

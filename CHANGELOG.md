@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
+## [v5.0.2] - 2026-12-16
+
+### Fixed
+- Two-sided (bidirectional) bot budget checks read balances correctly on live exchange connections again, instead of failing on an unsupported balance call.
+- DCA budget previews and the soft-ceiling display now match the engine's own numbers: the preview uses the backend's coefficient, and an unknown ceiling falls back to the backend value instead of showing a misleading number.
+- The positions page marks the dollar total as partial instead of silently understating it when a position has no price yet.
+- Backup and restore now authenticate when the database password contains special characters such as `@`, `:` or `/`.
+- An explicitly empty safety-order count is treated as zero (multiplier 1.0) in both backends instead of raising an error.
+
 ## [v5.0.1] - 2026-12-15
 
 ### Fixed

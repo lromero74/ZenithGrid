@@ -135,7 +135,14 @@ class TestCommands:
         commands = sel.commands(plan)
         assert commands[0][0] == "backend"
         assert commands[0][1][-2:] == ["tests/test_leaf.py", "tests/test_mid.py"]
-        assert commands[1] == ("frontend", ["npx", "vitest", "related", "--run", "src/a.ts"])
+        assert commands[1] == ("frontend", ["npx", "tsc", "--noEmit"])
+        assert commands[2] == ("frontend", ["npx", "vitest", "related", "--run", "src/a.ts"])
+
+    def test_frontend_selection_always_runs_the_tsc_gate_first(self, sel, repo):
+        plan = sel.plan_for(["frontend/src/a.ts"], root=repo, aggregates=[])
+        frontend_cmds = [cmd for name, cmd in sel.commands(plan) if name == "frontend"]
+        assert frontend_cmds[0] == ["npx", "tsc", "--noEmit"]
+        assert frontend_cmds[1][:3] == ["npx", "vitest", "related"]
 
     def test_rust_runs_every_test_binary_even_after_a_failure(self, sel):
         argv = dict(sel.commands(sel.full_plan()))["rust"]

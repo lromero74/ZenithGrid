@@ -221,6 +221,19 @@ describe('calculateSoftCeiling', () => {
   test('guard: negative worstCaseMin is not computable → null', () => {
     expect(calculateSoftCeiling(config, 1000, 50, -1, 20)).toBeNull()
   })
+
+  test('legacy reserved-balance path (no percentage budget) is unknown → null, not 1', () => {
+    // budget_percentage 0 + aggregate 0 means the percentage budget is unused
+    // (legacy reserved_usd/btc_balance bots). This function cannot see those
+    // reserved balances — the backend falls back to them and can afford N>1
+    // deals — so a confident 1 would understate the ceiling. Return null so
+    // callers fall back to the backend authoritative ceiling.
+    expect(calculateSoftCeiling(config, 0, 0, 50, 20)).toBeNull()
+  })
+
+  test('zero budget percentage with nonzero aggregate is unknown → null', () => {
+    expect(calculateSoftCeiling(config, 1000, 0, 50, 20)).toBeNull()
+  })
 })
 
 describe('getDCAMultiplier (parity with backend get_total_multiplier)', () => {

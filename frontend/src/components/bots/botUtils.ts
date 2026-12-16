@@ -370,11 +370,16 @@ export function getDCAMultiplier(config: StrategyConfig): number {
  * Calculate the soft ceiling for concurrent deals based on budget and exchange minimums.
  *
  * Returns `null` when the ceiling is not computable — i.e. the per-deal cost
- * (worstCaseMin × multiplier) is zero or negative. This happens when the
- * worst-case exchange minimum hasn't loaded yet (initial render) or a price
- * lookup failed. Callers must treat `null` as "unknown" and fall back to an
- * authoritative value (e.g. the backend's `soft_ceiling_effective_max`) rather
- * than dividing by zero — which would yield Infinity and silently clamp the
+ * (worstCaseMin × multiplier) is zero or negative, or no percentage budget is
+ * configured. A zero percentage budget means the bot runs on the legacy
+ * reserved-balance path (`reserved_usd/btc_balance`, which this function
+ * cannot see — the backend falls back to those and can afford N>1 deals), so
+ * a confident `1` here would understate the ceiling. This happens when the
+ * worst-case exchange minimum hasn't loaded yet (initial render), a price
+ * lookup failed, or a new unsaved legacy-reserve bot has no budget yet.
+ * Callers must treat `null` as "unknown" and fall back to an authoritative
+ * value (e.g. the backend's `soft_ceiling_effective_max`) rather than
+ * dividing by zero — which would yield Infinity and silently clamp the
  * ceiling to the configured max.
  */
 export function calculateSoftCeiling(
@@ -390,6 +395,9 @@ export function calculateSoftCeiling(
     return null
   }
   const totalBudget = ((aggregateValue || 0) * (budgetPercentage || 0)) / 100
+  if (!(totalBudget > 0)) {
+    return null
+  }
   const softCeiling = Math.floor(totalBudget / perDealCost)
   return Math.max(1, Math.min(softCeiling, maxConcurrentDeals || 1000))
 }

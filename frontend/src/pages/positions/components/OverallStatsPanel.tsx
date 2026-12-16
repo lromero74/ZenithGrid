@@ -54,6 +54,9 @@ interface OverallStatsPanelProps {
     totalBudgetByQuote: Record<string, number>
     uPnLByQuote: Record<string, number>
     uPnLUSD: number
+    // Count of open positions with no USD conversion (null-unknown).
+    // When > 0 the USD total below is partial, not complete.
+    uPnLUsdUnknown?: number
   }
   completedStats?: CompletedStats
   realizedPnL?: RealizedPnL
@@ -61,7 +64,7 @@ interface OverallStatsPanelProps {
   onRefreshBalances: () => void
 }
 
-const EMPTY_PERIOD: { byQuote: Record<string, number>; usd: number } = { byQuote: {}, usd: 0 }
+const EMPTY_PERIOD: { byQuote: Record<string, number>; usd: number; partialUsd?: boolean } = { byQuote: {}, usd: 0 }
 
 export const OverallStatsPanel = ({ stats, completedStats, realizedPnL, balances, onRefreshBalances }: OverallStatsPanelProps) => {
   const [selectedHistorical, setSelectedHistorical] = useState<'yesterday' | 'last_week' | 'last_month' | 'last_quarter' | 'last_year'>(() => {
@@ -117,18 +120,20 @@ export const OverallStatsPanel = ({ stats, completedStats, realizedPnL, balances
     const allByQuote = realizedPnL.alltime_profit_by_quote || {}
     const allUsd = realizedPnL.alltime_profit_usd ?? 0
     if (selectedCumulative === 'alltime') {
-      return { byQuote: allByQuote, usd: allUsd }
+      return { byQuote: allByQuote, usd: allUsd, partialUsd: false }
     }
     // Net = all-time realized + current uPnL, merged per quote currency
     const merged: Record<string, number> = { ...allByQuote }
     for (const [currency, amount] of Object.entries(stats.uPnLByQuote)) {
       merged[currency] = (merged[currency] || 0) + amount
     }
-    return { byQuote: merged, usd: allUsd + stats.uPnLUSD }
-  }, [realizedPnL, selectedCumulative, stats.uPnLByQuote, stats.uPnLUSD])
+    return { byQuote: merged, usd: allUsd + stats.uPnLUSD, partialUsd: (stats.uPnLUsdUnknown ?? 0) > 0 }
+  }, [realizedPnL, selectedCumulative, stats.uPnLByQuote, stats.uPnLUSD, stats.uPnLUsdUnknown])
 
-  // Render per-quote breakdown with independent colors + pipe divider + USD total
-  const renderPnLBreakdown = (data: { byQuote: Record<string, number>, usd: number }) => {
+  // Render per-quote breakdown with independent colors + pipe divider + USD total.
+  // partialUsd marks a USD total that excludes unpriced (null-unknown)
+  // positions, so it cannot be mistaken for a complete total.
+  const renderPnLBreakdown = (data: { byQuote: Record<string, number>, usd: number }, partialUsd = false) => {
     const isUsdLike = (c: string) => c === 'USD' || c === 'USDC' || c === 'USDT'
     const entries = Object.entries(data.byQuote).sort(([a], [b]) => a.localeCompare(b))
     return (
@@ -145,6 +150,14 @@ export const OverallStatsPanel = ({ stats, completedStats, realizedPnL, balances
         {entries.length > 0 && <span className="text-slate-500"> | </span>}
         <span className={data.usd >= 0 ? 'text-green-400' : 'text-red-400'}>
           {data.usd >= 0 ? '+' : '-'}${Math.abs(data.usd).toFixed(2)}
+          {partialUsd && (
+            <span
+              className="text-amber-400"
+              title="Partial USD total: some positions have no USD conversion yet"
+            >
+              {' '}~partial
+            </span>
+          )}
         </span>
       </span>
     )
@@ -163,7 +176,7 @@ export const OverallStatsPanel = ({ stats, completedStats, realizedPnL, balances
             </div>
             <div className="flex flex-wrap justify-between items-baseline gap-x-2">
               <span className="text-slate-400 text-xs flex-shrink-0">uPnL (active):</span>
-              {renderPnLBreakdown({ byQuote: stats.uPnLByQuote, usd: stats.uPnLUSD })}
+              {renderPnLBreakdown({ byQuote: stats.uPnLByQuote, usd: stats.uPnLUSD }, (stats.uPnLUsdUnknown ?? 0) > 0)}
             </div>
             {realizedPnL && (
               <>
@@ -218,7 +231,7 @@ export const OverallStatsPanel = ({ stats, completedStats, realizedPnL, balances
                     </select>
                     :
                   </span>
-                  {renderPnLBreakdown(cumulativeData)}
+                  {renderPnLBreakdown(cumulativeData, cumulativeData.partialUsd)}
                 </div>
               </>
             )}
