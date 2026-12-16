@@ -7,7 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [v5.0.8] - 2026-12-16
+### Changed
+- Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
+
+## [v5.0.9] - 2026-12-16
 
 ### Fixed
 - Linked-bot sync now settles instead of reporting the same pair difference forever. The sync preview, the out-of-sync badge, and Push Config all use the bot's selected pair list as the one authoritative set: stored pair rows beyond that selection (pairs left unchecked in the bot editor) no longer count as drift, and a push reconciles the stored rows on both bots down to the selected set. The pair auto-add maintenance now keeps the selected list in step with stored rows, so the two cannot drift apart again.
@@ -18,8 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - The Rust backend applies the same linked-sync pair and budget rules as the Python backend: selected pairs are authoritative for preview, apply, and the in-sync badge, and rebalancer-managed budgets are not treated as config drift.
 
-### Changed
-- Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
+## [v5.0.8] - 2026-12-16
+
+### Fixed
+- The Linux installer build in CI no longer loses its build machine partway through compiling the app. The app compile now runs one file at a time on Linux, the same protection Windows already had, so the build finishes instead of being cut off when the machine runs out of memory.
 
 ## [v5.0.7] - 2026-12-16
 
