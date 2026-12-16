@@ -1,5 +1,16 @@
 # v5 worktree handoff
 
+## Update 2026-12-15 (Batch 1a)
+
+v5.0.0 was cut and v5.0.1 is live on the backend (the frontend is still the
+v5.0.0 build; v5.0.1 was backend-only). Batch 1a post-v5 cleanup is complete:
+release-line guidance updated to v5-on-main, the CI/select_tests default base
+flipped to `main`, and `v5` added to `scripts/check_purpose.py` LINE_ENUM.
+Next: Batch 1b, the `git describe` hardening in Python and Rust together.
+`release/v3.x` retirement stays later; keep tag `v3.70.22` for rollback
+checkout (checkout + `zgctl.py restart web trader --yes`, never
+`zgctl deploy v3.70.22`).
+
 ## HANDOFF 2026-12-14 (Claude to Codex): read this first, then docs/DECISIONS.md
 
 Louis ran you until your tokens ran out (2026-12-13 ~03:00 PT). Claude ran v5 until 2026-12-14 ~10:00 PT with Louis as CEO only
