@@ -370,6 +370,20 @@ async def test_pass_is_off_by_default(db_session, _clean_adaptive_state):
     assert borrower.budget_percentage == pytest.approx(50.0)
 
 
+def test_adaptive_pass_due_first_pass_on_young_monotonic_clock(_clean_adaptive_state):
+    """No recorded pass is due even when monotonic() < the interval.
+
+    Regression: the throttle defaulted a missing key to 0.0, so on a host
+    booted less than ADAPTIVE_PASS_MIN_INTERVAL_SECONDS ago (fresh CI
+    runners) the first pass read as "just ran" and never fired.
+    """
+    from app.services.rebalance.adaptive_budgets import adaptive_pass_due
+
+    assert adaptive_pass_due(7, "USDC", now=10.0) is True
+    assert adaptive_pass_due(7, "USDC", now=10.0) is False
+    assert adaptive_pass_due(7, "USDC", now=10.0 + 301.0) is True
+
+
 @pytest.mark.asyncio
 async def test_maybe_run_is_throttled_and_never_raises(db_session, _clean_adaptive_state):
     user = await _make_user(db_session, "adaptive4@example.com")
