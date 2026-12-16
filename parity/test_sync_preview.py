@@ -98,6 +98,37 @@ def test_bot_preview_owner(pair, sync_bots, params):
 
 
 @pytest.mark.covers(BOT_PATH)
+def test_bot_preview_stored_junction_superset_and_budget_drift_in_sync(pair, sync_bots):
+    """Stored-but-unselected junction rows and rebalancer-managed budget
+    drift are not config drift (v5.0.7): the selected pair set and the
+    rebalancer anchor decide sync state."""
+    pgcluster.psql(
+        "UPDATE trading.bots SET bot_rebalancer_enabled = TRUE, "
+        "bot_rebalancer_target_pct = 12.5, budget_percentage = 59.47 "
+        f"WHERE id = {seed.USER_BOT}; "
+        "UPDATE trading.bots SET bot_rebalancer_enabled = TRUE, "
+        "bot_rebalancer_target_pct = 12.5, budget_percentage = 69.93, "
+        "description = 'src', strategy_config = '{\"a\": 1, \"b\": [1.5, 2]}', "
+        "chain_id = NULL, wallet_address = NULL "
+        f"WHERE id = {SIB_BOT}; "
+        # Source junction gains a stored-but-unselected pair; sibling
+        # junction matches the selected set exactly.
+        "INSERT INTO trading.bot_products (bot_id, product_id) VALUES "
+        f"({seed.USER_BOT}, 'GRASS-USDC'); "
+        f"DELETE FROM trading.bot_products WHERE bot_id = {SIB_BOT}; "
+        "INSERT INTO trading.bot_products (bot_id, product_id) VALUES "
+        f"({SIB_BOT}, 'ETH-USD'), ({SIB_BOT}, 'BTC-USD');",
+        pair.run_db,
+    )
+    result = get(pair, USER, bot_url(seed.USER_BOT), params={"target_bot_id": SIB_BOT}).assert_same()
+    assert result.rs.status == 200
+    entry = result.rs.json[str(SIB_BOT)]
+    assert entry["in_sync"] is True
+    assert entry["added_pairs"] == [] and entry["removed_pairs"] == []
+    assert entry["field_diffs"] == []
+
+
+@pytest.mark.covers(BOT_PATH)
 def test_bot_preview_shadow_cannot_see_unreadable_account_sibling(pair, sync_bots):
     """OTHER only reads USER_ACCOUNT: the sibling on INACTIVE_ACCOUNT is hidden."""
     result = get(pair, OTHER, bot_url(seed.USER_BOT)).assert_same()
