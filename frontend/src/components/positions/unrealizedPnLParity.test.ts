@@ -95,8 +95,10 @@ describe('unrealized P&L parity with backend calculate_profit', () => {
     expect(5200 * Number(taker![1])).toBeCloseTo(31.2, 8)
 
     // The long branch must remain NET: value minus estimated exit fee minus a
-    // cost basis that already includes the entry fees.
-    expect(py).toMatch(/cost_basis\s*=\s*position\.total_quote_spent\s*\+\s*entry_fees/)
+    // cost basis that already includes the entry fees. The None-guard
+    // `(position.total_quote_spent or 0.0)` is the same formula, hardened
+    // against unloaded fields — it must not regress to a silent-0 basis.
+    expect(py).toMatch(/cost_basis\s*=\s*(?:\(position\.total_quote_spent\s+or\s+0\.0\)|position\.total_quote_spent)\s*\+\s*entry_fees/)
     expect(py).toMatch(/profit_quote\s*=\s*unrealized_value\s*-\s*exit_fees_estimate\s*-\s*cost_basis/)
     expect(py).toMatch(/profit_pct\s*=\s*\(profit_quote\s*\/\s*cost_basis\)\s*\*\s*100\s+if\s+cost_basis\s*>\s*0\s+else\s+0\.0/)
 

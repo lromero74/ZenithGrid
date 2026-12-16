@@ -196,11 +196,17 @@ async def validate_bidirectional_budget(
     except Exception as e:
         return False, f"Failed to connect to exchange: {e}"
 
-    # Get raw balances
+    # Get raw balances via the ABC per-currency balance methods. Never use
+    # exchange.get_account(): every live client requires an account_id argument
+    # there (and returns wallet details, not a currency map) — only the paper
+    # client accepts a no-arg call, so that call always raised TypeError live.
     try:
-        balances = await exchange.get_account()
-        raw_usd = balances.get("USD", 0.0) + balances.get("USDC", 0.0) + balances.get("USDT", 0.0)
-        raw_btc = balances.get("BTC", 0.0)
+        raw_usd = float(await exchange.get_usd_balance() or 0.0)
+        for _stable_method in ("get_usdc_balance", "get_usdt_balance"):
+            _stable_fn = getattr(exchange, _stable_method, None)
+            if callable(_stable_fn):
+                raw_usd += float(await _stable_fn() or 0.0)
+        raw_btc = float(await exchange.get_btc_balance() or 0.0)
     except Exception as e:
         return False, f"Failed to fetch account balances: {e}"
 

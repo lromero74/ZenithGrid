@@ -35,6 +35,7 @@ interface PositionCardProps {
   bots: Bot[] | undefined
   bot?: Bot
   btcUsdPrice: number
+  ethUsdPrice?: number
   trades: Trade[] | undefined
   selectedPosition: number | null
   onTogglePosition: (positionId: number) => void
@@ -81,6 +82,7 @@ export const PositionCard = memo(function PositionCard({
   bots,
   bot: propBot,
   btcUsdPrice,
+  ethUsdPrice = 0,
   trades,
   selectedPosition,
   onTogglePosition,
@@ -132,7 +134,8 @@ export const PositionCard = memo(function PositionCard({
   const remainingUsdValue = toUsdNotional(
     remainingQuoteValue,
     getQuoteCurrency(position.product_id || 'ETH-BTC').symbol,
-    btcUsdPrice
+    btcUsdPrice,
+    ethUsdPrice
   )
   // An exit already in flight owns the transitional state (Closing strip) —
   // the backend dust path skips limit-close positions, so never show both.
@@ -429,7 +432,7 @@ export const PositionCard = memo(function PositionCard({
                 )}
               </div>
               <div className="text-slate-400">{formatBaseAmount(position.total_base_acquired, position.product_id || 'ETH-BTC')}</div>
-              {pnl && pnl.usd !== undefined && (
+              {pnl && pnl.usd !== undefined && pnl.usd !== null && (
                 <div className={pnl.quote >= 0 ? 'text-green-400' : 'text-red-400'}>
                   {pnl.usd >= 0 ? '+' : '-'}${Math.abs(pnl.usd).toFixed(2)}
                 </div>

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 from unittest.mock import AsyncMock
 
 import pytest
@@ -48,6 +49,15 @@ def _rest_request(**overrides):
     }
     values.update(overrides)
     return EntryAuthorizationRequest(**values)
+
+
+async def _wait_until_missing(redis, key, *, timeout_seconds=3.0):
+    """Poll until a Redis key expires; exits as soon as expiry is observed."""
+    deadline = time.monotonic() + timeout_seconds
+    while await redis.exists(key) != 0:
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"timed out waiting for {key} to expire")
+        await asyncio.sleep(0.05)
 
 
 def _stream_request(**overrides):
@@ -271,7 +281,10 @@ async def test_real_redis_expired_attempt_allows_resume_and_fences_old_completio
     second = _rest_request(attempt_token="attempt-2")
     await authorizer.authorize(first)
 
-    await asyncio.sleep(1.1)
+    initial_ttl = await real_market_stream_redis.pttl(first.attempt_key)
+    assert 0 < initial_ttl <= 1000  # authorize arms the real server-side TTL
+    assert await real_market_stream_redis.pexpire(first.attempt_key, 200) == 1
+    await _wait_until_missing(real_market_stream_redis, first.attempt_key)
 
     assert await authorizer.authorize(second) is EntryAuthorizationOutcome.RESUMED
     assert await authorizer.complete(first) is EntryAttemptCompleteOutcome.BUSY
@@ -288,8 +301,11 @@ async def test_real_redis_renew_requires_exact_attempt_and_live_owner(real_marke
     assert await authorizer.renew(
         _rest_request(attempt_token="attempt-2"),
     ) is EntryAttemptRenewOutcome.BUSY
+    # Shorten the server-side deadline so the renewal must actually extend it;
+    # a renew that failed to refresh the TTL would leave pttl <= 300.
+    assert await real_market_stream_redis.pexpire(request.attempt_key, 300) == 1
     assert await authorizer.renew(request) is EntryAttemptRenewOutcome.RENEWED
-    await asyncio.sleep(1.1)
+    assert await real_market_stream_redis.pttl(request.attempt_key) > 1000
     assert await real_market_stream_redis.exists(request.attempt_key) == 1
 
 

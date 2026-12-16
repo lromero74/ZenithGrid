@@ -237,9 +237,10 @@ class TestValidateBidirectionalBudget:
     async def test_valid_budget(self, mock_get_exchange, mock_avail_usd, mock_avail_btc, db_session):
         """Happy path: sufficient funds returns (True, '')."""
         mock_exchange = AsyncMock()
-        mock_exchange.get_account = AsyncMock(return_value={
-            "USD": 10000.0, "USDC": 0.0, "USDT": 0.0, "BTC": 1.0,
-        })
+        mock_exchange.get_usd_balance = AsyncMock(return_value=10000.0)
+        mock_exchange.get_usdc_balance = AsyncMock(return_value=0.0)
+        mock_exchange.get_usdt_balance = AsyncMock(return_value=0.0)
+        mock_exchange.get_btc_balance = AsyncMock(return_value=1.0)
         mock_get_exchange.return_value = mock_exchange
         mock_avail_usd.return_value = 8000.0
         mock_avail_btc.return_value = 0.8
@@ -263,9 +264,10 @@ class TestValidateBidirectionalBudget:
     async def test_insufficient_usd(self, mock_get_exchange, mock_avail_usd, mock_avail_btc, db_session):
         """Failure: insufficient USD for long side."""
         mock_exchange = AsyncMock()
-        mock_exchange.get_account = AsyncMock(return_value={
-            "USD": 1000.0, "USDC": 0.0, "USDT": 0.0, "BTC": 1.0,
-        })
+        mock_exchange.get_usd_balance = AsyncMock(return_value=1000.0)
+        mock_exchange.get_usdc_balance = AsyncMock(return_value=0.0)
+        mock_exchange.get_usdt_balance = AsyncMock(return_value=0.0)
+        mock_exchange.get_btc_balance = AsyncMock(return_value=1.0)
         mock_get_exchange.return_value = mock_exchange
         mock_avail_usd.return_value = 500.0
         mock_avail_btc.return_value = 1.0
@@ -289,9 +291,10 @@ class TestValidateBidirectionalBudget:
     async def test_insufficient_btc(self, mock_get_exchange, mock_avail_usd, mock_avail_btc, db_session):
         """Failure: insufficient BTC for short side."""
         mock_exchange = AsyncMock()
-        mock_exchange.get_account = AsyncMock(return_value={
-            "USD": 10000.0, "USDC": 0.0, "USDT": 0.0, "BTC": 0.01,
-        })
+        mock_exchange.get_usd_balance = AsyncMock(return_value=10000.0)
+        mock_exchange.get_usdc_balance = AsyncMock(return_value=0.0)
+        mock_exchange.get_usdt_balance = AsyncMock(return_value=0.0)
+        mock_exchange.get_btc_balance = AsyncMock(return_value=0.01)
         mock_get_exchange.return_value = mock_exchange
         mock_avail_usd.return_value = 10000.0
         mock_avail_btc.return_value = 0.01
@@ -343,3 +346,49 @@ class TestValidateBidirectionalBudget:
         )
         assert is_valid is False
         assert "Failed to connect" in msg
+
+    @pytest.mark.asyncio
+    @patch("app.services.budget_calculator.calculate_available_btc")
+    @patch("app.services.budget_calculator.calculate_available_usd")
+    @patch("app.services.exchange_service.get_exchange_client_for_account")
+    async def test_live_shaped_exchange_uses_balance_methods(
+        self, mock_get_exchange, mock_avail_usd, mock_avail_btc, db_session
+    ):
+        """Live clients require account_id on get_account().
+
+        Every live ExchangeClient (CoinbaseAdapter, Bybit, DEX, MT5) declares
+        ``get_account(self, account_id: str)`` — only the paper client accepts
+        a no-arg call. The validator must fetch raw balances through the ABC
+        per-currency balance methods, never ``exchange.get_account()``.
+        """
+        class LiveShapedExchange:
+            async def get_account(self, account_id: str):
+                return {"uuid": account_id}
+
+            async def get_usd_balance(self):
+                return 9000.0
+
+            async def get_usdc_balance(self):
+                return 1000.0
+
+            async def get_usdt_balance(self):
+                return 0.0
+
+            async def get_btc_balance(self):
+                return 1.0
+
+        mock_get_exchange.return_value = LiveShapedExchange()
+        mock_avail_usd.return_value = 8000.0
+        mock_avail_btc.return_value = 0.8
+
+        bot = MagicMock()
+        bot.account_id = 1
+        bot.id = 1
+
+        is_valid, msg = await validate_bidirectional_budget(
+            db_session, bot,
+            required_usd=5000.0, required_btc=0.5,
+            current_btc_price=50000.0,
+        )
+        assert is_valid is True, msg
+        assert msg == ""

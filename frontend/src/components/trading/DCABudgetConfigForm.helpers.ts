@@ -62,14 +62,19 @@ export interface DCABudgetBreakdown {
 
 // DCA ladder calculation: divides the bot's budget equally among
 // max concurrent deals, then within each deal splits budget across a base order
-// plus exponentially scaled safety orders (each SO_i = base * scale^i).
+// plus exponentially scaled safety orders. Mirrors the backend authority
+// (backend/app/strategies/safety_order_calculator.py::calculate_safety_order_size):
+//   percentage_of_base: SO_i = base * (safety_order_percentage / 100) * scale^(i-1)
+//   fixed / fixed_btc:  SO_i = base * scale^(i-1)  (auto-calculate style)
 export function calculateDCABudget(
   aggregateValue: number,
   budgetPercentage: number,
   maxConcurrentDeals: number,
   maxSafetyOrders: number,
   safetyOrderVolumeScale: number,
-  exchangeMinimum: number
+  exchangeMinimum: number,
+  safetyOrderPercentage = 50.0,
+  safetyOrderType = 'percentage_of_base'
 ): DCABudgetBreakdown {
   const totalBudget = (aggregateValue * budgetPercentage) / 100
 
@@ -78,12 +83,22 @@ export function calculateDCABudget(
   // The bot can analyze many pairs but only open maxConcurrentDeals positions at once
   const budgetPerDeal = totalBudget / Math.max(1, maxConcurrentDeals)
 
-  // Total capital ratio: base order (1.0) + sum of scale^i for each safety order.
+  // Per-SO coefficient matching the backend: a fraction of base for
+  // percentage_of_base, whole-base for fixed types, 0.5 fallback (backend
+  // get_total_multiplier falls back to 1.0 + n * 0.5 for unknown types).
+  const soCoefficient =
+    safetyOrderType === 'percentage_of_base'
+      ? safetyOrderPercentage / 100.0
+      : safetyOrderType === 'fixed' || safetyOrderType === 'fixed_btc'
+        ? 1.0
+        : 0.5
+
+  // Total capital ratio: base order (1.0) + sum of coefficient * scale^i.
   const baseOrderSizeRatio = 1.0
   let totalRatio = baseOrderSizeRatio
 
   for (let i = 0; i < maxSafetyOrders; i++) {
-    const soRatio = Math.pow(safetyOrderVolumeScale, i)
+    const soRatio = soCoefficient * Math.pow(safetyOrderVolumeScale, i)
     totalRatio += soRatio
   }
 
@@ -99,7 +114,7 @@ export function calculateDCABudget(
   let runningTotal = baseOrderSize
 
   for (let i = 0; i < maxSafetyOrders; i++) {
-    let soSize = baseOrderSize * Math.pow(safetyOrderVolumeScale, i)
+    let soSize = baseOrderSize * soCoefficient * Math.pow(safetyOrderVolumeScale, i)
 
     if (soSize < exchangeMinimum) {
       soSize = exchangeMinimum

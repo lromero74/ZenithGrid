@@ -437,17 +437,22 @@ export const getRemainingBaseAmount = (
 ): number => position.limit_order_details?.remaining_amount ?? position.total_base_acquired ?? 0
 
 // Quote value converted to a USD notional for minimum-size comparison:
-// USD-pegged quotes are 1:1, BTC converts via btcUsdPrice. Anything else
-// has no reliable conversion here — returns null so callers never flag it.
+// USD-pegged quotes are 1:1, BTC converts via btcUsdPrice, ETH via
+// ethUsdPrice. Anything else has no reliable conversion here — returns null
+// so callers never flag it (and never treat unknown as a 0 dust value).
 export const toUsdNotional = (
   quoteValue: number,
   quoteCurrency: string,
-  btcUsdPrice?: number | null
+  btcUsdPrice?: number | null,
+  ethUsdPrice?: number | null
 ): number | null => {
   if (!Number.isFinite(quoteValue)) return null
   if (STABLE_QUOTE_CURRENCIES.includes(quoteCurrency)) return quoteValue
   if (quoteCurrency === 'BTC' && typeof btcUsdPrice === 'number' && btcUsdPrice > 0) {
     return quoteValue * btcUsdPrice
+  }
+  if (quoteCurrency === 'ETH' && typeof ethUsdPrice === 'number' && ethUsdPrice > 0) {
+    return quoteValue * ethUsdPrice
   }
   return null
 }
@@ -563,19 +568,27 @@ export function calculateSOLevels(position: Position): SOLevel[] {
 
 // O(d) DCA price calculation — replaces the O(d²) nested loop in PriceBar.tsx.
 // Uses the closed-form geometric series sum instead of accumulating per-level.
+// Direction-aware like calculateSOLevels and the backend authority
+// `safety_order_price_from_deviation` (backend/app/strategies/safety_order_spacing.py):
+// longs ladder below entry, shorts ladder above. Defaults to 'long' so
+// existing long-only callers keep their prices.
 export function calculateDCAPrices(
   completedDCAs: number,
   maxDCAOrders: number,
   priceDeviation: number,
   stepScale: number,
   referencePrice: number,
+  direction: string = 'long',
 ): { level: number; price: number }[] {
   const prices: { level: number; price: number }[] = []
   for (let dcaNum = completedDCAs + 1; dcaNum <= maxDCAOrders; dcaNum++) {
     const totalDeviation = stepScale === 1.0
       ? priceDeviation * dcaNum
       : priceDeviation * (Math.pow(stepScale, dcaNum) - 1) / (stepScale - 1)
-    prices.push({ level: dcaNum, price: referencePrice * (1 - totalDeviation / 100) })
+    const price = direction === 'short'
+      ? referencePrice * (1 + totalDeviation / 100)
+      : referencePrice * (1 - totalDeviation / 100)
+    prices.push({ level: dcaNum, price })
   }
   return prices
 }

@@ -1447,7 +1447,7 @@
     },
     {
       "file": "services/budget_calculator.py",
-      "purpose": "Calculates available capital for bidirectional bots with reservations",
+      "purpose": "Calculates available capital for bidirectional bots with reservations. v5.0.2: validate_bidirectional_budget reads raw balances via the ABC per-currency balance methods (get_usd/btc_balance + optional usdc/usdt) - the no-arg get_account() call raised TypeError on every live client.",
       "type": "trading"
     },
     {
@@ -1671,7 +1671,7 @@
     },
     {
       "file": "services/pnl_service.py",
-      "purpose": "Single source of truth for spot P&L: calculate_realized_spot_profit handles fee-net long closes, calculate_realized_short_profit handles fee-net short closes, and calculate_profit returns live profit_quote, profit_pct, and unrealized_value. v3.14.11 adds resolve_btc_usd_price(position) \u2014 the single authoritative BTC/USD fallback price lookup for P&L calculations; the constant FALLBACK_BTC_USD_PRICE was moved to app/constants.py and imported here so all callers share one definition.",
+      "purpose": "Single source of truth for spot P&L: calculate_realized_spot_profit handles fee-net long closes, calculate_realized_short_profit handles fee-net short closes, and calculate_profit returns live profit_quote, profit_pct, and unrealized_value. v3.14.11 adds resolve_btc_usd_price(position) \u2014 the single authoritative BTC/USD fallback price lookup for P&L calculations; the constant FALLBACK_BTC_USD_PRICE was moved to app/constants.py and imported here so all callers share one definition. v5.0.2: calculate_profit guards None total_base_acquired/total_quote_spent on the long side (None-guarded cost_basis).",
       "type": "analysis"
     },
     {
@@ -2151,7 +2151,7 @@
     {
       "file": "strategies/safety_order_calculator.py",
       "class": "N/A (module-level helpers)",
-      "purpose": "Safety order placement math. v3.11.0: effective_max_safety_orders(config) returns max_safety_orders + grace_safety_orders as the placement ceiling, allowing deals to absorb extra DCA layers beyond the configured max without a manual bot edit."
+      "purpose": "Safety order placement math. v3.11.0: effective_max_safety_orders(config) returns max_safety_orders + grace_safety_orders as the placement ceiling, allowing deals to absorb extra DCA layers beyond the configured max without a manual bot edit. v5.0.2: get_total_multiplier treats an explicit null max_safety_orders as 0 (multiplier 1.0); mirrored in Rust sizing.rs get_total_multiplier."
     },
     {
       "file": "strategies/safety_order_spacing.py",

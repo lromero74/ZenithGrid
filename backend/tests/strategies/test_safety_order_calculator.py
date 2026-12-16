@@ -176,6 +176,11 @@ class TestGetTotalMultiplier:
         """Edge: 0 safety orders means the base order is the whole cycle."""
         assert get_total_multiplier(_cfg(max_safety_orders=0)) == 1.0
 
+    def test_explicit_null_max_safety_orders_treated_as_zero(self):
+        """Regression: explicit null max_safety_orders must normalize like the
+        missing-key default (mirrors effective_max_safety_orders' or-0)."""
+        assert get_total_multiplier(_cfg(max_safety_orders=None)) == 1.0
+
     def test_percentage_of_base_flat_scale(self):
         """Happy path: 1 + so_pct * n with volume_scale == 1."""
         cfg = _cfg(max_safety_orders=2, safety_order_percentage=50.0, safety_order_volume_scale=1.0)

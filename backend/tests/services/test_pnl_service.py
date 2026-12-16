@@ -149,6 +149,20 @@ class TestCalculateProfit:
         assert result["profit_pct"] == pytest.approx(0.0)
         assert result["unrealized_value"] == pytest.approx(0.0)
 
+    def test_long_none_fields_default_to_zero(self):
+        """Regression: nullable long columns must not crash (mirrors short side)."""
+        from app.services.pnl_service import calculate_profit
+        pos = self._make_position(
+            direction="long",
+            total_base_acquired=None,
+            total_quote_spent=None,
+            entry_fees_quote=None,
+        )
+        result = calculate_profit(pos, current_price=100.0)
+        assert result["profit_quote"] == pytest.approx(0.0)
+        assert result["profit_pct"] == pytest.approx(0.0)
+        assert result["unrealized_value"] == pytest.approx(0.0)
+
     def test_long_profit_subtracts_entry_fees(self):
         """Long unrealized profit must subtract both paid entry fees and estimated exit fees."""
         from app.services.pnl_service import calculate_profit

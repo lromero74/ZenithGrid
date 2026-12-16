@@ -96,6 +96,7 @@ export default function Positions() {
     positionsWithPnL,
     bots,
     btcUsdPrice,
+    ethUsdPrice,
     currentPrices,
     refetchPositions,
   } = usePositionsData({ selectedAccountId })
@@ -603,6 +604,7 @@ export default function Positions() {
                         bots={bots}
                         bot={position.bot_id != null ? botsById.get(position.bot_id) : undefined}
                         btcUsdPrice={btcUsdPrice}
+                        ethUsdPrice={ethUsdPrice}
                         trades={trades}
                         selectedPosition={selectedPosition}
                         onTogglePosition={togglePosition}
