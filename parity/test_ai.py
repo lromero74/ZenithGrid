@@ -91,7 +91,7 @@ def seed_ai(database):
         (9010,2,NULL,'BTC-USD',false,'buy',70,'grok','grok-beta',60,30,0.0009,now()-interval '12 hours');
         SELECT setval('trading.ai_opinion_log_id_seq', 9200);
         """,
-        db="zenith_parity_seed",
+        db=pgcluster.SEED_DB,
     )
     yield
     pgcluster.psql(
@@ -99,7 +99,7 @@ def seed_ai(database):
         "SELECT setval('content.ai_provider_credentials_id_seq', 100);"
         "DELETE FROM trading.ai_opinion_log WHERE id BETWEEN 9001 AND 9010;"
         "SELECT setval('trading.ai_opinion_log_id_seq', 1);",
-        db="zenith_parity_seed",
+        db=pgcluster.SEED_DB,
     )
 
 

@@ -547,7 +547,7 @@ def test_check_display_name_requires_auth(pair):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.covers(APUT)
-@pytest.mark.parametrize("token", [ADMIN_TOK, USER_TOK])
+@pytest.mark.parametrize("token", [ADMIN_TOK, USER_TOK], ids=["admin", "user"])
 def test_set_admin_display_name_happy(pair, token):
     # Admin (superuser) and user 2 (has the admin:users permission).
     pair.call("PUT", "/api/users/admin-display-name", token=token,

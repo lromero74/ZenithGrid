@@ -14,11 +14,22 @@ import shutil
 import subprocess
 from pathlib import Path
 
-PORT = int(os.environ.get("PARITY_PG_PORT", "55432"))
+# Under pytest-xdist each worker gets its own cluster, port, and database
+# names (suffix _gw<N>); serial runs keep the historical defaults, so the
+# ship-rust serial invocation is unchanged.
+_WORKER = os.environ.get("PYTEST_XDIST_WORKER", "")
+_SUFFIX = f"_{_WORKER}" if _WORKER else ""
+_WORKER_INDEX = int(_WORKER[2:]) if _WORKER.startswith("gw") and _WORKER[2:].isdigit() else 0
+
+PORT = int(os.environ.get("PARITY_PG_PORT", "55432")) + (1 + _WORKER_INDEX if _WORKER else 0)
 DATA_DIR = Path(os.environ.get("PARITY_PG_DIR", Path.home() / ".zenith-parity-pg"))
+if _SUFFIX and "PARITY_PG_DIR" not in os.environ:
+    DATA_DIR = DATA_DIR.with_name(DATA_DIR.name + _SUFFIX)
 SOCKET_DIR = "/tmp"
 SUPERUSER = "postgres"
-TEMPLATE_DB = "zenith_parity_tpl"
+TEMPLATE_DB = "zenith_parity_tpl" + _SUFFIX
+SEED_DB = "zenith_parity_seed" + _SUFFIX
+RUN_DB = "zenith_parity_run" + _SUFFIX
 SCHEMA_SQL = Path(__file__).with_name("schema.sql")
 
 
