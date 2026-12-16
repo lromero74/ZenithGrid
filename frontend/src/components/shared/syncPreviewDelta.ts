@@ -20,10 +20,56 @@ export interface PreviewDeltaInput {
   changed: string[]
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 function fmtValue(value: unknown): string {
   if (value === null || value === undefined) return '—'
   if (typeof value === 'string') return value === '' ? '—' : value
+  if (Array.isArray(value)) {
+    return value.length <= 3
+      ? value.map((v) => fmtValue(v)).join(', ')
+      : `${value.length} items`
+  }
+  if (isPlainObject(value)) {
+    const json = JSON.stringify(value)
+    return json.length > 60 ? `${json.slice(0, 57)}…` : json
+  }
   return String(value)
+}
+
+const MAX_OBJECT_KEYS_SHOWN = 4
+
+/**
+ * One field-diff line. When both ends are objects (strategy_config), name
+ * the keys that actually differ with each end's value instead of dumping
+ * the whole object; arrays summarize by count via fmtValue.
+ */
+function formatFieldDiff(
+  diff: PreviewFieldDiff,
+  thisAccountName: string,
+  siblingAccountName: string,
+): string {
+  if (isPlainObject(diff.source) && isPlainObject(diff.target)) {
+    const source = diff.source
+    const target = diff.target
+    const keys = [...new Set([...Object.keys(source), ...Object.keys(target)])]
+      .filter((k) => JSON.stringify(source[k]) !== JSON.stringify(target[k]))
+      .sort()
+    if (keys.length > 0) {
+      const shown = keys.slice(0, MAX_OBJECT_KEYS_SHOWN)
+      const more =
+        keys.length > shown.length ? `, +${keys.length - shown.length} more` : ''
+      const side = (obj: Record<string, unknown>) =>
+        shown.map((k) => `${k}=${fmtValue(obj[k])}`).join(', ') + more
+      return `${diff.field} — ${thisAccountName}: ${side(source)}; ${siblingAccountName}: ${side(target)}`
+    }
+  }
+  return (
+    `${diff.field} — ${thisAccountName}: ${fmtValue(diff.source)}, ` +
+    `${siblingAccountName}: ${fmtValue(diff.target)}`
+  )
 }
 
 /**
@@ -38,10 +84,8 @@ export function formatHoverDelta(
   siblingAccountName: string,
 ): string | null {
   if (input.in_sync) return null
-  const lines = input.field_diffs.map(
-    (d) =>
-      `${d.field} — ${thisAccountName}: ${fmtValue(d.source)}, ` +
-      `${siblingAccountName}: ${fmtValue(d.target)}`,
+  const lines = input.field_diffs.map((d) =>
+    formatFieldDiff(d, thisAccountName, siblingAccountName),
   )
   for (const name of input.added) lines.push(`+ ${name} (added)`)
   for (const name of input.removed) lines.push(`- ${name} (removed)`)
