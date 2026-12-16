@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - The Rust performance history (`docs/RUST_PERF.md`) regenerates again. Routes whose Python baseline errored on every request during a benchmark now show `n/a` for the Python numbers instead of crashing the report, and the rust-0.9.90 benchmark (135 routes) is recorded.
 
+- Full-history secret scanning is green again. The scanner's known-findings list now covers ten older commits whose only matches are the same test fixtures and planning-doc false positives triaged before (placeholder keys in Rust test modules, throwaway test keys, a published TOTP test vector, the hermetic parity-test key, and latency figures in a planning document). The list stays commit-scoped, so it cannot mask a future leak.
+
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
