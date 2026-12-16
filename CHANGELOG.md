@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Linked-bot sync now settles instead of reporting the same pair difference forever. The sync preview, the out-of-sync badge, and Push Config all use the bot's selected pair list as the one authoritative set: stored pair rows beyond that selection (pairs left unchecked in the bot editor) no longer count as drift, and a push reconciles the stored rows on both bots down to the selected set. The pair auto-add maintenance now keeps the selected list in step with stored rows, so the two cannot drift apart again.
 - A rebalancer-managed budget no longer re-flags linked bots as out of sync minutes after a push. The live budget percentage is recomputed per account from the synced rebalancer target, so sync now carries the target and leaves the live value to each account's rebalancer.
+- The adaptive budget pass now runs on its first due check after a restart even when the host itself booted moments earlier; before, a young system clock could read as "just ran" and skip the first pass.
 
 ## [rust-0.9.88] - 2026-12-16
 
