@@ -431,6 +431,11 @@ def commands(plan: Plan, only: str | None = None, *, parallel: bool = False,
                                 *([] if target == ALL else target)]
                         + (["-n", workers] if parallel else [])))
         elif suite == "frontend":
+            # The mandated `npx tsc --noEmit` gate (AGENTS.md/CLAUDE.md "Lint
+            # everything") runs before vitest on every frontend selection, so
+            # CI and local gates typecheck; keep both tuples under one suite
+            # name so --only frontend still runs the whole gate.
+            out.append((suite, ["npx", "tsc", "--noEmit"]))
             out.append((suite, ["npx", "vitest", "run"] if target == ALL
                         else ["npx", "vitest", "related", "--run", *target]))
         elif suite == "rust":

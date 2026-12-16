@@ -161,7 +161,56 @@ describe('calculateUnrealizedPnL', () => {
     expect(result).not.toBeNull()
     expect(result!.quote).toBeCloseTo(18.68)
     expect(result!.quoteCurrency).toBe('XYZ')
-    expect(result!.usd).toBe(0) // No conversion available
+    expect(result!.usd).toBeNull() // No conversion available: unknown, never 0
+  })
+
+  test('ETH-quoted position converts via ethUsdPrice', () => {
+    const position = {
+      status: 'open',
+      product_id: 'SOL-ETH',
+      average_buy_price: 0.05,
+      total_base_acquired: 10,
+      total_quote_spent: 0.5,
+      btc_usd_price_at_open: 50000,
+    } as unknown as Position
+
+    // NET (fee-adjusted), same legs as the ETH-BTC case: net = 0.0964 ETH
+    const result = calculateUnrealizedPnL(position, 0.06, 67000, 3000)
+    expect(result).not.toBeNull()
+    expect(result!.quoteCurrency).toBe('ETH')
+    expect(result!.quote).toBeCloseTo(0.0964)
+    expect(result!.usd).toBeCloseTo(0.0964 * 3000) // live ETH price, not 0
+  })
+
+  test('ETH-quoted without a price is null-unknown, never 0', () => {
+    const position = {
+      status: 'open',
+      product_id: 'SOL-ETH',
+      average_buy_price: 0.05,
+      total_base_acquired: 10,
+      total_quote_spent: 0.5,
+      btc_usd_price_at_open: 50000,
+    } as unknown as Position
+
+    const result = calculateUnrealizedPnL(position, 0.06, 67000) // no ethUsdPrice
+    expect(result).not.toBeNull()
+    expect(result!.quote).toBeCloseTo(0.0964)
+    expect(result!.usd).toBeNull()
+  })
+
+  test('BTC-quoted without any price is null-unknown, never 0', () => {
+    const position = {
+      status: 'open',
+      product_id: 'ETH-BTC',
+      average_buy_price: 0.05,
+      total_base_acquired: 10,
+      total_quote_spent: 0.5,
+    } as unknown as Position
+
+    const result = calculateUnrealizedPnL(position, 0.06) // no live, no at-open price
+    expect(result).not.toBeNull()
+    expect(result!.quote).toBeCloseTo(0.0964)
+    expect(result!.usd).toBeNull()
   })
 })
 
@@ -237,6 +286,47 @@ describe('calculateOverallStats', () => {
 
     const stats = calculateOverallStats(positions)
     expect(stats.uPnLUSD).toBeCloseTo(3450) // 3350 + 100
+  })
+
+  test('null-unknown USD is tracked, never silently folded into the total', () => {
+    // 1 priced (+$100) + 1 unpriced (null USD, +0.05 BTC quote): the USD
+    // total must be $100 with 1 unknown — not $100 presented as complete.
+    const positions = [
+      {
+        product_id: 'BTC-USD',
+        total_quote_spent: 60000,
+        max_quote_allowed: 100000,
+        _cachedPnL: { quote: 100, quoteCurrency: 'USD', usd: 100 },
+      },
+      {
+        product_id: 'ETH-BTC',
+        total_quote_spent: 0.5,
+        max_quote_allowed: 1.0,
+        _cachedPnL: { quote: 0.05, quoteCurrency: 'BTC', usd: null },
+      },
+    ] as unknown as PositionWithPnL[]
+
+    const stats = calculateOverallStats(positions)
+    expect(stats.uPnLUSD).toBeCloseTo(100)
+    expect(stats.uPnLUsdUnknown).toBe(1)
+    // The quote leg still aggregates — only the USD total is partial.
+    expect(stats.uPnLByQuote['BTC']).toBeCloseTo(0.05)
+    expect(stats.uPnLByQuote['USD']).toBeCloseTo(100)
+  })
+
+  test('fully priced positions report zero unknown', () => {
+    const positions = [
+      {
+        product_id: 'BTC-USD',
+        total_quote_spent: 60000,
+        max_quote_allowed: 100000,
+        _cachedPnL: { quote: 100, quoteCurrency: 'USD', usd: 100 },
+      },
+    ] as unknown as PositionWithPnL[]
+
+    const stats = calculateOverallStats(positions)
+    expect(stats.uPnLUSD).toBeCloseTo(100)
+    expect(stats.uPnLUsdUnknown).toBe(0)
   })
 
   test('uPnLByQuote separates currencies', () => {

@@ -65,7 +65,13 @@ pub fn calculate_safety_order_size(c: &PyConfig, base: f64, order_number: u32) -
 /// whole cycle. Values are converted where Python's source does arithmetic, so a
 /// non-numeric config raises only on the branches that use it.
 pub fn get_total_multiplier(c: &PyConfig) -> PyResult<f64> {
-    let max_so = c.num("max_safety_orders", Num::Int(0))?;
+    // Port of Python's `config.get("max_safety_orders", 0) or 0`: an explicit
+    // null (or any other falsy value) reads as 0, so the multiplier is 1.0
+    // instead of raising — the null-unknown soft-ceiling normalization.
+    let max_so = match c.raw("max_safety_orders").filter(|v| truthy(v)) {
+        None => Num::Int(0),
+        Some(_) => c.num("max_safety_orders", Num::Int(0))?,
+    };
     if max_so.f() <= 0.0 {
         return Ok(1.0);
     }

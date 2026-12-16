@@ -90,11 +90,28 @@ def detect_os():
         return 'unknown'
 
 
-def run_command(cmd, cwd=None, capture_output=False, check=True, env=None):
+def redact_secrets(text):
+    """Mask passwords embedded in URLs (scheme://user:password@host).
+
+    Used so a failing command (or its captured output) can never print a
+    database credential to the terminal or CI log. Returns the input
+    unchanged when it is not a string.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    return re.sub(r'(://[^/:@\s]+:)[^@\s]+(@)', r'\1***\2', text)
+
+
+def run_command(cmd, cwd=None, capture_output=False, check=True, env=None, quiet=False):
     """Run a shell command and return the result.
 
     env: optional environment mapping for the subprocess. When None the
     current process environment is inherited.
+
+    The command string is never printed verbatim: failure output goes
+    through redact_secrets() so embedded credentials cannot leak into logs.
+    quiet=True also suppresses the failure report (for probes where a
+    non-zero exit is routine, e.g. "is HEAD on a tag?").
     """
     try:
         result = subprocess.run(
@@ -108,12 +125,12 @@ def run_command(cmd, cwd=None, capture_output=False, check=True, env=None):
         )
         return result
     except subprocess.CalledProcessError as e:
-        if capture_output:
-            print_error(f"Command failed: {cmd}")
+        if capture_output and not quiet:
+            print_error(f"Command failed: {redact_secrets(cmd) if isinstance(cmd, str) else cmd}")
             if e.stdout:
-                print(f"  stdout: {e.stdout}")
+                print(f"  stdout: {redact_secrets(e.stdout)}")
             if e.stderr:
-                print(f"  stderr: {e.stderr}")
+                print(f"  stderr: {redact_secrets(e.stderr)}")
         raise
 
 
@@ -177,7 +194,7 @@ def get_database_config(project_root):
     if url_lower.startswith('postgresql') or url_lower.startswith('postgres'):
         return DatabaseConfig(backend='postgres', url=database_url)
 
-    raise ValueError(f"Unsupported DATABASE_URL backend: {database_url}")
+    raise ValueError(f"Unsupported DATABASE_URL backend: {redact_secrets(database_url)}")
 
 
 def postgres_dump_url(database_url):
@@ -187,6 +204,33 @@ def postgres_dump_url(database_url):
         .replace('postgresql+asyncpg://', 'postgresql://', 1)
         .replace('postgresql+psycopg2://', 'postgresql://', 1)
     )
+
+
+def pg_dump_url_and_env(dump_url, base_env=None):
+    """Split a pg_dump URL into a password-free URL plus environment.
+
+    Returns (safe_url, env) where the password (if any) is moved out of the
+    command line into PGPASSWORD, so it never appears in the process table
+    (`ps aux`) or in failure logs. URLs without a password pass through
+    unchanged with no PGPASSWORD set.
+    """
+    from urllib.parse import unquote, urlsplit, urlunsplit
+
+    parts = urlsplit(dump_url)
+    if not parts.password:
+        return dump_url, dict(base_env or os.environ)
+    netloc = parts.hostname or ''
+    if parts.port:
+        netloc += f":{parts.port}"
+    if parts.username:
+        netloc = f"{parts.username}@{netloc}"
+    safe_url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    env = dict(base_env or os.environ)
+    # urlsplit leaves percent-encoding intact, but PGPASSWORD needs the raw
+    # password: without this, passwords containing @, : or / stay encoded
+    # (p%40ss%3Aw0rd) and pg_dump auth fails where the old inline URL worked.
+    env['PGPASSWORD'] = unquote(parts.password)
+    return safe_url, env
 
 
 def validate_database_target(project_root):
@@ -833,6 +877,57 @@ def determine_services_to_restart(changed_files):
     return services
 
 
+# update.py always pulls the main line. A mistaken run on a production
+# checkout (a release/v3.x branch or a detached tag, which is how prod
+# deploys) would yank the wrong line into production, so refuse those.
+RELEASE_LINE_BRANCHES = ('release/v3.x',)
+
+
+def git_current_branch(project_root):
+    """Current branch name, or None when HEAD is detached / unknown."""
+    try:
+        result = run_command(
+            'git rev-parse --abbrev-ref HEAD', cwd=project_root, capture_output=True, quiet=True
+        )
+    except subprocess.CalledProcessError:
+        return None
+    branch = result.stdout.strip()
+    return None if branch in ('', 'HEAD') else branch
+
+
+def git_head_tag(project_root):
+    """Release tag at HEAD, or None when HEAD is not exactly on a tag."""
+    try:
+        result = run_command(
+            'git describe --tags --exact-match HEAD', cwd=project_root, capture_output=True, quiet=True
+        )
+    except subprocess.CalledProcessError:
+        return None
+    return result.stdout.strip() or None
+
+
+def check_pull_allowed(project_root):
+    """Guard: refuse to pull main into a release-line or tagged checkout.
+
+    Returns (allowed, reason): allowed is False with a human-readable reason
+    when this checkout looks like production (release branch or exact tag).
+    """
+    tag = git_head_tag(project_root)
+    if tag:
+        return False, (
+            f"checkout is at release tag {tag} (how production deploys) — "
+            "refusing 'git pull origin main'. Ship the tagged release "
+            "procedure in docs/DEPLOYMENT.md instead."
+        )
+    branch = git_current_branch(project_root)
+    if branch in RELEASE_LINE_BRANCHES:
+        return False, (
+            f"checkout is on release branch {branch} — refusing "
+            "'git pull origin main'. Merge the release line forward instead."
+        )
+    return True, ""
+
+
 def git_pull(project_root, dry_run=False):
     """Pull latest changes from git.
 
@@ -840,6 +935,11 @@ def git_pull(project_root, dry_run=False):
         tuple: (success, has_changes, services_to_restart, npm_changed, pip_changed)
     """
     print_step(1, "Pulling latest changes from git...")
+
+    allowed, reason = check_pull_allowed(project_root)
+    if not allowed:
+        print_error(f"Git pull refused: {reason}")
+        return False, False, set(), False, False
 
     if dry_run:
         print_info("DRY RUN: Would run 'git pull origin main'")
@@ -996,9 +1096,10 @@ def backup_database(project_root, dry_run=False):
 
     try:
         backup_dir.mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, 'PGCONNECT_TIMEOUT': os.environ.get('PGCONNECT_TIMEOUT', '10')}
+        safe_url, env = pg_dump_url_and_env(dump_url)
+        env['PGCONNECT_TIMEOUT'] = os.environ.get('PGCONNECT_TIMEOUT', '10')
         run_command(
-            f'pg_dump -Fc --dbname={shlex.quote(dump_url)} --file={shlex.quote(str(backup_path))}',
+            f'pg_dump -Fc --dbname={shlex.quote(safe_url)} --file={shlex.quote(str(backup_path))}',
             cwd=project_root,
             capture_output=True,
             env=env,

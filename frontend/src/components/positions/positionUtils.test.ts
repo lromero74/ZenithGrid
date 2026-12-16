@@ -513,6 +513,30 @@ describe('calculateDCAPrices', () => {
     expect(result[0].level).toBe(2)
     expect(result[1].level).toBe(3)
   })
+
+  test('short direction — SO markers sit ABOVE entry', () => {
+    // priceDeviation=2, stepScale=1, referencePrice=100, direction=short
+    // Level 1: totalDev = 2 → price = 100*(1+0.02) = 102
+    // Level 2: totalDev = 4 → price = 100*(1+0.04) = 104
+    // Level 3: totalDev = 6 → price = 100*(1+0.06) = 106
+    const result = calculateDCAPrices(0, 3, 2.0, 1.0, 100, 'short')
+    expect(result).toHaveLength(3)
+    expect(result[0]).toEqual({ level: 1, price: 102 })
+    expect(result[1]).toEqual({ level: 2, price: 104 })
+    expect(result[2]).toEqual({ level: 3, price: 106 })
+  })
+
+  test('short direction with geometric step scale', () => {
+    const result = calculateDCAPrices(0, 2, 2.0, 1.5, 100, 'short')
+    expect(result).toHaveLength(2)
+    expect(result[0].price).toBeCloseTo(102)
+    expect(result[1].price).toBeCloseTo(105)
+  })
+
+  test('defaults to long when direction omitted', () => {
+    const result = calculateDCAPrices(0, 1, 2.0, 1.0, 100)
+    expect(result[0]).toEqual({ level: 1, price: 98 })
+  })
 })
 
 describe('formatSafetyOrderLabel', () => {
@@ -719,6 +743,13 @@ describe('dust remainder', () => {
     expect(toUsdNotional(0.001, 'BTC', 50000)).toBe(50)
     expect(toUsdNotional(0.5, 'ETH')).toBeNull()
     expect(toUsdNotional(0.5, 'BTC')).toBeNull()
+  })
+
+  test('toUsdNotional converts ETH via ethUsdPrice, null when unpriced', () => {
+    expect(toUsdNotional(0.5, 'ETH', undefined, 3000)).toBe(1500)
+    expect(toUsdNotional(0.5, 'ETH', 50000, 3000)).toBe(1500)
+    expect(toUsdNotional(0.5, 'ETH', 50000)).toBeNull()
+    expect(toUsdNotional(0.5, 'ETH', undefined, 0)).toBeNull()
   })
 
   test('dust chip shows the real sub-cent value', () => {

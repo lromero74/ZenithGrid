@@ -5,6 +5,8 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 UPDATE_PATH = ROOT / "update.py"
@@ -80,7 +82,133 @@ def test_postgres_backup_uses_pg_dump_not_sqlite_file(tmp_path, monkeypatch):
 
     assert len(commands) == 1
     assert "pg_dump" in commands[0][0]
-    assert "postgresql://zg:secret@127.0.0.1:5432/zenithgrid" in commands[0][0]
+    assert "postgresql://zg@127.0.0.1:5432/zenithgrid" in commands[0][0]
+
+
+def test_postgres_backup_keeps_password_out_of_the_command_line(tmp_path, monkeypatch):
+    """The DB password must not appear in the pg_dump command string (it is
+    visible in the process table and in failure logs): it travels via
+    PGPASSWORD instead."""
+    update = load_update_module()
+    project = make_project(tmp_path, "postgresql+asyncpg://zg:s3cret-pw@127.0.0.1:5432/zenithgrid")
+    commands = []
+
+    def fake_run_command(cmd, **kwargs):
+        commands.append((cmd, kwargs))
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+    monkeypatch.setattr(update, "run_command", fake_run_command)
+
+    assert update.backup_database(project) is True
+
+    cmd, kwargs = commands[0]
+    assert "s3cret-pw" not in cmd
+    assert kwargs["env"]["PGPASSWORD"] == "s3cret-pw"
+
+
+def test_pg_dump_url_and_env_passes_through_passwordless_urls():
+    update = load_update_module()
+    safe_url, env = update.pg_dump_url_and_env(
+        "postgresql://zg@127.0.0.1:5432/zenithgrid", base_env={}
+    )
+    assert safe_url == "postgresql://zg@127.0.0.1:5432/zenithgrid"
+    assert "PGPASSWORD" not in env
+
+
+def test_pg_dump_url_and_env_decodes_percent_encoded_password():
+    """PGPASSWORD must carry the raw password: urlsplit leaves %40/%3A/%2F
+    encoded, and pg_dump auth fails when the encoded form is exported."""
+    update = load_update_module()
+    safe_url, env = update.pg_dump_url_and_env(
+        "postgresql://zg:p%40ss%3Aw0rd%2F@127.0.0.1:5432/zenithgrid", base_env={}
+    )
+    assert env["PGPASSWORD"] == "p@ss:w0rd/"
+    assert "p%40ss" not in safe_url
+    assert "PGPASSWORD" not in safe_url and "%40" not in safe_url.split("@")[0]
+
+
+def test_redact_secrets_masks_url_passwords():
+    update = load_update_module()
+    assert update.redact_secrets(
+        "pg_dump -Fc --dbname=postgresql://zg:s3cret-pw@127.0.0.1:5432/zenithgrid"
+    ) == "pg_dump -Fc --dbname=postgresql://zg:***@127.0.0.1:5432/zenithgrid"
+    assert update.redact_secrets("no credentials here") == "no credentials here"
+    assert update.redact_secrets("") == ""
+    assert update.redact_secrets(None) is None
+
+
+def test_run_command_failure_log_redacts_embedded_password(capsys):
+    """A failing command containing a DB URL must not print the password."""
+    update = load_update_module()
+    with pytest.raises(subprocess.CalledProcessError):
+        update.run_command(
+            "exit 1  # postgresql://zg:s3cret-pw@127.0.0.1:5432/zenithgrid",
+            capture_output=True,
+        )
+    out = capsys.readouterr().out
+    assert "s3cret-pw" not in out
+    assert "postgresql://zg:***@127.0.0.1:5432/zenithgrid" in out
+
+
+def test_run_command_quiet_suppresses_the_failure_report(capsys):
+    """Guard probes (e.g. "is HEAD on a tag?") fail routinely; quiet=True
+    keeps them from printing a scary failure report."""
+    update = load_update_module()
+    with pytest.raises(subprocess.CalledProcessError):
+        update.run_command("exit 1", capture_output=True, quiet=True)
+    assert capsys.readouterr().out == ""
+
+
+def _git_state(monkeypatch, update, *, tag=None, branch="main"):
+    """Fake run_command dispatch for the pull-guard git probes."""
+    def fake_run_command(cmd, **kwargs):
+        if cmd.startswith("git describe --tags --exact-match"):
+            if tag is None:
+                raise subprocess.CalledProcessError(128, cmd, stderr="no tag")
+            return SimpleNamespace(stdout=f"{tag}\n", stderr="", returncode=0)
+        if cmd.startswith("git rev-parse --abbrev-ref"):
+            return SimpleNamespace(stdout=f"{branch}\n", stderr="", returncode=0)
+        raise AssertionError(f"unexpected command in guard test: {cmd}")
+
+    monkeypatch.setattr(update, "run_command", fake_run_command)
+
+
+def test_pull_guard_refuses_tagged_checkout(tmp_path, monkeypatch):
+    update = load_update_module()
+    project = make_project(tmp_path)
+    _git_state(monkeypatch, update, tag="v3.64.13", branch="HEAD")
+
+    allowed, reason = update.check_pull_allowed(project)
+    assert allowed is False
+    assert "v3.64.13" in reason
+
+
+def test_pull_guard_refuses_release_line_branch(tmp_path, monkeypatch):
+    update = load_update_module()
+    project = make_project(tmp_path)
+    _git_state(monkeypatch, update, tag=None, branch="release/v3.x")
+
+    allowed, reason = update.check_pull_allowed(project)
+    assert allowed is False
+    assert "release/v3.x" in reason
+
+
+def test_pull_guard_allows_main_branch(tmp_path, monkeypatch):
+    update = load_update_module()
+    project = make_project(tmp_path)
+    _git_state(monkeypatch, update, tag=None, branch="main")
+
+    assert update.check_pull_allowed(project) == (True, "")
+
+
+def test_git_pull_refuses_without_pulling_on_tagged_checkout(tmp_path, monkeypatch, capsys):
+    update = load_update_module()
+    project = make_project(tmp_path)
+    _git_state(monkeypatch, update, tag="v3.64.13", branch="HEAD")
+    # The fake run_command rejects anything but the guard probes, so a
+    # pull/fetch attempt would raise AssertionError instead of returning here.
+    assert update.git_pull(project, dry_run=True) == (False, False, set(), False, False)
+    assert "refused" in capsys.readouterr().out.lower()
 
 
 def test_run_migrations_runs_every_compatible_migration_file(tmp_path, monkeypatch):

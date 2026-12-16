@@ -139,16 +139,21 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
           position.direction,
         ),
       ].sort((a, b) => a.level - b.level)
-      : calculateDCAPrices(completedDCAs, maxDCAOrders, priceDeviation, stepScale, referencePrice)
+      : calculateDCAPrices(completedDCAs, maxDCAOrders, priceDeviation, stepScale, referencePrice, position.direction)
 
     // Page-wide "next N" cap: the array is already ordered nearest-first, so
     // slicing keeps the upcoming levels and drops the far-off tail. Levels the
-    // price has already fallen to/below always stay visible, even past the cap
+    // price has already reached always stay visible, even past the cap
     // — hiding a breached threshold would mislead about filled-vs-pending.
+    // Breach side is direction-aware: longs breach as the price falls to/below
+    // a level, shorts as it rises to/above one.
+    const isShortLadder = (position.direction ?? 'long') === 'short'
     let breachedCount = 0
     while (
       breachedCount < allDcaPrices.length &&
-      allDcaPrices[breachedCount].price >= currentPriceValue
+      (isShortLadder
+        ? allDcaPrices[breachedCount].price <= currentPriceValue
+        : allDcaPrices[breachedCount].price >= currentPriceValue)
     ) {
       breachedCount++
     }

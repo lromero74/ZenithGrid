@@ -159,10 +159,10 @@ def calculate_profit(position, current_price: float) -> dict:
     """
     fee_rate = position_exit_fee_rate(position)
     if position.direction == "long":
-        unrealized_value = position.total_base_acquired * current_price
+        unrealized_value = (position.total_base_acquired or 0.0) * current_price
         entry_fees = float(getattr(position, "entry_fees_quote", 0.0) or 0.0)
         exit_fees_estimate = unrealized_value * fee_rate
-        cost_basis = position.total_quote_spent + entry_fees
+        cost_basis = (position.total_quote_spent or 0.0) + entry_fees
         profit_quote = unrealized_value - exit_fees_estimate - cost_basis
         profit_pct = (profit_quote / cost_basis) * 100 if cost_basis > 0 else 0.0
     else:
