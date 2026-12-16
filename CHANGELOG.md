@@ -12,6 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
+## [v5.0.5] - 2026-12-16
+
+### Fixed
+- The app version shown in the header, health checks, and update notices now always names the app release, even when a Rust or frontend tag sits on the same commit. Deployment checks that prove which release is checked out use the same release-only matching, so a Rust tag can no longer stand in for the app release.
+
+## [rust-0.9.87] - 2026-12-16
+
+### Fixed
+- The Rust backend reports the app release version the same way the Python backend does, ignoring Rust and frontend tags that share a commit.
+
 ## [v5.0.4] - 2026-12-16
 
 ### Fixed
