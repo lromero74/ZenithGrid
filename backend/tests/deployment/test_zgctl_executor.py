@@ -44,6 +44,10 @@ class FakeHost:
             args = args[len(BOX):]
         joined = " ".join(args)
         if args[:4] == ["git", "describe", "--tags", "--exact-match"]:
+            # Hardened argv only: without the v-release --match, a commit
+            # carrying both v and rust tags could report the rust tag.
+            if "--match" not in args or "v[0-9]*.[0-9]*.[0-9]*" not in args:
+                return self._fail(check)
             return (self.tag + "\n") if self.tag else self._fail(check)
         if args[:3] == ["git", "checkout", "-q"]:
             self.tag = args[3]

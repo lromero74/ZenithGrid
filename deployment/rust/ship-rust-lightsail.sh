@@ -38,7 +38,7 @@ SCRIPT_NAME=$(basename "$0")
     echo "working tree must be clean before shipping" >&2
     exit 1
 }
-[ "$(git describe --tags --exact-match 2>/dev/null)" = "$TAG" ] || {
+[ "$(git describe --tags --exact-match --match 'rust-[0-9]*.[0-9]*.[0-9]*' 2>/dev/null)" = "$TAG" ] || {
     echo "HEAD must be tagged $TAG before shipping" >&2
     exit 1
 }

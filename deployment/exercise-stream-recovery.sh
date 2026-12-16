@@ -40,7 +40,7 @@ main() {
         exit 2
     fi
     cd "$ROOT_DIR"
-    git describe --tags --exact-match >/dev/null
+    git describe --tags --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' >/dev/null
     local checkout_changes
     if ! checkout_changes="$(tracked_checkout_changes)"; then
         echo "Unable to inspect the production checkout." >&2

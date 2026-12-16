@@ -46,7 +46,7 @@ def test_stream_execution_rollback_preserves_environment_before_mutation():
     stop_index = source.index('service_stop "$trading_unit"', backup_index)
 
     assert backup_index < stop_index
-    assert 'git describe --tags --exact-match' in source
+    assert "git describe --tags --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*'" in source
     assert 'tracked_checkout_changes' in source
     assert '?? frontend/.previous-frontend-release' in source
     assert '?? frontend/dist' in source
