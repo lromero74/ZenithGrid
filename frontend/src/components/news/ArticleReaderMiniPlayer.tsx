@@ -115,9 +115,33 @@ function MiniPlayerTicker({ words, currentWordIndex }: { words: WordTiming[]; cu
   const viewportRef = useRef<HTMLDivElement>(null)
   const stripRef = useRef<HTMLDivElement>(null)
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([])
+  const prevHighlightRef = useRef<number>(-1)
+
+  // New article: the strip re-renders with fresh spans, so forget the
+  // previously highlighted index before the highlight effect runs.
+  useEffect(() => {
+    prevHighlightRef.current = -1
+  }, [words])
+
+  // O(1) word highlighting via direct DOM manipulation, same pattern and
+  // classes as the expanded reader — word changes don't re-render.
+  useEffect(() => {
+    const prev = prevHighlightRef.current
+    if (prev >= 0 && wordRefs.current[prev]) {
+      const el = wordRefs.current[prev]!
+      el.classList.remove('bg-yellow-500/40', 'text-white', 'font-medium')
+      el.classList.add('text-slate-300')
+    }
+    if (currentWordIndex >= 0 && wordRefs.current[currentWordIndex]) {
+      const el = wordRefs.current[currentWordIndex]!
+      el.classList.remove('text-slate-300')
+      el.classList.add('bg-yellow-500/40', 'text-white', 'font-medium')
+    }
+    prevHighlightRef.current = currentWordIndex
+  }, [currentWordIndex, words])
 
   // Center the current word by translating the strip — direct DOM update,
-  // same pattern as the progress bar, so word changes don't re-render.
+  // same pattern as the progress bar.
   useEffect(() => {
     const viewport = viewportRef.current
     const strip = stripRef.current
@@ -141,11 +165,7 @@ function MiniPlayerTicker({ words, currentWordIndex }: { words: WordTiming[]; cu
           <span
             key={i}
             ref={(el) => { wordRefs.current[i] = el }}
-            className={`text-sm px-0.5 rounded transition-colors duration-150 ${
-              i === currentWordIndex
-                ? 'bg-yellow-500/40 text-white font-medium'
-                : 'text-slate-300'
-            }`}
+            className="text-sm px-0.5 rounded transition-colors duration-150 text-slate-300"
           >
             {word.text}
           </span>
