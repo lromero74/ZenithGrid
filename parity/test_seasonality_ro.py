@@ -48,12 +48,12 @@ def seasonality_enabled(database):
         "INSERT INTO system.settings (id, key, value, value_type) VALUES "
         "(101, 'seasonality_enabled', 'true', 'bool'), "
         "(102, 'seasonality_last_transition', '2026-01-02T03:04:05', 'string')",
-        db="zenith_parity_seed",
+        db=pgcluster.SEED_DB,
     )
     yield
     pgcluster.psql(
         "DELETE FROM system.settings WHERE key LIKE 'seasonality%'",
-        db="zenith_parity_seed",
+        db=pgcluster.SEED_DB,
     )
 
 

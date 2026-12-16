@@ -26,6 +26,6 @@ def test_seed_holds_no_exchange_keys(database):
     rows = pgcluster.psql(
         "SELECT count(*) FROM trading.accounts WHERE coalesce(api_key_name,'') <> '' "
         "OR coalesce(api_private_key,'') <> '' OR coalesce(wallet_private_key,'') <> ''",
-        "zenith_parity_seed",
+        pgcluster.SEED_DB,
     )
     assert rows == "0"

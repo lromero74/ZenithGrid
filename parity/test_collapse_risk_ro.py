@@ -38,12 +38,12 @@ def seeded_payload(database):
     pgcluster.psql(
         "INSERT INTO system.settings (id, key, value, value_type) VALUES "
         f"(201, 'coin_collapse_risk', '{_payload()}', 'json')",
-        db="zenith_parity_seed",
+        db=pgcluster.SEED_DB,
     )
     yield
     pgcluster.psql(
         "DELETE FROM system.settings WHERE key = 'coin_collapse_risk'",
-        db="zenith_parity_seed",
+        db=pgcluster.SEED_DB,
     )
 
 

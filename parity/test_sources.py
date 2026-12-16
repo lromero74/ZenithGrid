@@ -86,7 +86,7 @@ def seed_sources(database):
         (9502,now()-interval '5 hours',49000,NULL,NULL,NULL,900);
         SELECT setval('system.market_data_id_seq', 9600);
         """,
-        db="zenith_parity_seed",
+        db=pgcluster.SEED_DB,
     )
     yield
 
