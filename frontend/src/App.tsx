@@ -209,13 +209,16 @@ function AppContent() {
         <div className={`border-b border-slate-700 bg-gradient-to-r ${headerGradient} transition-colors duration-1000`}>
           <div className="container mx-auto px-4 sm:px-6 py-3 sm:py-4">
             {/* Desktop layout (full multi-column header only once it fits — below
-                lg the dense desktop header overflows landscape phones/tablets) */}
-            <div className="hidden lg:flex flex-row items-center justify-between">
-              <div className="flex items-center space-x-3">
-                <Truck className="w-8 h-8 text-theme-primary" />
-                <div>
-                  <h1 className="text-2xl font-bold">{brand.shortName}</h1>
-                  <p className="text-sm text-slate-400">
+                lg the dense desktop header overflows landscape phones/tablets;
+                secondary blocks — season, BTC/ETH prices, decorative icon —
+                join at 2xl with the nav labels so laptop widths keep the
+                account block and Sign Out on-screen) */}
+            <div className="hidden lg:flex flex-row items-center justify-between gap-4">
+              <div className="flex items-center space-x-3 min-w-0">
+                <Truck className="w-8 h-8 text-theme-primary shrink-0" />
+                <div className="min-w-0">
+                  <h1 className="text-2xl font-bold truncate">{brand.shortName}</h1>
+                  <p className="text-sm text-slate-400 truncate">
                     {brand.tagline}{' '}
                     <button
                       onClick={() => setShowAboutModal(true)}
@@ -240,7 +243,7 @@ function AppContent() {
 
               {/* Market Season Indicator - desktop standalone */}
               {seasonInfo && (
-                <div className={`hidden lg:flex items-center space-x-1.5 px-3 py-2 mr-6 rounded-lg border h-[38px] ${
+                <div className={`hidden 2xl:flex items-center space-x-1.5 px-3 py-2 mr-6 shrink-0 rounded-lg border h-[38px] ${
                   seasonInfo.season === 'accumulation' ? 'bg-pink-900/30 border-pink-700/50' :
                   seasonInfo.season === 'bull' ? 'bg-green-900/30 border-green-700/50' :
                   seasonInfo.season === 'distribution' ? 'bg-orange-900/30 border-orange-700/50' :
@@ -254,7 +257,7 @@ function AppContent() {
                 </div>
               )}
 
-              <div className="flex items-center gap-3 md:gap-6">
+              <div className="flex items-center gap-3 md:gap-6 shrink-0">
                 {/* Season - tablet only (sm to lg) */}
                 {seasonInfo && (
                   <div className={`flex lg:hidden items-center space-x-1.5 px-3 py-2 rounded-lg border ${
@@ -277,7 +280,7 @@ function AppContent() {
                     onManageAccounts={() => navigate('/settings')}
                   />
                 </div>
-                <div className="text-right">
+                <div className="hidden 2xl:block text-right">
                   <p className="text-xs text-slate-400">BTC Price</p>
                   <p className="text-sm font-medium text-orange-400">
                     ${btcUsdPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })}
@@ -286,7 +289,7 @@ function AppContent() {
                     {usdBtcPrice.toFixed(8)} BTC/USD
                   </p>
                 </div>
-                <div className="text-right">
+                <div className="hidden 2xl:block text-right">
                   <p className="text-xs text-slate-400">ETH Price</p>
                   <p className="text-sm font-medium text-blue-400">
                     ${ethUsdPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })}
@@ -318,11 +321,11 @@ function AppContent() {
                     </>
                   )}
                 </div>
-                <DollarSign className="w-8 h-8 md:w-10 md:h-10 text-green-500 opacity-50" />
-                <div className="flex items-center space-x-2 pl-4 border-l border-slate-600">
+                <DollarSign className="hidden 2xl:block w-8 h-8 md:w-10 md:h-10 text-green-500 opacity-50" />
+                <div className="flex items-center space-x-2 pl-4 border-l border-slate-600 shrink-0">
                   <div className="text-right">
                     <p className="text-xs text-slate-400">Logged in as</p>
-                    <p className="text-sm text-slate-200">{user?.display_name || user?.email}</p>
+                    <p className="text-sm text-slate-200 truncate max-w-[10rem]">{user?.display_name || user?.email}</p>
                   </div>
                   <button
                     onClick={() => setShowLogoutConfirm(true)}
