@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v5.0.8] - 2026-12-16
+
+### Fixed
+- Linked-bot sync now settles instead of reporting the same pair difference forever. The sync preview, the out-of-sync badge, and Push Config all use the bot's selected pair list as the one authoritative set: stored pair rows beyond that selection (pairs left unchecked in the bot editor) no longer count as drift, and a push reconciles the stored rows on both bots down to the selected set. The pair auto-add maintenance now keeps the selected list in step with stored rows, so the two cannot drift apart again.
+- A rebalancer-managed budget no longer re-flags linked bots as out of sync minutes after a push. The live budget percentage is recomputed per account from the synced rebalancer target, so sync now carries the target and leaves the live value to each account's rebalancer.
+
+## [rust-0.9.88] - 2026-12-16
+
+### Fixed
+- The Rust backend applies the same linked-sync pair and budget rules as the Python backend: selected pairs are authoritative for preview, apply, and the in-sync badge, and rebalancer-managed budgets are not treated as config drift.
+
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
