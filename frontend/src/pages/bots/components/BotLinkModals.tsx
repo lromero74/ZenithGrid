@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link2 } from 'lucide-react'
 import type { Bot } from '../../../types'
 import type { Account } from '../../../contexts/AccountContext'
@@ -93,28 +93,55 @@ const PRIMARY_BTN_CLS =
 const CANCEL_BTN_CLS =
   'rounded bg-slate-700 px-4 py-2 transition-colors hover:bg-slate-600'
 
+// With `fixedHeight`, the dialog keeps one height from open through
+// confirmation: the body scrolls internally and the footer (confirm /
+// cancel) is pinned below it, so async content arriving or refreshing
+// never resizes the shell or moves the click targets.
 function ModalShell({
   title,
   onClose,
   children,
+  footer,
+  fixedHeight = false,
 }: {
   title: string
   onClose: () => void
   children: React.ReactNode
+  footer?: React.ReactNode
+  fixedHeight?: boolean
 }) {
   return (
     <div className="fixed inset-0 modal-viewport z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4">
       <div
+        data-testid={fixedHeight ? 'sync-modal-shell' : undefined}
         className={[
           'mx-1 w-full max-w-lg rounded-lg border border-slate-700',
           'bg-slate-800 shadow-xl sm:mx-4',
+          fixedHeight ? 'flex h-[min(90dvh,44rem)] flex-col' : '',
         ].join(' ')}
       >
-        <div className="flex items-center justify-between border-b border-slate-700 p-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-700 p-4">
           <h2 className="text-xl font-semibold">{title}</h2>
           <ModalClose onClose={onClose} />
         </div>
-        <div className="space-y-4 p-4">{children}</div>
+        <div
+          data-testid={fixedHeight ? 'sync-modal-body' : undefined}
+          className={
+            fixedHeight
+              ? 'min-h-0 flex-1 space-y-4 overflow-y-auto p-4'
+              : 'space-y-4 p-4'
+          }
+        >
+          {children}
+        </div>
+        {footer != null && (
+          <div
+            data-testid="sync-modal-footer"
+            className="shrink-0 border-t border-slate-700 p-4"
+          >
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   )
@@ -249,11 +276,21 @@ export function SyncBotsModal({
   const [previewState, setPreviewState] = useState<'idle' | 'loading' | 'error'>(
     'idle',
   )
+  // The preview fetch must not re-run when the parent re-renders with a
+  // new fetchPreview identity (call sites pass inline arrows and the
+  // Bots page re-renders on price/bot polling). Route the callback
+  // through a ref so the effect keys only on open/bot/scope; a refetch
+  // blanks the preview to its loading line, which resized the modal.
+  const fetchPreviewRef = useRef(fetchPreview)
   useEffect(() => {
-    if (!isOpen || !fetchPreview) return
+    fetchPreviewRef.current = fetchPreview
+  }, [fetchPreview])
+  useEffect(() => {
+    const fetch = fetchPreviewRef.current
+    if (!isOpen || !fetch) return
     let cancelled = false
     setPreviewState('loading')
-    fetchPreview(bot.id, scope).then(
+    fetch(bot.id, scope).then(
       (result) => {
         if (cancelled) return
         setPreview(result)
@@ -266,7 +303,7 @@ export function SyncBotsModal({
     return () => {
       cancelled = true
     }
-  }, [isOpen, bot.id, scope, fetchPreview])
+  }, [isOpen, bot.id, scope])
   if (!isOpen) return null
 
   const selectedIds = selected ?? defaultSyncTargetIds(siblings)
@@ -288,39 +325,67 @@ export function SyncBotsModal({
     accounts.find((a) => a.id === s.account_id)?.name ?? `Account ${s.account_id}`
 
   return (
-    <ModalShell title={`Sync "${bot.name}" to linked bots`} onClose={onClose}>
+    <ModalShell
+      title={`Sync "${bot.name}" to linked bots`}
+      onClose={onClose}
+      fixedHeight
+      footer={
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className={CANCEL_BTN_CLS}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!canSubmit}
+            onClick={() => onSubmit(selectedIds, requiresTyping, scope)}
+            className={PRIMARY_BTN_CLS}
+          >
+            Push Config
+          </button>
+        </div>
+      }
+    >
       <p className="text-sm text-slate-300">
         This bot → chosen siblings. Only config is pushed; positions, orders,
         balances, and enabled state are never touched.
       </p>
-      {siblings.length === 0 ? (
-        <p className="text-sm text-slate-400">
-          {siblingsLoading
-            ? 'Loading linked bots…'
-            : siblingsError
-              ? 'Could not load linked bots. Close this dialog and try again.'
-              : 'No linked siblings yet. Link this bot to another account first.'}
-        </p>
-      ) : (
-        <div className="space-y-2">
-          {siblings.map((s) => (
-            <label key={s.id} className="flex items-center gap-2 text-sm text-slate-200">
-              <input
-                type="checkbox"
-                checked={selectedIds.includes(s.id)}
-                onChange={() => toggle(s.id)}
-              />
-              <span>
-                {s.name}{' '}
-                <span className="text-slate-400">({siblingAccountName(s)})</span>
-                {s.in_sync === false && (
-                  <span className="ml-1 text-yellow-400">(out of sync)</span>
-                )}
-              </span>
-            </label>
-          ))}
-        </div>
-      )}
+      <div
+        data-testid="sync-siblings-region"
+        className="max-h-32 min-h-[3.5rem] overflow-y-auto"
+      >
+        {siblings.length === 0 ? (
+          <p className="text-sm text-slate-400">
+            {siblingsLoading
+              ? 'Loading linked bots…'
+              : siblingsError
+                ? 'Could not load linked bots. Close this dialog and try again.'
+                : 'No linked siblings yet. Link this bot to another account first.'}
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {siblings.map((s) => (
+              <label key={s.id} className="flex items-center gap-2 text-sm text-slate-200">
+                <input
+                  type="checkbox"
+                  checked={selectedIds.includes(s.id)}
+                  onChange={() => toggle(s.id)}
+                />
+                <span>
+                  {s.name}{' '}
+                  <span className="text-slate-400">({siblingAccountName(s)})</span>
+                  {s.in_sync === false && (
+                    <span className="ml-1 text-yellow-400">(out of sync)</span>
+                  )}
+                </span>
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
       <fieldset>
         <legend className="text-sm font-medium text-slate-300">Sync scope</legend>
         <div className="mt-1 flex flex-wrap gap-4 text-sm text-slate-200">
@@ -347,7 +412,8 @@ export function SyncBotsModal({
       {fetchPreview && (
         <div
           aria-live="polite"
-          className="rounded border border-slate-700 bg-slate-900 p-2 text-sm"
+          data-testid="sync-preview-region"
+          className="h-44 overflow-y-auto rounded border border-slate-700 bg-slate-900 p-2 text-sm"
         >
           {previewState === 'loading' && <p className="text-slate-400">Loading preview…</p>}
           {previewState === 'error' && (
@@ -412,23 +478,6 @@ export function SyncBotsModal({
           />
         </label>
       )}
-      <div className="flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={onClose}
-          className={CANCEL_BTN_CLS}
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          disabled={!canSubmit}
-          onClick={() => onSubmit(selectedIds, requiresTyping, scope)}
-          className={PRIMARY_BTN_CLS}
-        >
-          Push Config
-        </button>
-      </div>
     </ModalShell>
   )
 }
