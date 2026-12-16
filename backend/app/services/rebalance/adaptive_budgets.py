@@ -148,8 +148,11 @@ def adaptive_pass_due(account_id: int, base_currency: str, *, now: Optional[floa
     """Throttle gate: at most one adaptive pass per group per interval."""
     key = (account_id, base_currency)
     at = now if now is not None else time.monotonic()
-    last = _last_pass_at.get(key, 0.0)
-    if at - last < ADAPTIVE_PASS_MIN_INTERVAL_SECONDS:
+    last = _last_pass_at.get(key)
+    # No recorded pass means due: defaulting to 0.0 would read as "just ran"
+    # whenever the monotonic clock is younger than the interval (fresh CI
+    # runners, hosts rebooted moments before the trader starts).
+    if last is not None and at - last < ADAPTIVE_PASS_MIN_INTERVAL_SECONDS:
         return False
     _last_pass_at[key] = at
     return True
