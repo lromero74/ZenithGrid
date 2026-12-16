@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
+## [v5.0.10] - 2026-12-16
+
+### Fixed
+- The header no longer pushes Sign Out off the right edge on wide screens. The version text now sits on its own line under the "Multi-Strategy Trading Platform" tagline instead of beside it, so the title area takes the width of its widest line rather than tagline plus version combined; the decorative dollar icon next to Account Value is gone, and the account selector now absorbs tight space by shortening its label. Sign Out, the account name, and the full version text stay visible at every desktop width.
+
 ## [v5.0.9] - 2026-12-16
 
 ### Fixed
