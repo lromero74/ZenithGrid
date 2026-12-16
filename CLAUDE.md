@@ -37,7 +37,7 @@ This repo is public (open core, AGPLv3). Secret scanning + push protection are o
 1. **Never silently drop code.** Always `git diff` before staging. If a diff shows deleted logic, confirm it was intentional.
 2. **No spaghetti.** Layered architecture: utilities → services → routers (never upward). No circular imports, no cross-layer reaches, no god files.
 3. **Always update CHANGELOG.md** as part of every tagged commit. Use Keep a Changelog format (Added/Changed/Fixed/Removed/Security). Entries are user-facing — plain language, no branch names or merge notes.
-4. **New work in dev branches.** Never commit directly to `main` or `release/v3.x` (see Release Lines below: prod ships v3 tags from `release/v3.x`; `main` is the v4/Rust trunk). After required checks pass, merge and deploy work within the user's requested scope without asking for separate release confirmation. Honor any explicit request to hold a release.
+4. **New work in dev branches.** Never commit directly to `main` or `release/v3.x` (see Release Lines below: prod ships v5 tags from `main`; `release/v3.x` is the retired v3 line, kept until it is retired, with tag v3.70.22 as the rollback checkout). After required checks pass, merge and deploy work within the user's requested scope without asking for separate release confirmation. Honor any explicit request to hold a release.
 5. **Lint everything.** Python: `flake8 --max-line-length=120`. TypeScript: `npx tsc --noEmit`. All code must pass before committing.
 6. **Back up the database** before any migration or schema change. Production uses PostgreSQL: use `pg_dump -Fc` against the ZenithGrid database in `zenith-box`. Copying `backend/trading.db` only backs up the SQLite development database.
 7. **Stop application services before migrations.** On Fedora production (since 2026-11-21), dump first, stop `zenithgrid.target` (and `zenithgrid-rs` if running; never the legacy `zenithgrid-local`), and start only PostgreSQL inside `zenith-box` for migration. The Rust shadow stream (`zenithgrid-stream-rs`) is running (enabled by the Rust activation script); stop it together with the other units before a migration so nothing reads or writes Valkey mid-migration, and start it again afterwards. (Dormant Lightsail procedure, for a possible future return: dump first, then stop Python web/trader and Rust web system services.) Follow [docs/PRODUCTION_HOST_SWITCH.md](docs/PRODUCTION_HOST_SWITCH.md) for cross-host moves. Never migrate against a running application.
@@ -45,34 +45,36 @@ This repo is public (open core, AGPLv3). Secret scanning + push protection are o
 8. **Bots created during development must NOT be started.** Create them in a stopped state.
 9. **Think "How do leading platforms do it?"** when building features — match best-in-class UX patterns.
 10. **Test first.** Write failing tests before writing implementation code. No feature ships without tests. See the TDD section below.
-11. **Always sync before you edit.** Run `git fetch origin && git pull --ff-only` on the line you are working on (`release/v3.x` for anything prod needs now, `main` for v4/Rust work; see Release Lines), or rebase your branch onto its latest tip, at the start of every working session, before reading or editing code. Multiple agents (Claude, Codex, Muse evolution engine) and the prod host all push to this repo, so a local checkout goes stale fast — editing against an out-of-date tree silently re-introduces fixed bugs and produces conflicting diffs. If a `--ff-only` pull is rejected, stop and reconcile before touching code. Re-fetch right before any push/merge/tag and STOP if the base moved. When diagnosing prod behavior, confirm the version your local matches the deployed tag (`git describe --tags` locally vs. on the prod box, fedora.local as of 2026-11-21 — see Environment Detection below) before reasoning about the code.
+11. **Always sync before you edit.** Run `git fetch origin && git pull --ff-only` on the line you are working on (`main` for all current work, v5 and Rust alike; see Release Lines), or rebase your branch onto its latest tip, at the start of every working session, before reading or editing code. Multiple agents (Claude, Codex, Muse evolution engine) and the prod host all push to this repo, so a local checkout goes stale fast — editing against an out-of-date tree silently re-introduces fixed bugs and produces conflicting diffs. If a `--ff-only` pull is rejected, stop and reconcile before touching code. Re-fetch right before any push/merge/tag and STOP if the base moved. When diagnosing prod behavior, confirm the version your local matches the deployed tag (`git describe --tags` locally vs. on the prod box, fedora.local as of 2026-11-21 — see Environment Detection below) before reasoning about the code.
 12. **Always be wary of cross-account contamination.** Every balance, position, budget, soft-ceiling, P&L, cache, or aggregate calculation MUST be scoped to a single `account_id` — never just `user_id`, and never unscoped. A user owns *multiple* accounts (several exchanges + paper accounts), so "scoped to the user" is NOT enough: a real Coinbase account's budget must never include a paper account's positions, and vice-versa. Concretely: (a) any DB query touching `positions`, `bots`, `trades`, `orders`, or balances must filter by `account_id` (join `bots.account_id` when starting from positions); (b) any cache key for per-account data must include the `account_id` in the key — a `None`/`"none"` suffix is a leak across all accounts AND all users; (c) any exchange client built from an `Account` must pass `account_id=account.id` into `CoinbaseCredentials`/the client so downstream calls inherit the scope. When you add or modify any of these paths, write a test that proves a second account (same user, and a different user) does NOT bleed in, and run the `multiuser-security` agent. See the regression in `tests/services/test_portfolio_service.py::TestGetCoinbaseFromDbAccountScoping`.
 13. **One source of truth for every financial calculation — mirrored copies drift.** Budget, soft-ceiling, DCA multiplier, per-position sizing, fees, and P&L formulas must have ONE authoritative implementation. Do not paste the formula inline at a call site when a shared helper exists, and do not let two backend paths (e.g. batch vs single-pair vs bidirectional) each re-derive the same split. When a calc legitimately must exist on both sides of the language boundary (Python engine + TypeScript UI, which can't share code), the **backend is authoritative**: the UI prefers the backend's computed value (e.g. `Bot.soft_ceiling_effective_max`) and uses its local copy only as a live-edit preview / loading fallback, and the TS copy carries a test asserting parity with known backend outputs. Guard divide-by-zero/unloaded inputs by returning "not computable" (null) and falling back to the authoritative value — never let `x/0 → Infinity` silently clamp to a default. (June 2026: three bugs in one session — modal showed `20`/`$1` while the engine used `1`/`$1.83` — all traced to divergent copies of the soft-ceiling/multiplier/sizing math.)
 14. **Consult the symbol registry before adding a function — don't create a duplicate.** Before writing a new function or method, check whether one already exists: `python scripts/symbol_registry.py --check <name>`. It scans `backend/app` live with `ast` (never stale) and prints every existing definition (file:line, class). Use `--duplicates` to see module-level names already defined in more than one file. If a suitable function exists, reuse or extend it instead of re-implementing. When you intentionally add/rename/remove a function, regenerate the browsable snapshot (`python scripts/symbol_registry.py --write`) — the snapshot lives at `docs/symbol_registry.json` and `backend/tests/test_symbol_registry.py` fails if it goes stale.
 
-## Release Lines: v3 (Python) and v4 (Rust)
+## Release Lines: v5 (current) and v3 (retired)
 
-As of 2026-09-24 the backend is being migrated to Rust (plan:
-`docs/RUST_MIGRATION_PLAN.md`). Two lines are maintained, following the usual
-"main is the newest line, the old line lives on a maintenance branch" model:
+v5.0.0 shipped 2026-12-14 and v5.0.1 is live (2026-12-15). `main` is the only
+active line: the v5 app (Python web/trader and the frontend) and the Rust
+strangler both live there. The Rust migration plan is
+`docs/RUST_MIGRATION_PLAN.md`.
 
 | Line | Branch | Tags | Status |
 |---|---|---|---|
-| **v4** (Rust backend, Python alongside during the strangler migration) | `main` | `v4.0.0`+ (none until the first Rust-served release) | Active development |
-| **v3** (Python backend) | `release/v3.x` | `v3.54.2`+ | **What prod runs today.** Features continue until v4.0.0; after that, **security fixes only** |
+| **v5** (Python web/trader + frontend, Rust backend alongside during the strangler migration) | `main` | `v5.0.0`+ | **What prod runs today** (v5.0.1 live). All new work lands here |
+| **v3** (Python backend) | `release/v3.x` | up to `v3.70.22` | Retired line. The branch is kept until it is retired; tag `v3.70.22` is the rollback checkout |
 
 The tag `v3.54.1` is the frozen snapshot of the Python backend at the fork point (the former `archive/python-backend-v3.54.1` branch pointed at the same commit and was removed 2026-10-17 as redundant).
 
 **Rules:**
 
-- **Prod deploys a tag, never a branch tip.** On the host: `git fetch --tags origin && git checkout vX.Y.Z`, then check `git describe --tags --exact-match`. Until v4.0.0 ships, every prod release is a `v3.*` tag cut on `release/v3.x`.
-- **v3 work** (anything prod needs now: fixes, features, security) branches from `release/v3.x`, merges back into it with `--no-ff`, and is tagged there. Then **forward-merge `release/v3.x` into `main`** in the same session so v4 never loses a v3 fix. Never merge `main` into `release/v3.x`. Backports go the other way by cherry-pick, only when needed.
-- **Lineage guard:** before merging anything into `release/v3.x`, run `python3 scripts/check_release_lineage.py <branch>`; it must print `lineage OK` (it fails if the branch carries main-only commits).
-- **v4 work** (Rust, parity harness, migration plumbing) branches from `main` and merges into `main`. Rust strangler releases are tagged **`rust-X.Y.Z`** (they rank below `v3.*` in `git tag --sort=-version:refname`) and shipped with `deployment/rust/ship-rust.sh`. **Never create any `v4.*` tag before the v4.0.0 release**: prod reads the highest fetched tag as "latest", so a stray v4 tag shows up on the live v3 app.
+- **Prod deploys a tag, never a branch tip.** Every prod release is a `v5.*` tag cut on `main`, deployed on the host with `python3 deployment/zgctl.py deploy vX.Y.Z --yes` (see docs/DEPLOYMENT.md). Verify the checkout with `git describe --tags --exact-match`.
+- **All work** (fixes, features, security, Rust, parity) branches from `main` and merges back into `main` with `--no-ff`. No new work goes into `release/v3.x`, and `main` is never merged into it.
+- **Rollback** is a checkout of tag `v3.70.22` on the host plus `zgctl.py restart web trader --yes`. Never `zgctl deploy v3.70.22`: it would activate the v3 frontend and revert the UI.
+- **Lineage guard (kept branch):** if `release/v3.x` is ever touched before it is retired, run `python3 scripts/check_release_lineage.py <branch>` first; it must print `lineage OK` (it fails if the branch carries main-only commits).
+- **Rust strangler releases** on `main` are tagged **`rust-X.Y.Z`** (they rank below `v5.*` in `git tag --sort=-version:refname`) and shipped with `deployment/rust/ship-rust.sh`. **Never create any `v4.*` tag**: v5 superseded the v4 line, and prod reads the highest fetched tag as "latest", so a stray v4 tag would confuse version reporting.
 - **Tests never trade against a live account.** The parity suite enforces this (`parity/safety.py`: credential scrub, parity-only database, outbound network blocked); keep every new test inside those guards.
-- **Dual implementation:** once a route, job, or engine path exists in both backends, every behavior change lands in both, with a parity test. A path only Python owns changes on `release/v3.x` and reaches `main` through the forward merge.
-- **Bugs found while porting are fixed in BOTH backends, never mirrored.** When the parity suite exposes a v3 bug (a 500, a wrong value), fix it test-first in v3 (release on `release/v3.x`), then make Rust match the fixed behavior. Parity is with *correct* v3 behavior, not with its defects. (Louis, 2026-09-25; examples: v3.54.7 aware datetimes, v3.54.8 negative offsets.)
-- **Version numbers:** `v3.x` keeps the minor-rolls-at-99 policy within 3.x. v4.0.0 is reserved for the first Rust-served release, not for rolling the odometer. If 3.x ever reaches 3.99, continue with patch releases or ask Louis.
+- **Dual implementation:** once a route, job, or engine path exists in both backends, every behavior change lands in both, with a parity test. A path only Python owns changes on `main` like everything else.
+- **Bugs found while porting are fixed in BOTH backends, never mirrored.** When the parity suite exposes a v3-era bug (a 500, a wrong value), fix it test-first on `main`, then make Rust match the fixed behavior. Parity is with *correct* behavior, not with defects. (Louis, 2026-09-25; examples: v3.54.7 aware datetimes, v3.54.8 negative offsets.)
+- **Version numbers:** `v5.x` keeps the minor-rolls-at-99 policy within 5.x. If 5.x ever reaches 5.99, continue with patch releases or ask Louis.
 
 ## Test-Driven Development
 
@@ -186,8 +188,8 @@ frontend/src/
 
 ```bash
 # Feature development
-git checkout -b fix/my-fix release/v3.x      # v3 (Python/prod) work — see Release Lines
-git checkout -b feature/my-feature main      # v4 (Rust) work
+git checkout -b fix/my-fix main      # all current work (v5 + Rust) — see Release Lines
+git checkout -b feature/my-feature main
 # ... develop, lint, test ...
 # After required checks pass: follow the release process without separate confirmation
 
@@ -201,7 +203,7 @@ git checkout -b feature/my-feature main      # v4 (Rust) work
 99: when a new feature would push the minor past 99, bump the major and reset minor
 to 0 instead. So after `v2.170.0` the next release is **`v3.0.0`** (we don't keep
 climbing v2.171, v2.172, …), and thereafter every 100 minors rolls the major
-(`v3.99.x` → `v4.0.0`). Patch increments are unaffected. Major bumps therefore no
+(`v5.99.x` → `v6.0.0`). Patch increments are unaffected. Major bumps therefore no
 longer imply a breaking change on this project — they're just the odometer rolling.
 
 **Repo hygiene**: Keep tidy — local AND remote. Delete merged branches. Don't leave loose files in the tree or commit `.bak`/`.fixed` copies (git history is the backup). Every branch lives in its own git worktree (`git worktree add`), never just a branch in a shared checkout, and starts with a git-ignored, never-committed `PURPOSE.md` at its root (see the PURPOSE.md-first rule in `docs/AGENT_ROLES.md`). Never rebase, checkout, or clean another owner's worktree.
@@ -336,9 +338,9 @@ Use `/shipit` or follow the equivalent steps below for the full process. No sepa
    - Update `CHANGELOG.md` (user-facing plain language, Keep a Changelog format)
    - Update `docs/architecture/index.json` version field
 3. Commit with all code + all documentation updates together
-4. Step 0: `python3 scripts/check_release_lineage.py <branch>` must print `lineage OK`. Merge to `release/v3.x` (--no-ff) for v3 releases (see Release Lines), then forward-merge `release/v3.x` into `main`
-5. **Tag BEFORE deploy** — version is read live from git tags. Tag the `release/v3.x` merge commit itself (the exact commit approved for shipment), never the `main` forward-merge; verify with `git log --oneline --decorate -1 vX.Y.Z` before pushing. Shipped tags are immutable — a misplaced tag stays, the process is fixed going forward.
-6. Push `release/v3.x`, `main`, and the tag
+4. Merge to `main` (--no-ff) for v5 releases (see Release Lines). (The release-lineage guard, `python3 scripts/check_release_lineage.py <branch>`, applies only if `release/v3.x` is ever touched before it is retired.)
+5. **Tag BEFORE deploy** — version is read live from git tags. Tag the `main` merge commit itself (the exact commit approved for shipment); verify with `git log --oneline --decorate -1 vX.Y.Z` before pushing. Shipped tags are immutable — a misplaced tag stays, the process is fixed going forward.
+6. Push `main` and the tag
 7. Deploy to **fedora.local** (production since 2026-11-21) using [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md):
    - Use `ssh fedora.local`; deploy the exact tag (`git fetch --tags origin && git checkout vX.Y.Z`; `git describe --tags --exact-match` must match) with `python3 deployment/zgctl.py deploy vX.Y.Z --yes`, or the manual tagged procedure in DEPLOYMENT.md.
    - Build frontend releases off-host and activate the immutable versioned artifact with `deployment/activate-frontend-release.sh`. Never build into the live `dist` target.
@@ -396,7 +398,7 @@ this is what it means in this repo.)
   commits, pushes, merges, or deploys.
 - **Clean up after integrating:** remove the agent's worktree, delete its
   branch locally and on origin, stop its parity cluster. Only `main`,
-  `release/v3.x` and active feature branches should exist on origin.
+  `release/v3.x` (until it is retired) and active feature branches should exist on origin.
 - **Test the critical path, chosen by code:** `python3 scripts/select_tests.py
   --run` (see docs/CRITICAL_PATH_TESTING.md). The full suite (`--full --run`)
   is for on-demand assurance.
