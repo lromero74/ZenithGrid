@@ -3,7 +3,7 @@
 Four event cases, one pure function, so the workflow stays a thin shell call:
 - pull_request: diff against the PR base branch (origin/<base_ref>).
 - push with a real `before` sha: diff against that sha (the previous tip).
-- push with a zero or missing `before` (new branch): diff against origin/release/v3.x.
+- push with a zero or missing `before` (new branch): diff against origin/main.
 - workflow_dispatch: no base; run the full suite and lint all backend Python.
 
 Prints KEY=VALUE lines for $GITHUB_OUTPUT.
@@ -14,7 +14,7 @@ import argparse
 import sys
 
 ZERO_SHA = "0" * 40
-DEFAULT_BASE = "release/v3.x"
+DEFAULT_BASE = "main"
 
 
 def resolve(event: str, base_ref: str = "", before: str = "") -> dict[str, str]:
