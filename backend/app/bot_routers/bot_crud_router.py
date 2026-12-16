@@ -591,11 +591,20 @@ async def update_bot(
 
     if bot_update.product_ids is not None:
         bot.product_ids = bot_update.product_ids
-        # Sync bot_products junction table: delete old, insert new
-        await db.execute(delete(BotProduct).where(BotProduct.bot_id == bot.id))
-        for pid in bot_update.product_ids:
-            if pid:
-                db.add(BotProduct(bot_id=bot.id, product_id=pid))
+        # Sync the junction mirror: selected pairs flip deselected off,
+        # unselected rows stay as deselection memory (never deleted, or
+        # the pair monitor resurrects them as "new" listings).
+        selected = {pid for pid in bot_update.product_ids if pid}
+        existing = {
+            bp.product_id: bp
+            for bp in (await db.execute(
+                select(BotProduct).where(BotProduct.bot_id == bot.id)
+            )).scalars().all()
+        }
+        for pid, row in existing.items():
+            row.deselected = pid not in selected
+        for pid in sorted(selected - set(existing)):
+            db.add(BotProduct(bot_id=bot.id, product_id=pid))
     elif (
         bot_update.product_id is not None
         and not bot.product_ids

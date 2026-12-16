@@ -58,7 +58,8 @@ pub(super) async fn load_bot_links(db: &PgPool, bots: &[BotRow]) -> ApiResult<Bo
 
     let ids: Vec<i32> = rows.iter().map(|row| row.bot.id).collect();
     let pairs: Vec<(i32, String)> = sqlx::query_as(
-        "SELECT bot_id, product_id FROM trading.bot_products WHERE bot_id = ANY($1)",
+        "SELECT bot_id, product_id FROM trading.bot_products \
+         WHERE bot_id = ANY($1) AND NOT deselected",
     )
     .bind(&ids)
     .fetch_all(db)

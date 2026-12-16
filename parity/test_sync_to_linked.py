@@ -327,7 +327,8 @@ def test_bot_sync_default_targets_every_writable_sibling(pair, sync_bots, scope)
     # Trading pairs follow the source's selected product_ids set, not its junction rows.
     pairs = {}
     for row in result.rs_db["trading.bot_products"]:
-        pairs.setdefault(row["bot_id"], set()).add(row["product_id"])
+        if not row["deselected"]:
+            pairs.setdefault(row["bot_id"], set()).add(row["product_id"])
     assert pairs[1101] == pairs[1102] == pairs[1103] == pairs[1100] == {"ETH-USD", "BTC-USD"}
     # Source is rebalancer-managed: siblings keep their live budget (5.0);
     # only the anchor (enabled + target) syncs.
@@ -348,9 +349,14 @@ def test_bot_sync_reconciles_stored_junction_superset(pair, sync_bots):
     assert result.rs.json["synced_bot_ids"] == [2201]
     assert result.rs.json["in_sync"] is True
     pairs = {}
+    deselected = {}
     for row in result.rs_db["trading.bot_products"]:
-        pairs.setdefault(row["bot_id"], set()).add(row["product_id"])
+        target = deselected if row["deselected"] else pairs
+        target.setdefault(row["bot_id"], set()).add(row["product_id"])
     assert pairs[2200] == pairs[2201] == {"ETH-USD", "BTC-USD"}
+    # The healed-away pair is remembered as deselected, not deleted, so
+    # the pair monitor cannot resurrect it as a "new" listing.
+    assert deselected.get(2200) == {"SOL-USD"}
     bots = rows_by_id(result.rs_db, "trading.bots")
     assert bots[2201]["budget_percentage"] == 69.93  # live value untouched
 
@@ -463,7 +469,10 @@ def test_bot_sync_live_acknowledged_or_paper_only(pair, sync_bots, body, synced)
     assert_bot_config_copied(result.rs_db, 1200, synced)
     # The source has no junction rows at all: pairs come from its product_ids JSON.
     for sibling in synced:
-        pairs = {r["product_id"] for r in result.rs_db["trading.bot_products"] if r["bot_id"] == sibling}
+        pairs = {
+            r["product_id"] for r in result.rs_db["trading.bot_products"]
+            if r["bot_id"] == sibling and not r["deselected"]
+        }
         assert pairs == {"ETH-USD", "BTC-USD"}, sibling
 
 
@@ -560,7 +569,10 @@ def test_bot_sync_pairs_fall_back_to_product_id_and_json_null_is_kept(pair, sync
     """product_ids NULL: the sibling keeps exactly [product_id]; its product_ids becomes JSON null."""
     result = bot_sync(pair, USER, 1900).assert_same()
     assert result.rs.json["synced_bot_ids"] == [1901]
-    pairs = {r["product_id"] for r in result.rs_db["trading.bot_products"] if r["bot_id"] == 1901}
+    pairs = {
+        r["product_id"] for r in result.rs_db["trading.bot_products"]
+        if r["bot_id"] == 1901 and not r["deselected"]
+    }
     assert pairs == {"SOL-USD"}
     types = rows_by_id(result.rs_db, BOT_TABLES[3])
     assert types[1901]["pids_type"] == "null"        # JSON null, as SQLAlchemy persists a Python None

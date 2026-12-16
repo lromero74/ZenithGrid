@@ -4479,6 +4479,7 @@
       "canonical_bot_pairs",
       "clone_bot_to_account",
       "compare_bot_config",
+      "normalized_strategy_config",
       "resolve_bot_sync_targets",
       "sync_bot_config",
       "unlink_bot"

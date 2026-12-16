@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
+## [v5.0.13] - 2026-12-16
+
+### Fixed
+- Linked-bot sync now stays settled after a push. Pairs removed from a bot's selection are remembered as deselected instead of being forgotten, so the pair auto-add maintenance no longer resurrects them as "new" listings minutes after a sync narrows the pair set; genuinely new listings still auto-add. Editing a bot's pairs and pushing a sync both record deselections the same way.
+- Auto-calculated order sizes no longer flap linked bots out of sync. With "auto-calculate order sizes" on, the base and safety order sizes are derived from each account's own budget, so linked twins legitimately store different values; sync comparison now treats those derived sizes as account outputs (like the rebalancer-managed budget) instead of config drift, while user-set strategy parameters still count. The sync preview and the out-of-sync badge now agree in both directions.
+
+## [rust-0.9.90] - 2026-12-16
+
+### Fixed
+- The Rust backend applies the same linked-sync rules as Python: deselected pair rows are excluded from pair sets and remembered across syncs and bot edits, and auto-calculated order sizes are not treated as config drift in the sync preview or the in-sync badge.
+
 ## [v5.0.12] - 2026-12-16
 
 ### Fixed

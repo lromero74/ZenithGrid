@@ -798,9 +798,10 @@
         "id",
         "bot_id",
         "product_id",
+        "deselected",
         "created_at"
       ],
-      "purpose": "Junction table normalizing bot trading pairs (1NF)"
+      "purpose": "Junction table normalizing bot trading pairs (1NF). deselected=true rows are deselection memory: pairs removed from the bot's selected set stay recorded so the pair monitor never resurrects them as new listings; pair-set readers exclude deselected rows."
     },
     {
       "name": "BotTemplateProduct",

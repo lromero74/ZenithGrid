@@ -260,7 +260,10 @@ class Bot(Base):
         pair (e.g. ETH-BTC) at read time; defaults belong only at bot create time.
         """
         if self.products:
-            junction_pairs = [bp.product_id for bp in self.products if bp.product_id]
+            junction_pairs = [
+                bp.product_id for bp in self.products
+                if bp.product_id and not bp.deselected
+            ]
             configured_pairs = [pid for pid in (self.product_ids or []) if pid]
             if not configured_pairs and self.product_id:
                 configured_pairs = [self.product_id]
@@ -443,6 +446,10 @@ class BotProduct(Base):
     id = Column(Integer, primary_key=True, index=True)
     bot_id = Column(Integer, ForeignKey("trading.bots.id", ondelete="CASCADE"), nullable=False, index=True)
     product_id = Column(String, nullable=False, index=True)
+    # Deselection memory: the pair was removed from the bot's selected
+    # set (user edit or sync heal). The row stays so the pair monitor
+    # never resurrects it as a "new" listing; re-selecting flips it back.
+    deselected = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=utcnow)
 
     __table_args__ = (UniqueConstraint("bot_id", "product_id", name="uq_bot_product"), {'schema': 'trading'})

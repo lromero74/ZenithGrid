@@ -1431,7 +1431,8 @@ async fn trading_pairs(
     product_id: &Option<String>,
 ) -> Vec<String> {
     let junction: Vec<(String,)> = sqlx::query_as(
-        "SELECT product_id FROM trading.bot_products WHERE bot_id = $1 ORDER BY product_id",
+        "SELECT product_id FROM trading.bot_products \
+         WHERE bot_id = $1 AND NOT deselected ORDER BY product_id",
     )
     .bind(bot_id)
     .fetch_all(db)

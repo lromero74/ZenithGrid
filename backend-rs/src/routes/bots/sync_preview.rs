@@ -92,14 +92,45 @@ pub(super) fn canonical_pairs(
     anchor.map_or_else(BTreeSet::new, |pair| BTreeSet::from([pair.to_string()]))
 }
 
+/// strategy_config keys the budget calculator derives from the account
+/// aggregate x budget_percentage (DERIVED_SIZING_KEYS in
+/// bot_link_service.py). Per-account outputs, not user config: linked
+/// twins legitimately store different values under
+/// auto_calculate_order_sizes, so drift compare drops them.
+const DERIVED_SIZING_KEYS: [&str; 3] = ["base_order_size", "safety_order_size", "base_order_type"];
+
+pub(super) fn normalized_strategy_config(config: &Option<Value>) -> Value {
+    // Mirrors normalized_strategy_config in bot_link_service.py: a
+    // missing/non-object config normalizes to the empty object.
+    let Some(Value::Object(map)) = config else {
+        return Value::Object(Map::new());
+    };
+    // Python truthiness (bot_link_service.py): any present value other
+    // than false/null counts as on; the form writes a real boolean.
+    let auto_calc = map
+        .get("auto_calculate_order_sizes")
+        .is_some_and(|v| v.as_bool().unwrap_or(!v.is_null()));
+    if !auto_calc {
+        return Value::Object(map.clone());
+    }
+    Value::Object(
+        map.iter()
+            .filter(|(k, _)| !DERIVED_SIZING_KEYS.contains(&k.as_str()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+    )
+}
+
 // BOT_SYNC_FIELDS in bot_link_service.py. A JSON NULL and SQL NULL are both None.
 // `product_ids` carries the canonical selected set, never the raw column.
 pub(super) fn bot_fields(b: &SyncBot, canonical: &BTreeSet<String>) -> Fields {
-    let json_or_null = |v: &Option<Value>| v.clone().unwrap_or(Value::Null);
     vec![
         ("description", json!(b.description)),
         ("strategy_type", json!(b.strategy_type)),
-        ("strategy_config", json_or_null(&b.strategy_config)),
+        (
+            "strategy_config",
+            normalized_strategy_config(&b.strategy_config),
+        ),
         ("product_id", json!(b.product_id)),
         ("product_ids", json!(canonical.iter().collect::<Vec<_>>())),
         (
@@ -184,7 +215,8 @@ pub(super) async fn bot_sync_preview(
     let mut ids: Vec<i32> = siblings.iter().map(|s| s.id).collect();
     ids.push(source.id);
     let pairs: Vec<(i32, String)> = sqlx::query_as(
-        "SELECT bot_id, product_id FROM trading.bot_products WHERE bot_id = ANY($1)",
+        "SELECT bot_id, product_id FROM trading.bot_products \
+         WHERE bot_id = ANY($1) AND NOT deselected",
     )
     .bind(&ids)
     .fetch_all(&state.db)
@@ -256,6 +288,43 @@ mod tests {
             canonical_pairs(&json, &Some("ETH-BTC".into()), &junction),
             set(&["ETH-BTC", "SOL-USD"])
         );
+    }
+
+    #[test]
+    fn derived_sizing_keys_normalized_under_auto_calculate() {
+        // MACD regression (Dec 16 2026): the budget calculator derives
+        // base/safety sizes per account, so linked twins store different
+        // values minutes after a clean push. Under auto-calculate they
+        // are outputs, not config, and must not read as drift.
+        let a = Some(json!({
+            "auto_calculate_order_sizes": true, "base_order_type": "fixed",
+            "base_order_size": 1, "safety_order_size": 1, "max_safety_orders": 5,
+        }));
+        let b = Some(json!({
+            "auto_calculate_order_sizes": true, "base_order_type": "fixed",
+            "base_order_size": 2.5432617250656584,
+            "safety_order_size": 2.5432617250656584, "max_safety_orders": 5,
+        }));
+        assert_eq!(
+            normalized_strategy_config(&a),
+            normalized_strategy_config(&b)
+        );
+
+        // User-owned params still differ; auto-calc off keeps sizes.
+        let c = Some(json!({
+            "auto_calculate_order_sizes": true, "base_order_size": 1,
+            "thin_book_exit_mode": "limit_ladder",
+        }));
+        assert_ne!(
+            normalized_strategy_config(&a),
+            normalized_strategy_config(&c)
+        );
+        let manual = Some(json!({"base_order_size": 2.5}));
+        assert_eq!(
+            normalized_strategy_config(&manual),
+            json!({"base_order_size": 2.5})
+        );
+        assert_eq!(normalized_strategy_config(&None), json!({}));
     }
 
     #[test]
