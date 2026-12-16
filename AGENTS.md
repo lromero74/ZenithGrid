@@ -32,7 +32,7 @@ Your role is whatever your brief, your task text, or your branch's `PURPOSE.md` 
 
 ```bash
 git fetch origin
-git pull --ff-only                  # on release/v3.x (prod/Python) or main (v4/Rust)
+git pull --ff-only                  # on main (v5 + Rust; release/v3.x is the retired v3 line)
 git describe --tags                  # confirm what version you're actually on
 ```
 
@@ -127,12 +127,18 @@ this is what it means in this repo.)
 
 ## Core rules (see CLAUDE.md for the full set)
 
-- **Release lines** — prod runs **v3 (Python)** from tags on `release/v3.x`; `main` is the
-  **v4 (Rust)** trunk. v3 work branches from and merges into `release/v3.x`, then
-  `release/v3.x` is forward-merged into `main`. Prod deploys a tag, never a branch tip.
-  Rust strangler releases on `main` are tagged `rust-X.Y.Z`; never create a `v4.*` tag before v4.0.0. Paths owned by both backends change in both with a
-  parity test. Full rules: CLAUDE.md, "Release Lines".
-  Before merging anything into `release/v3.x`, run `python3 scripts/check_release_lineage.py <branch>`; it must print `lineage OK`.
+- **Release lines** — prod runs **v5** from tags on `main` (v5.0.1 live since
+  2026-12-15); the Rust strangler also lives on `main`. All work branches from and
+  merges into `main`. Prod deploys a tag, never a branch tip, via
+  `deployment/zgctl.py deploy vX.Y.Z --yes`. Rust strangler releases on `main` are
+  tagged `rust-X.Y.Z`; never create a `v4.*` tag (v5 superseded the v4 line). Paths
+  owned by both backends change in both with a parity test. Full rules: CLAUDE.md,
+  "Release Lines". `release/v3.x` is the retired v3 line: no new work goes there,
+  the branch is kept until it is retired, and tag `v3.70.22` is the rollback
+  checkout (checkout + `zgctl.py restart web trader --yes`, never
+  `zgctl deploy v3.70.22`). If `release/v3.x` is ever touched before retirement,
+  run `python3 scripts/check_release_lineage.py <branch>` first; it must print
+  `lineage OK`.
 - **New work in dev branches** — never commit directly to `main` or `release/v3.x`. After required
   checks pass, merge and deploy work within the user's requested scope without
   asking for separate release confirmation. Honor any explicit request to hold a release.
@@ -194,9 +200,9 @@ this is what it means in this repo.)
 
 - Branches: `feature/…`, `fix/…`; commits on a tag read `vX.Y.Z: concise summary`. Patch = fixes and code
   quality, minor = new features/endpoints/UI, major = breaking change or the minor would pass 99 (then
-  the major rolls and the minor resets to 0). v3 prod tags are always three-part `vMAJOR.MINOR.PATCH`
-  cut on `release/v3.x`; Rust strangler releases on `main` are tagged `rust-X.Y.Z`; never create any `v4.*`
-  tag before the v4.0.0 release.
+  the major rolls and the minor resets to 0). v5 prod tags are always three-part `vMAJOR.MINOR.PATCH`
+  cut on `main`; Rust strangler releases on `main` are tagged `rust-X.Y.Z`; never create any `v4.*`
+  tag (v5 superseded the v4 line).
 - Chain destructive git steps with `&&`, guard empty variables, never pop a stash you did not create, and
   only delete absolute paths you have just looked at (the working directory resets between shell calls).
 - Keep the repo tidy, local and remote: delete merged branches, no loose files, no `.bak`/`.fixed` copies.
@@ -246,10 +252,11 @@ this is what it means in this repo.)
 2. Documentation BEFORE the tag, in the same commit as the version bump: `docs/architecture/backend.json` /
    `frontend.json` (architecture-sync), `README.md` if user-facing, `CHANGELOG.md` (plain language, no
    branch names), and the `docs/architecture/index.json` version.
-3. v3 (Python, what prod runs): `python3 scripts/check_release_lineage.py <branch>` must print
-   `lineage OK`; merge into `release/v3.x` with `--no-ff`, forward-merge `release/v3.x` into `main`, tag
-   `vX.Y.Z` BEFORE deploy, push branches and tag. v4/Rust work branches from and merges into `main` (tagged
-   `rust-X.Y.Z`, shipped with the DORMANT `deployment/rust/ship-rust-lightsail.sh`); it never goes into `release/v3.x`.
+3. v5 (what prod runs): merge into `main` with `--no-ff`, tag `vX.Y.Z` BEFORE deploy, push `main`
+   and the tag. Rust work also branches from and merges into `main` (tagged `rust-X.Y.Z`, shipped
+   with `deployment/rust/ship-rust.sh`); it never goes into `release/v3.x`. The lineage guard
+   (`python3 scripts/check_release_lineage.py <branch>` must print `lineage OK`) applies only if
+   `release/v3.x` is ever touched before it is retired.
 4. Deploy the exact tag per docs/DEPLOYMENT.md (verified off-host artifacts, frontend built off-host and
    activated as an immutable versioned release). Start warmup tracking at once for any restart that needs it.
    Success is observed: warmup complete, fresh account-scoped trades, the change seen working.
@@ -369,7 +376,7 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   - `deployment/zenithgrid-container-guard.sh` (`zenithgrid-container-guard.service` / `.timer`): Guard against podman/crun runtime desyncs (such as after SELinux policy updates). Tests container enterability via `podman exec zenith-box /bin/true`; recycles the shared container only if enterability is broken, rate-limited to 3 recycles per hour.
   - `deployment/zenith-trader-watchdog.py` (`zenith-trader-watchdog.service` / `.timer`): Event-loop lag and stale bot-cycle watchdog. Safely restarts the trader only after consecutive bad checks, zero pending orders, a cooldown period, and under a strict daily restart cap. Logs detailed telemetry to `~/zenith-watchdog/watchdog.log`.
 - **Fedora failback deploy:** on the host, `cd ~/ZenithGrid && git fetch
-  --tags origin && git checkout vX.Y.Z` (a v3 tag from `release/v3.x`; the host has
+  --tags origin && git checkout vX.Y.Z` (a v5 tag from `main`; the host has
   GitHub credentials), then verify `git describe --tags --exact-match`. Build
   the frontend off-host into `frontend/releases/vX.Y.Z/`, rsync it to the
   host, and activate with `bash deployment/activate-frontend-release.sh
@@ -380,6 +387,8 @@ python scripts/symbol_registry.py --verify         # exit non-zero if snapshot i
   check for distrobox orphans**
   (`distrobox enter zenith-box -- ps aux | grep uvicorn`) and kill any
   process that predates the restart. Never build into the live `dist` target.
+  Rollback: check out tag `v3.70.22` and restart with `zgctl.py restart web trader --yes`;
+  never `zgctl deploy v3.70.22` (it would activate the v3 frontend and revert the UI).
 - **Lightsail is DORMANT (deleted 2026-11-21); fedora.local is the only production host.**
   Its tooling is kept only for a possible return. Any host move uses the
   [host-switch checklist](docs/PRODUCTION_HOST_SWITCH.md). Its native units and origin TLS details are in

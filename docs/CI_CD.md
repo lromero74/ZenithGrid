@@ -6,7 +6,7 @@
   request. Python 3.12 (matches the local `backend/venv`), installs
   `backend/requirements.txt`, then runs `scripts/select_tests.py --base
   origin/<target> --run`, where target is the PR base; on push it is the previous
-  tip (`github.event.before`), or `release/v3.x` for a new branch. It then runs flake8 (max line length 120) on the changed Python files.
+  tip (`github.event.before`), or `main` for a new branch. It then runs flake8 (max line length 120) on the changed Python files.
   Full-history checkout (`fetch-depth: 0`). No secrets, no deploy step.
   Triggers are limited to pushes to `main` and `release/v3.x`, pull requests, and manual dispatch, to keep Actions minutes within the private-repo free allowance. Agent feature branches are gated locally by `select_tests` and room reviews, and get CI when a PR exists.
   Timeout 60 minutes. Only superseded PR runs are cancelled; push runs are never
@@ -21,14 +21,14 @@
 ## How a release is cut today
 
 1. Prep branch: CHANGELOG entry and version bump.
-2. Check release lineage (`scripts/check_release_lineage.py`).
-3. `--no-ff` merge into `release/v3.x`, then tag `vX.Y.Z`.
-4. Push release and tag.
-5. Forward-merge into `main`, resolving the CHANGELOG conflict.
-6. Ship to fedora.local with `python3 deployment/zgctl.py deploy vX.Y.Z --yes` (or the tagged procedure in `docs/DEPLOYMENT.md`; `ship-lightsail.sh` is DORMANT since 2026-11-21), then check health and warmup.
-7. Remove the branch and worktree.
+2. `--no-ff` merge into `main`, then tag `vX.Y.Z` on the merge commit. (The
+   release-lineage check, `scripts/check_release_lineage.py`, applies only if
+   `release/v3.x` is ever touched before it is retired.)
+3. Push `main` and the tag.
+4. Ship to fedora.local with `python3 deployment/zgctl.py deploy vX.Y.Z --yes` (or the tagged procedure in `docs/DEPLOYMENT.md`; `ship-lightsail.sh` is DORMANT since 2026-11-21), then check health and warmup.
+5. Remove the branch and worktree.
 
-Steps 2–5 are the mechanical part. Work on automating them is in progress
+The merge, tag and push steps are the mechanical part. Work on automating them is in progress
 (`scripts/cut_release.py`, T-cd-cut-release), and it will refuse to run
 without a room GATEPASS for the exact sha.
 

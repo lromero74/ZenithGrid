@@ -19,14 +19,14 @@ def test_push_with_before_diffs_against_previous_tip():
     assert r == {"mode": "diff", "ref": SHA, "fetch": SHA}
 
 
-def test_push_new_branch_zero_before_falls_back_to_release():
+def test_push_new_branch_zero_before_falls_back_to_main():
     r = resolve("push", before=ZERO_SHA)
-    assert r == {"mode": "diff", "ref": "origin/release/v3.x", "fetch": "release/v3.x"}
+    assert r == {"mode": "diff", "ref": "origin/main", "fetch": "main"}
 
 
-def test_push_missing_before_falls_back_to_release():
+def test_push_missing_before_falls_back_to_main():
     r = resolve("push", before="")
-    assert r["mode"] == "diff" and r["ref"] == "origin/release/v3.x"
+    assert r["mode"] == "diff" and r["ref"] == "origin/main"
 
 
 def test_workflow_dispatch_runs_full_suite_not_self_diff():

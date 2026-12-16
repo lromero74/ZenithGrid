@@ -96,7 +96,7 @@ remaining warmup and fresh-trading gates.
 | Backups | Live: the laptop pull (`~/bin/pull-backups.sh` on the operator Mac, launchd every 6 h) stages a `pg_dump -Fd` on fedora and rsyncs it into `~/.localbackups/zenithgrid/`. The S3 path (`zenithgrid-db-backup.timer`, WAL to S3) is RETIRED 2026-11-28 and its timer is off. See [DB_BACKUPS.md](DB_BACKUPS.md). |
 | Stream settings | `STREAM_REST_PROFILE=standard`, `STREAM_CANONICAL_CLOSE_REQUESTS_PER_MINUTE=300` (the proven value), `STREAM_CONNECTION_SHARDS=6`, `STREAM_EVALUATION_WORKERS=4`, `STREAM_REPAIR_INTERVAL_SECONDS=5`. |
 | App config | `/home/louis/ZenithGrid/backend/.env` + `.env.banmonitor` (both 600); Python 3.12 venv in `~/ZenithGrid/backend/venv` inside `zenith-box`. |
-| Code version | Tagged checkout (v3.64.13 at the move); frontend built off-host and activated with `deployment/activate-frontend-release.sh`. Read live from Git tags; each checkout must resolve to its deployed tag. |
+| Code version | Tagged checkout (v5.0.1 live since 2026-12-15; v3.64.13 at the 2026-11-21 move); frontend built off-host and activated with `deployment/activate-frontend-release.sh`. Read live from Git tags; each checkout must resolve to its deployed tag. Prod deploys a v5 tag from `main` via zgctl; `release/v3.x` is retired later and tag `v3.70.22` is kept for rollback checkout only (never `zgctl deploy v3.70.22`). |
 | Monitoring | `python3 scripts/watch_warmup.py --host fedora.local`; health key via `distrobox enter zenith-box --no-tty -- valkey-cli get zenith:market-stream:health`. |
 | Lightsail | Deleted 2026-11-21 (instance `zenithgrid-xl`, static IP, snapshot). Nothing remains; deploy tooling is DORMANT. (The `saltavidas` Lightsail instance in us-west-2 is another project.) |
 
@@ -222,8 +222,8 @@ booting stale data into a live trader.
 
 ## Tagged release procedure (fedora.local, current production)
 
-1. Merge the release branch into `release/v3.x` (the v3 line prod runs), tag,
-   forward-merge `release/v3.x` into `main`, push both plus the tag, confirm clean. Bump
+1. Merge the release branch into `main` (the v5 line prod runs) with `--no-ff`, tag
+   `vX.Y.Z` on the merge commit, push `main` plus the tag, confirm clean. Bump
    `docs/architecture/index.json` and verify with
    `python scripts/check_version_consistency.py` (exit 0).
 2. On the host, update the checkout and confirm the tag:

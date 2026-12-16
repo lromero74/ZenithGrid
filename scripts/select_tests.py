@@ -8,7 +8,7 @@ packages) and, for the parity golden freshness tests, through the import
 closure of each parity gen_*.py generator, and every other path through scripts/test_paths.toml. See
 docs/CRITICAL_PATH_TESTING.md.
 
-    python3 scripts/select_tests.py                  # vs origin/release/v3.x, plus uncommitted work
+    python3 scripts/select_tests.py                  # vs origin/main, plus uncommitted work
     python3 scripts/select_tests.py --base v3.57.2   # what changed since a release
     python3 scripts/select_tests.py --files a.py b.ts
     python3 scripts/select_tests.py --run            # run the selection
@@ -507,7 +507,7 @@ def _report_timing(suite: str, returncode: int, seconds: float) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--base", default="origin/release/v3.x", help="git ref the change is measured from")
+    parser.add_argument("--base", default="origin/main", help="git ref the change is measured from")
     parser.add_argument("--files", nargs="+", help="changed files (instead of asking git)")
     parser.add_argument("--full", action="store_true", help="every suite, for assurance")
     parser.add_argument("--run", action="store_true", help="run the selected suites")

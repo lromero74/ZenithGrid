@@ -28,7 +28,7 @@ SECTIONS = [
 ]
 
 TASK_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
-LINE_ENUM = {"v3", "v4", "tooling"}
+LINE_ENUM = {"v3", "v4", "v5", "tooling"}
 STATUS_ENUM = {
     "ACTIVE", "AWAITING-REVIEW", "CHANGES-REQUESTED",
     "MERGED-PENDING-CLEANUP", "ABANDONED",
