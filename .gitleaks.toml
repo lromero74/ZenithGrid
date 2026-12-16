@@ -71,6 +71,35 @@ commits = [
     '38d36426a0cc318efacd2e86142101768868834e',
     'ce6a5d5255e1f8f9214a84e6e7eab979c51e1867',
     '48e429ae4f36227902d2a899ec270a22a13ea87f',
+    # --- Triaged 2026-12-16 (full-history scan, 10 commits, 17 hits).
+    # The same fixture values triaged 2026-12-01, re-flagged in the
+    # later commits that touched those lines. All fixtures or false
+    # positives; none are real production secrets, so no rotation.
+    # backend-rs/src/config.rs (placeholder API keys in test modules,
+    # incl. an AWS documentation-example-style key) and
+    # backend-rs/src/email.rs (same test key). Test fixtures.
+    '6ea20c987840b3a0b5460811fdd2b9c0f5b1268b',
+    # backend-rs/src/exchange.rs — TEST_PRIVATE_PEM and
+    # TEST_EC_PRIVATE_PEM throwaway test keys. Test fixtures.
+    '5a33d92d19af0e6e4d82c5cf154fedb6a546c981',
+    'eaa5fecd9cd47e8bf490ae7ad9c74eb7ee71d5fc',
+    # backend-rs/src/routes/mfa.rs — RFC 6238 standard TOTP test
+    # vector (publicly documented value), not a credential.
+    'aaf728383551400c421efddd2d9974aa1e06554e',
+    # backend-rs/src/dotenv.rs — parser test with AAA/BBB
+    # placeholder key body. Test fixture.
+    'f94f8b051afe29c00db1f926265efd3e65bcd1a9',
+    # parity/test_ai.py — synthetic "sk-..." dummy payloads.
+    # Test fixtures.
+    'c35926101787e53a4143ceb98f5425508964a791',
+    # parity/conftest.py — hermetic parity-test env key (decodes to
+    # "zenith-parity-fernet-key-32bytes"). Test fixture.
+    'fe8d7041240492c0decbb09931c47d571137eab6',
+    # docs/PRPs/coinbase-streaming-market-data.md (x3 commits) —
+    # performance-audit prose (latency figures). False positives.
+    '2070b4884b483fc1049c69d6d9fad17a8d6ef329',
+    '2c8c2290dce5e09ad518b140dbf6935b0238fc94',
+    '326eae563e60377c5cea8c1b8b64018ceb2d2fcd',
 ]
 # Future-proof: tests and planning docs frequently contain example
 # values that match secret-shaped patterns. Trust those paths.
