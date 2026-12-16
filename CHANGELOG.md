@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Syncing a linked bot works across accounts again: the sync dialog now finds linked counterparts on other accounts (for example a Paper Trading bot linked to a main-account bot), shows the config preview, and enables Push Config. Before, it incorrectly reported "No linked siblings yet" for cross-account pairs. Out-of-sync tooltips also summarize configuration differences readably instead of showing "[object Object]".
+
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
