@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
+## [v5.0.11] - 2026-12-16
+
+### Fixed
+- The "Sync to linked bots" dialog no longer changes size while its preview evaluates. The dialog now keeps one height from open through confirmation: the difference list scrolls inside a reserved area, and the Cancel and Push Config buttons stay pinned in place instead of moving as content arrives. The preview also no longer restarts (and blanks) whenever the page behind the dialog refreshes, so a long difference list and a one-line "in sync" result show in the same-sized dialog. The same stability applies to the report goal and schedule sync dialogs.
+
 ## [v5.0.10] - 2026-12-16
 
 ### Fixed

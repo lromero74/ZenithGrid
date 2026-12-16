@@ -1,5 +1,25 @@
 # v5 worktree handoff
 
+## Update 2026-12-16 (sync modal resize fix, v5.0.11 prep)
+
+Sync confirmation modal resizing fixed: the dialog shell auto-sized to
+content, the preview box collapsed to its loading line on every fetch,
+and inline `fetchPreview` arrows at the call sites re-ran the preview
+effect on every parent re-render (price/bot polling), so a multi-line
+diff repeatedly grew and shrank the modal and moved Push Config. Fix:
+fixed-height shell (`h-[min(90dvh,44rem)]`) with an internal scroll
+body, pinned footer, fixed-height preview scroll region (`h-44`), and
+the preview fetch routed through a ref so it keys only on
+open/bot/scope (Bots call site also stabilized with `useCallback`;
+Reports.tsx is file-size-ratcheted, so its call sites rely on the ref
+guard alone). Applied to bot, goal, and schedule
+sync dialogs; stability tests in `BotSyncModalStability.test.tsx` and
+`ReportSyncModalStability.test.tsx` (including a 16-line diff arriving
+after loading vs a one-line in-sync result). Presentation only; preview
+and diff semantics unchanged. Parallel batches in flight at prep time:
+rust fmt (rust-0.9.89) and sync-defect fixes; renumber if they land
+first.
+
 ## Update 2026-12-16 (header geometry fix, v5.0.10 prep)
 
 v5.0.8 is live (deployed Dec 15 evening). Tonight's batches landed v5.0.3

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useLocation } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Bot, StrategyConfig } from '../types'
@@ -193,6 +193,15 @@ function Bots() {
 
   const syncSiblingsOf = (bot: Bot): Bot[] =>
     syncSiblingsFromBots(bot, allBots ?? bots)
+
+  // Stable identity: an inline arrow here re-created the preview fetch
+  // on every Bots re-render (price/bot polling), blanking and resizing
+  // the sync modal while its preview re-evaluated.
+  const fetchBotSyncPreview = useCallback(
+    (id: number, scope: 'all' | 'definition') =>
+      botsApi.getBotSyncPreview(id, { scope }),
+    [],
+  )
 
   const handleUnlinkBot = async (bot: Bot) => {
     if (await confirm({
@@ -725,7 +734,7 @@ function Bots() {
             setSyncModalBot(null)
           }}
           isPending={syncBotToLinked.isPending}
-          fetchPreview={(id, scope) => botsApi.getBotSyncPreview(id, { scope })}
+          fetchPreview={fetchBotSyncPreview}
         />
       )}
 
