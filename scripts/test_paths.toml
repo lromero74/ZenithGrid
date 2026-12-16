@@ -66,11 +66,12 @@ suites = { frontend = "related" }
 
 [[rule]]
 globs = ["frontend/package.json", "frontend/package-lock.json", "frontend/vite*.ts",
-         "frontend/vitest*.ts", "frontend/tsconfig*.json", "frontend/index.html"]
+         "frontend/vitest*.ts", "frontend/tsconfig*.json", "frontend/index.html",
+         "frontend/.nvmrc"]
 suites = { frontend = "all" }
 
 [[rule]]
-globs = ["backend-rs/**"]
+globs = ["backend-rs/**", "rust-toolchain.toml"]
 suites = { rust = "all" }
 
 [[rule]]

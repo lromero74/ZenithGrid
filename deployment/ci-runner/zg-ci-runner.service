@@ -1,0 +1,19 @@
+[Unit]
+Description=Ephemeral isolated GitHub Actions runner (single-job supervisor)
+Documentation=file://deployment/ci-runner/README.md
+# Owned by the unprivileged zg-runner user manager. It can only supervise
+# itself: it cannot see, stop, or start any other user's units.
+
+[Service]
+Type=simple
+# Per-job secrets come from the environment file, populated at dispatch
+# time with a fresh just-in-time token (never stored in the repo).
+EnvironmentFile=%h/ci-runner-job.vars
+ExecStart=%h/ci-runner/run-ephemeral.sh
+# One job per process: exit after the job so the manager starts clean.
+Restart=no
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

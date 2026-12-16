@@ -1,0 +1,244 @@
+name: fedora-build
+
+# Host-runner builds for trusted refs only: pushes to main, version tags, and
+# manual dispatch. Pull requests (fork or in-repo) never run here; they stay
+# on GitHub-hosted runners in ci.yml. The guard job fails fast on any
+# pull_request event, so even a trigger misconfiguration cannot execute an
+# untrusted diff on the host runner.
+on:
+  push:
+    branches: [main]
+    tags: ['v*', 'rust-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  statuses: write
+
+# One run per ref; tag builds never cancel each other.
+concurrency:
+  group: fedora-build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  guard:
+    name: refuse fork pull-request execution
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail on pull_request events and fork heads
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            echo "::error::fedora-build never runs for pull_request events (PRs stay on GitHub-hosted runners)."
+            exit 1
+          fi
+          head="${{ github.event.pull_request.head.repo.full_name }}"
+          if [ -n "$head" ] && [ "$head" != "${{ github.repository }}" ]; then
+            echo "::error::refusing fork head $head on the host runner."
+            exit 1
+          fi
+          echo "guard ok: event=${{ github.event_name }} ref=${{ github.ref }}"
+
+  rust:
+    name: rust gates and static musl stage
+    needs: guard
+    runs-on: [self-hosted, fedora-zg-build]
+    timeout-minutes: 180
+    env:
+      # Fresh cluster directory per job: the suite raises a throwaway
+      # PostgreSQL cluster here and seeds the template from schema per run.
+      # Nothing here ever points at a real database.
+      PARITY_PG_DIR: ${{ runner.temp }}/zenith-parity-pg
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+
+      - name: Confirm tag checkout (tag builds)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          test "$(git describe --tags --exact-match)" = "${GITHUB_REF#refs/tags/}"
+
+      - name: Set up Node (pinned by frontend/.nvmrc)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: frontend/.nvmrc
+
+      - name: Set up Rust (rust-toolchain.toml pins channel, musl target, components)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-16
+        with:
+          components: clippy, rustfmt
+          targets: x86_64-unknown-linux-musl
+
+      - name: Record toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+          node --version
+          npm --version
+          python3 --version
+
+      - name: Install pinned zig and cargo-zigbuild, record versions
+        run: |
+          python3 -m pip install --user "ziglang==0.17.1"
+          export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+          cargo install --locked --version 0.25.0 cargo-zigbuild
+          zig version
+          ls "$HOME/.cargo/bin/cargo-zigbuild"
+
+      # No privilege escalation anywhere in this workflow: the runner user is
+      # unprivileged by design. Build deps (including the PostgreSQL binaries
+      # below) come from the runner box image (deployment/ci-runner); this
+      # step only verifies.
+      - name: Verify preinstalled PostgreSQL binaries for the ephemeral parity cluster
+        run: |
+          initdb --version
+          postgres --version
+
+      - name: Create backend/venv (the parity suite runs under it)
+        run: |
+          python3 -m venv backend/venv
+          backend/venv/bin/python -m pip install --upgrade pip
+          backend/venv/bin/pip install -r backend/requirements.txt
+
+      - name: Rust gates (fmt, clippy, tests)
+        run: (cd backend-rs && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --quiet)
+
+      - name: Full parity suite (ephemeral Postgres, seeded per run)
+        run: (cd parity && ../backend/venv/bin/python3 -m pytest -q)
+
+      - name: Static musl release build with ZENITH_RELEASE baked in
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            stage_tag="${GITHUB_REF#refs/tags/}"
+          else
+            stage_tag="ci-$(git rev-parse --short HEAD)"
+          fi
+          echo "STAGE_TAG=$stage_tag" >> "$GITHUB_ENV"
+          (cd backend-rs && ZENITH_RELEASE="$stage_tag" cargo zigbuild --release --target x86_64-unknown-linux-musl)
+
+      - name: Zero build-warnings gate
+        run: ZENITH_RELEASE="$STAGE_TAG" bash deployment/rust/check-build-warnings.sh
+
+      - name: Stage rust release layout (staged only, never run)
+        run: |
+          stage="dist-host/$STAGE_TAG"
+          mkdir -p "$stage"
+          cp backend-rs/target/x86_64-unknown-linux-musl/release/zenith-server \
+            backend-rs/target/x86_64-unknown-linux-musl/release/zenith-stream "$stage/"
+          cp parity/route_ledger.json deployment/rust/zenithgrid-rs.service deployment/rust/zenithgrid-stream-rs.service \
+            deployment/rust/nginx-zenithgrid-fedora.conf "$stage/"
+          python3 deployment/rust/nginx_rust_map.py parity/route_ledger.json > "$stage/rust-routes.conf"
+          cp deployment/prune-releases.sh deployment/rust/activate-rust-release.sh deployment/rust/bench_routes.py deployment/rust/live_parity.py \
+            deployment/rust/hostauth.py deployment/rust/compare_stream.py "$stage/"
+          ls -la "$stage/"
+
+      - name: Hand off staged rust layout
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: rust-${{ env.STAGE_TAG }}
+          path: dist-host/${{ env.STAGE_TAG }}/
+          if-no-files-found: error
+
+  frontend:
+    name: frontend build and stage
+    needs: guard
+    runs-on: [self-hosted, fedora-zg-build]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node (pinned by frontend/.nvmrc)
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Record toolchain versions
+        run: |
+          node --version
+          npm --version
+
+      - name: Resolve stage name
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "STAGE_TAG=${GITHUB_REF#refs/tags/}" >> "$GITHUB_ENV"
+          else
+            echo "STAGE_TAG=ci-$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          fi
+
+      # Documented install, then the documented off-host build straight into
+      # the per-version directory the activate script expects
+      # (frontend/releases/<tag>), so a later manual rsync keeps its layout.
+      - name: Install frontend dependencies
+        run: npm ci --prefix frontend
+
+      - name: Build frontend into releases/<stage>
+        run: (cd frontend && npm run build -- --outDir "releases/$STAGE_TAG" --emptyOutDir)
+
+      - name: Verify staged release (mirrors the activate gate)
+        run: |
+          test -f "frontend/releases/$STAGE_TAG/index.html"
+          test -d "frontend/releases/$STAGE_TAG/assets"
+
+      - name: Hand off staged frontend release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: frontend-${{ env.STAGE_TAG }}
+          path: frontend/releases/${{ env.STAGE_TAG }}/
+          if-no-files-found: error
+
+      - name: Summarize manual next steps (not run by this workflow)
+        run: |
+          {
+            echo "Staged frontend/$STAGE_TAG is an artifact only."
+            echo "Release it by hand with the tagged frontend procedure in docs/DEPLOYMENT.md"
+            echo "(upload frontend/releases/$STAGE_TAG, then run the activate script on the host)."
+            echo "Nothing above was executed: no activation, no restart, no go-live."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  status:
+    name: fedora-build commit status
+    needs: [guard, rust, frontend]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Post fedora-build status (success means staged, failure names the cause)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, urllib.request
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          failed = sorted(n for n, r in needs.items() if r["result"] not in ("success", "skipped"))
+          if not failed and all(r["result"] == "success" for r in needs.values()):
+              state, description = "success", "staged, ready for manual release"
+          else:
+              state = "failure"
+              description = ("blocked: " + ", ".join(failed))[:140] or "failed"
+          repo = "${{ github.repository }}"
+          sha = "${{ github.sha }}"
+          body = json.dumps({
+              "state": state, "target_url": "", "description": description,
+              "context": "fedora-build",
+          }).encode()
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/statuses/{sha}",
+              data=body, method="POST",
+              headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}",
+                       "Accept": "application/vnd.github+json",
+                       "Content-Type": "application/json"},
+          )
+          with urllib.request.urlopen(req) as resp:
+              print("fedora-build status:", resp.status, description)
+          EOF
