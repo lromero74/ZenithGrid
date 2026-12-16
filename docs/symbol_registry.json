@@ -4473,8 +4473,10 @@
   "backend/app/services/bots/bot_link_service.py": {
     "classes": {},
     "functions": [
+      "_pair_quote",
       "bot_sync_diff",
       "bots_in_sync_map",
+      "canonical_bot_pairs",
       "clone_bot_to_account",
       "compare_bot_config",
       "resolve_bot_sync_targets",

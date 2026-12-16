@@ -629,6 +629,10 @@ class TradingPairMonitor(SessionMakerMixin):
                 normalized_pairs = (current_pairs - delisted_pairs) | new_pairs
                 for product_id in sorted(normalized_pairs - junction_pairs):
                     db.add(BotProduct(bot_id=bot.id, product_id=product_id))
+                # Keep the selected set in step with the junction mirror;
+                # junction-only writes leave stored-but-unselected pairs
+                # that sync then reports as perpetual drift.
+                bot.product_ids = sorted(normalized_pairs)
             else:
                 updated_pairs = list(bot.product_ids or []) + list(new_pairs)
                 # Sort for consistency
