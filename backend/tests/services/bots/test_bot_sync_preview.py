@@ -105,6 +105,77 @@ class TestBotSyncDiffHelper:
             "sibling_account_name": f"Account {sibling.account_id}"}
 
     @pytest.mark.asyncio
+    async def test_stored_junction_superset_with_unchecked_pairs_in_sync(self, db_session):
+        """Stored junction rows beyond the selected set never block sync.
+
+        Regression (MACD, Dec 15 2026): the source bot's junction held 402
+        pairs while its selected product_ids held 386 (16 stored-but-
+        unchecked pairs inside checked categories). Preview compared
+        junction sets while apply propagated the selected set, so the 16
+        showed as perpetual additions and the badge never cleared.
+        """
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_superset@example.com")
+        bot.product_ids = ["ETH-BTC", "SOL-USD"]
+        sibling = await db_session.get(Bot, target_id)
+        sibling.product_ids = ["ETH-BTC", "SOL-USD"]
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        diff = bot_sync_diff(
+            source, sibling,
+            ["ETH-BTC", "SOL-USD", "GRASS-USDC"], ["ETH-BTC", "SOL-USD"],
+        )
+        assert diff["in_sync"] is True
+        assert diff["added_pairs"] == []
+        assert diff["removed_pairs"] == []
+        assert "product_ids" not in {d["field"] for d in diff["field_diffs"]}
+
+    @pytest.mark.asyncio
+    async def test_selected_pair_missing_from_sibling_still_added(self, db_session):
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_selected@example.com")
+        bot.product_ids = ["ETH-BTC", "SOL-USD"]
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"])
+        assert diff["in_sync"] is False
+        assert diff["added_pairs"] == ["SOL-USD"]
+        assert diff["removed_pairs"] == []
+
+    @pytest.mark.asyncio
+    async def test_rebalancer_managed_budget_drift_in_sync(self, db_session):
+        """budget_percentage is the rebalancer's live output, not config.
+
+        With the rebalancer enabled on the source, the synced anchor is
+        bot_rebalancer_target_pct; the live budget is recomputed per
+        account group and must not re-flag drift after every push.
+        """
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_budget@example.com")
+        sibling = await db_session.get(Bot, target_id)
+        bot.bot_rebalancer_enabled = True
+        bot.bot_rebalancer_target_pct = 12.5
+        bot.budget_percentage = 59.47
+        sibling.bot_rebalancer_enabled = True
+        sibling.bot_rebalancer_target_pct = 12.5
+        sibling.budget_percentage = 69.93
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"])
+        assert diff["in_sync"] is True
+        sync_map = await bots_in_sync_map(db_session, [source])
+        assert sync_map[source.id] is True
+
+        # Rebalancer off on the source: budget is plain config again.
+        bot.bot_rebalancer_enabled = False
+        sibling.bot_rebalancer_enabled = False
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"])
+        assert diff["in_sync"] is False
+        assert "budget_percentage" in {d["field"] for d in diff["field_diffs"]}
+
+    @pytest.mark.asyncio
     async def test_items_scope_rejected(self, db_session):
         _, bot, target_id = await _linked_pair(db_session, "bdiff_items@example.com")
         source = await db_session.get(Bot, bot.id)
