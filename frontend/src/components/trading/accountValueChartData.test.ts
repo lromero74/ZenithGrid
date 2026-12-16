@@ -70,7 +70,11 @@ describe('buildAccountValueSeries', () => {
   })
 })
 
-import { buildActivityMarkers, type ActivityMarkerInput } from './accountValueChartData'
+import {
+  buildActivityMarkers,
+  markerLabelHalfWidthDays,
+  type ActivityMarkerInput,
+} from './accountValueChartData'
 
 describe('buildActivityMarkers', () => {
   const item = (over: Partial<ActivityMarkerInput> & { date: string }): ActivityMarkerInput => ({
@@ -139,5 +143,92 @@ describe('buildActivityMarkers', () => {
       all,
     )
     expect(btcMarkers[0].text).toBe('Win: +0.1 BTC')
+  })
+
+  // Dense-cluster fixture mirroring the live All-range chart: wins on
+  // consecutive days across a ~6-month span. Under the builder's spacing
+  // model (label half-width from text length), no two rendered labels on
+  // the same side may share overlapping x-ranges, and clustered wins must
+  // aggregate into a combined label instead of a row of colliding texts.
+  const day = (base: string, offset: number): string => {
+    const d = new Date(`${base}T00:00:00Z`)
+    d.setUTCDate(d.getUTCDate() + offset)
+    return d.toISOString().slice(0, 10)
+  }
+
+  function labeledRanges(
+    markers: { time: string; position: string; text: string }[],
+    spanDays: number,
+  ): { position: string; left: number; right: number; text: string }[] {
+    return markers
+      .filter(m => m.text.length > 0)
+      .map(m => {
+        const center = new Date(`${m.time}T00:00:00Z`).getTime() / 86_400_000
+        const half = markerLabelHalfWidthDays(m.text, spanDays)
+        return { position: m.position, left: center - half, right: center + half, text: m.text }
+      })
+  }
+
+  function expectNoLabelOverlap(
+    markers: { time: string; position: string; text: string }[],
+    spanDays: number,
+  ) {
+    const ranges = labeledRanges(markers, spanDays)
+    for (let i = 0; i < ranges.length; i++) {
+      for (let j = i + 1; j < ranges.length; j++) {
+        if (ranges[i].position !== ranges[j].position) continue
+        const overlap = ranges[i].left < ranges[j].right && ranges[j].left < ranges[i].right
+        expect(overlap, `labels "${ranges[i].text}" and "${ranges[j].text}" overlap`).toBe(false)
+      }
+    }
+    return ranges
+  }
+
+  it('dense consecutive-day wins never produce overlapping labels', () => {
+    const items: ActivityMarkerInput[] = []
+    // Span anchors so the visible span is ~180 days.
+    items.push(item({ date: '2026-06-01', amount: 10 }))
+    for (let i = 0; i < 30; i++) {
+      items.push(item({ date: day('2026-11-01', i), amount: 100, count: 2 }))
+    }
+    items.push(item({ date: '2026-12-15', amount: 10 }))
+    const { usdMarkers } = buildActivityMarkers(items, all)
+    // Every event keeps its arrow.
+    expect(usdMarkers).toHaveLength(items.length)
+    const spanDays =
+      (new Date('2026-12-15T00:00:00Z').getTime() - new Date('2026-06-01T00:00:00Z').getTime()) / 86_400_000
+    const ranges = expectNoLabelOverlap(usdMarkers, spanDays)
+    // The dense stretch aggregates: some label reports the combined wins.
+    expect(ranges.some(r => /\d+ Wins/.test(r.text))).toBe(true)
+  })
+
+  it('a deposit inside a dense win cluster stays visible in the cluster label', () => {
+    const items: ActivityMarkerInput[] = [item({ date: '2026-06-01', amount: 10 })]
+    for (let i = 0; i < 14; i++) {
+      items.push(item({ date: day('2026-11-01', i), amount: 50 }))
+    }
+    items.push(item({ date: '2026-11-07', category: 'deposit', amount: 2000 }))
+    items.push(item({ date: '2026-12-15', amount: 10 }))
+    const { usdMarkers } = buildActivityMarkers(items, all)
+    expect(usdMarkers).toHaveLength(items.length)
+    const labeled = usdMarkers.filter(m => m.text.length > 0)
+    expect(labeled.some(m => m.text.includes('Deposit'))).toBe(true)
+    const spanDays =
+      (new Date('2026-12-15T00:00:00Z').getTime() - new Date('2026-06-01T00:00:00Z').getTime()) / 86_400_000
+    expectNoLabelOverlap(usdMarkers, spanDays)
+  })
+
+  it('a spaced deposit renders its own labeled marker', () => {
+    const { usdMarkers } = buildActivityMarkers(
+      [
+        item({ date: '2026-06-01', amount: 10 }),
+        item({ date: '2026-09-01', category: 'deposit', amount: 5000 }),
+        item({ date: '2026-12-01', amount: 10 }),
+      ],
+      all,
+    )
+    const deposit = usdMarkers.find(m => m.time === '2026-09-01')
+    expect(deposit?.text).toContain('Deposit: $5,000')
+    expect(deposit?.color).toBe('#3b82f6')
   })
 })

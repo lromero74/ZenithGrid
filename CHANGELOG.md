@@ -7,10 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-
-
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
+
+## [v5.0.7] - 2026-12-16
+
+### Fixed
+- The header version text (for example "v5.0.7 · UI v5.0.7") now always stays fully readable: the tagline shortens first when space is tight, long account names shorten on the account selector instead of squeezing the title area, and Sign Out shows its text label on wide screens. Account value chart labels in dense stretches now combine into one readable summary (for example "20 Wins: +$2,000 · Deposit: $5,000") instead of overlapping, and deposits inside a busy stretch stay visible in that summary.
 
 ## [v5.0.6] - 2026-12-16
 

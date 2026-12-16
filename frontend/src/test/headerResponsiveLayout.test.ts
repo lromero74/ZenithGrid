@@ -16,16 +16,28 @@ import { readFileSync } from 'node:fs';
  * natural width exceeds laptop viewports; the title was the only flexible
  * item and absorbed all the shrink.
  *
- * The fix keeps the full desktop row but stops the squeeze: secondary blocks
- * (season pill, BTC/ETH prices, decorative icon) only appear at 2xl — the
- * same breakpoint where nav labels appear — the title truncates instead of
- * wrapping, and the account block never shrinks. jsdom has no layout engine,
- * so this scans the source for that responsive contract, matching the
+ * The first fix stopped the squeeze (secondary blocks at 2xl, title
+ * truncates, account block never shrinks) but over-truncated the
+ * tagline/version line: the version button sat at the end of a truncating
+ * paragraph, so the version string was the first thing cut, and the account
+ * switcher's uncapped label width squeezed the brand block even at 1920px
+ * (the Tailwind container caps content at 1536px there).
+ *
+ * The contract now: the tagline truncates first, the version string never
+ * truncates (own nowrap, shrink-0 element), the account-switcher trigger
+ * label is width-capped so long account names ellipsize on the selector
+ * instead of squeezing the brand, and Sign Out carries an accessible name
+ * plus a visible text label at 2xl. jsdom has no layout engine, so this
+ * scans the source for that responsive contract, matching the
  * mobileResponsiveGrids guard pattern.
  */
 
-const appPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'App.tsx');
-const source = readFileSync(appPath, 'utf8');
+const testDir = dirname(fileURLToPath(import.meta.url));
+const source = readFileSync(join(testDir, '..', 'App.tsx'), 'utf8');
+const switcherSource = readFileSync(
+  join(testDir, '..', 'components', 'account', 'AccountSwitcher.tsx'),
+  'utf8',
+);
 
 function desktopHeaderBlock(): string {
   const start = source.indexOf('Desktop layout');
@@ -48,15 +60,75 @@ describe('header responsive layout', () => {
     expect(block).toContain('title="Sign Out"');
   });
 
-  it('truncates the title block instead of wrapping it', () => {
+  it('truncates the title instead of wrapping it', () => {
     const titleLine = block.split('\n').find((line) => line.includes('<h1'));
     expect(titleLine).toContain('truncate');
-    const taglineLine = block
-      .split('\n')
-      .find((line) => line.includes('text-sm text-slate-400'));
-    expect(taglineLine).toContain('truncate');
     const truckLine = block.split('\n').find((line) => line.includes('<Truck'));
     expect(truckLine).toContain('shrink-0');
+  });
+
+  it('never truncates the version string; the tagline truncates first', () => {
+    // The tagline lives in its own truncating span inside a flex row, so it
+    // absorbs the shrink.
+    const taglineSpan = block
+      .split('\n')
+      .find((line) => line.includes('{brand.tagline}'));
+    expect(taglineSpan).toBeDefined();
+    expect(taglineSpan).toContain('truncate');
+    expect(taglineSpan).toContain('min-w-0');
+    // The version button (appVersion + FrontendBuildLabel) must not shrink
+    // or wrap: its full "vX.Y.Z · UI vX.Y.Z (sha)" text stays legible.
+    const versionButton = block
+      .split('\n')
+      .find((line) => line.includes('title="Click to view changelog"'));
+    expect(versionButton).toBeDefined();
+    const versionButtonClass = block
+      .slice(0, block.indexOf('title="Click to view changelog"'))
+      .split('\n')
+      .filter((line) => line.includes('className='))
+      .pop();
+    expect(versionButtonClass).toContain('whitespace-nowrap');
+    expect(versionButtonClass).toContain('shrink-0');
+    // The tagline paragraph itself no longer truncates as a whole (that cut
+    // the version text off the end).
+    const taglinePara = block
+      .split('\n')
+      .find((line) => line.includes('text-sm text-slate-400'));
+    expect(taglinePara).toContain('flex');
+    expect(taglinePara).not.toContain('truncate');
+    // The brand block must not carry min-w-0: its automatic minimum size
+    // (logo + nowrap version width) is the floor that keeps the version
+    // string whole instead of letting it paint-overflow the squeezed row.
+    const brandLine = block
+      .split('\n')
+      .find((line) => line.includes('flex items-center space-x-3'));
+    expect(brandLine).toBeDefined();
+    expect(brandLine).not.toContain('min-w-0');
+  });
+
+  it('caps the account-switcher label width so it cannot squeeze the brand', () => {
+    const triggerButton = switcherSource
+      .split('\n')
+      .find((line) => line.includes('h-[38px]'));
+    expect(triggerButton).toBeDefined();
+    expect(triggerButton).toMatch(/max-w-\[/);
+    // The selected account name keeps its own truncating span.
+    const nameSpanClass = switcherSource
+      .slice(0, switcherSource.indexOf("selectedAccount?.name || 'Select Account'"))
+      .split('\n')
+      .filter((line) => line.includes('className='))
+      .pop();
+    expect(nameSpanClass).toContain('truncate');
+  });
+
+  it('gives Sign Out an accessible name and a visible label at wide widths', () => {
+    expect(block).toContain('aria-label="Sign Out"');
+    const signOutText = block
+      .split('\n')
+      .find((line) => line.includes('>Sign Out</span>'));
+    expect(signOutText).toBeDefined();
+    expect(signOutText).toContain('hidden');
+    expect(signOutText).toContain('2xl:inline');
   });
 
   it('shows secondary header blocks only at 2xl, with the nav labels', () => {
