@@ -330,7 +330,7 @@ def test_transfers_create_unix_timestamp(pair):
 
 
 @pytest.mark.covers(TR_CREATE)
-@pytest.mark.parametrize("user", [OTHER, ADMIN])
+@pytest.mark.parametrize("user", [OTHER, ADMIN], ids=["other", "admin"])
 def test_transfers_create_not_owned(pair, user):
     """A stranger (ADMIN, a superuser) gets the 404: the account must be OWNED.
 
@@ -474,7 +474,7 @@ def test_paper_deposit_ok(pair):
 
 
 @pytest.mark.covers(PAPER_DEP)
-@pytest.mark.parametrize("user", [USER, OTHER])
+@pytest.mark.parametrize("user", [USER, OTHER], ids=["user", "other"])
 def test_paper_deposit_forbidden(pair, user):
     pair.call("POST", "/api/paper-trading/deposit", token=user,
               params={"currency": "USD", "amount": 10}).assert_same()
@@ -555,7 +555,7 @@ def test_propguard_status_not_prop(pair):
 
 
 @pytest.mark.covers(PG_STATUS)
-@pytest.mark.parametrize("user", [USER, OTHER])
+@pytest.mark.parametrize("user", [USER, OTHER], ids=["user", "other"])
 def test_propguard_status_not_owner(pair, user):
     """Membership grants do not pass: owner-only lookup."""
     pair.call("GET", f"/api/propguard/{seed.PROP_ACCOUNT}/status",

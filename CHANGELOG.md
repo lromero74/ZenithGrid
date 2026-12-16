@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
+## [v5.0.14] - 2026-12-16
+
+### Fixed
+- The full parity test suite can run in parallel again. A few parity tests built their test names from freshly minted login tokens (and one from the current time), so each parallel test worker collected different test names and the run stopped before any test executed. Those tests now carry stable names; the requests and assertions are unchanged. Each parallel worker also gets its own throwaway database cluster and database names, so workers no longer rebuild or reset each other's databases mid-run. This restores the full-mode CI parity gate, which runs the suite in parallel.
+
 ## [v5.0.13] - 2026-12-16
 
 ### Fixed

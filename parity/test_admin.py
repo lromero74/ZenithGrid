@@ -173,7 +173,7 @@ def test_list_groups(pair):
 
 
 @pytest.mark.covers(GROUPS)
-@pytest.mark.parametrize("token", [None, USER, OTHER])
+@pytest.mark.parametrize("token", [None, USER, OTHER], ids=["no-token", "user", "other"])
 def test_list_groups_auth(pair, token):
     # user 2 holds only admin:users here — 403 like the permissionless viewer.
     pair.call("GET", "/api/admin/groups", token=token).assert_same()
@@ -319,7 +319,7 @@ def test_list_roles(pair):
 
 
 @pytest.mark.covers(ROLES)
-@pytest.mark.parametrize("token", [None, USER, OTHER])
+@pytest.mark.parametrize("token", [None, USER, OTHER], ids=["no-token", "user", "other"])
 def test_list_roles_auth(pair, token):
     pair.call("GET", "/api/admin/roles", token=token).assert_same()
 
@@ -411,7 +411,7 @@ def test_list_permissions(pair):
 
 
 @pytest.mark.covers(PERMS)
-@pytest.mark.parametrize("token", [None, USER, OTHER])
+@pytest.mark.parametrize("token", [None, USER, OTHER], ids=["no-token", "user", "other"])
 def test_list_permissions_auth(pair, token):
     pair.call("GET", "/api/admin/permissions", token=token).assert_same()
 
@@ -511,7 +511,7 @@ def test_get_bans(pair):
 
 
 @pytest.mark.covers(BANS)
-@pytest.mark.parametrize("token", [None, OTHER])
+@pytest.mark.parametrize("token", [None, OTHER], ids=["no-token", "other"])
 def test_get_bans_auth(pair, token):
     pair.call("GET", "/api/admin/bans", token=token,
               ignore={"last_updated"}).assert_same()
