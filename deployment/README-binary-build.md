@@ -207,7 +207,14 @@ with `dry_run=true` proves the matrix without cutting a release.
 The Windows build runs one C compiler job at a time to limit peak memory.
 The verifier starts the executable directly and checks local HTTP responses
 within one deadline. It reports startup failures and stops only the process
-it started. The workflow keeps the runner's protection settings unchanged.
+it started. Fresh Nuitka onefile executables are routinely terminated by
+Windows Defender real-time protection a second or two after launch, which
+looks exactly like a crashed verify step, so the workflow excludes the
+workspace from Defender on Windows runners (they run as admin) via
+`Add-MpPreference -ExclusionPath`. End-user machines have no such exclusion:
+the first launch of an unsigned build will trigger SmartScreen and possibly
+a Defender quarantine prompt, so publish the right-click, Run anyway / allow
+flow alongside any release.
 
 ## Verifying end-to-end
 
