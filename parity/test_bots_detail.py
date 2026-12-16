@@ -147,7 +147,12 @@ def linked_bots(pair, monkeypatch, request):
             pair.run_db,
         )
         if drift == "products":
+            # Drift the sibling's SELECTED pair set (product_ids is the
+            # authoritative set since v5.0.9; junction rows alone no longer
+            # count as drift), keeping its junction rows in step.
             pgcluster.psql(
+                f"UPDATE trading.bots SET product_ids = '[\"ETH-USD\", \"SOL-USD\"]' "
+                f"WHERE id = {sibling_id}; "
                 f"UPDATE trading.bot_products SET product_id = 'SOL-USD' "
                 f"WHERE bot_id = {sibling_id} AND product_id = 'BTC-USD'",
                 pair.run_db,
