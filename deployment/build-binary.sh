@@ -82,8 +82,16 @@ MINGW*|MSYS*|CYGWIN*|Windows_NT*)
     # each other (box exhaustion -- C1002 persisted at the /Zm2000 maximum
     # with only 2 jobs, and --low-memory didn't move it). Serialize C
     # compilation there: one giant TU at a time gets the whole box. Slow
-    # (~4h) but the only lever left short of toolchain surgery. Other OSes
-    # compile fine in parallel (macOS is already green), so leave them alone.
+    # (~4h) but the only lever left short of toolchain surgery. macOS
+    # compiles fine in parallel (already green), so leave it alone.
+    NUITKA_EXTRA_ARGS="--jobs=1 --low-memory"
+    ;;
+Linux*)
+    # Linux runners exhaust the same way under parallel C compilation:
+    # run 49719152948 lost the ubuntu-latest runner mid-build ("The hosted
+    # runner lost communication with the server", step cancelled at
+    # 58m33s) while the serialized Windows leg and parallel macOS leg
+    # survived. Serialize here too: one giant TU at a time.
     NUITKA_EXTRA_ARGS="--jobs=1 --low-memory"
     ;;
 esac
