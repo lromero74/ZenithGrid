@@ -1,5 +1,7 @@
 //! Git-derived version, mirroring system_router.get_git_version_cached():
-//! `git describe --tags --always` in the repo root, cached for 30 seconds,
+//! `git describe --tags --always` scoped to vX.Y.Z release tags
+//! (--match/--exclude, so rust-* and frontend rc tags sharing a commit
+//! never become the app version) in the repo root, cached for 30 seconds,
 //! "dev" when git is unavailable.
 
 use std::collections::HashMap;
@@ -40,7 +42,15 @@ impl GitVersion {
 
     fn describe(&self) -> String {
         let out = std::process::Command::new("git")
-            .args(["describe", "--tags", "--always"])
+            .args([
+                "describe",
+                "--tags",
+                "--always",
+                "--match",
+                "v[0-9]*.[0-9]*.[0-9]*",
+                "--exclude",
+                "*-*",
+            ])
             .current_dir(&self.repo_root)
             .output();
         match out {
@@ -193,6 +203,66 @@ mod tests {
         // banner must still fire for real backend releases.
         let v = GitVersion::new(workspace_root());
         assert!(v.backend_diff_nonempty("v3.62.0", "v3.62.1"));
+    }
+
+    fn temp_repo(tags: &[&str], extra_commits: usize) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .args(args)
+                .current_dir(dir.path())
+                .output()
+                .expect("git runs");
+            assert!(
+                out.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "t@t"]);
+        git(&["config", "user.name", "t"]);
+        std::fs::write(dir.path().join("f.txt"), "x").expect("write");
+        git(&["add", "."]);
+        git(&["commit", "-qm", "c1"]);
+        for tag in tags {
+            git(&["tag", tag]);
+        }
+        for i in 0..extra_commits {
+            std::fs::write(dir.path().join(format!("f{i}.txt")), "y").expect("write");
+            git(&["add", "."]);
+            git(&["commit", "-qm", "later"]);
+        }
+        dir
+    }
+
+    #[test]
+    fn multi_tag_commit_reports_release_tag() {
+        let dir = temp_repo(&["v5.0.1", "rust-0.9.86", "frontend-v5.0.0-rc.7"], 0);
+        let v = GitVersion::new(dir.path().to_path_buf());
+        assert_eq!(v.get(), "v5.0.1");
+    }
+
+    #[test]
+    fn post_tag_commit_reports_release_distance() {
+        let dir = temp_repo(&["v5.0.1", "rust-0.9.86"], 1);
+        let v = GitVersion::new(dir.path().to_path_buf());
+        assert!(v.get().starts_with("v5.0.1-1-g"), "got {}", v.get());
+    }
+
+    #[test]
+    fn rust_only_repo_falls_back_to_sha() {
+        let dir = temp_repo(&["rust-0.9.86"], 0);
+        let v = GitVersion::new(dir.path().to_path_buf());
+        let got = v.get();
+        let sha = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(dir.path())
+            .output()
+            .expect("git runs");
+        let sha = String::from_utf8_lossy(&sha.stdout).trim().to_string();
+        assert!(sha.starts_with(&got) && got.len() >= 7, "got {got} for {sha}");
+        assert!(!got.starts_with("rust-"));
     }
 
     #[test]

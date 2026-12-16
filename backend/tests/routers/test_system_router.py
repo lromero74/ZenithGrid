@@ -66,6 +66,77 @@ class TestGetGitVersion:
         assert v1 == v2
 
 
+def _describe_repo(tmp_path, tags, extra_commits=0):
+    """A throwaway git repo whose HEAD carries `tags`, plus later commits."""
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    (tmp_path / "f.txt").write_text("x")
+    git("add", ".")
+    git("commit", "-qm", "c1")
+    for tag in tags:
+        git("tag", tag)
+    for i in range(extra_commits):
+        (tmp_path / f"f{i}.txt").write_text("y")
+        git("add", ".")
+        git("commit", "-qm", f"c{i + 2}")
+    return tmp_path
+
+
+class TestGitDescribeHardening:
+    """get_git_version must report the vX.Y.Z release tag even when Rust and
+    frontend tags share the commit (git describe otherwise picks one of
+    those, and the app reports a non-release version)."""
+
+    def _version_in(self, monkeypatch, repo):
+        import app.routers.system_router as sr
+
+        monkeypatch.setattr(sr, "get_repo_root", lambda: repo)
+        return sr.get_git_version()
+
+    def test_multi_tag_commit_reports_release_tag(self, monkeypatch, tmp_path):
+        repo = _describe_repo(tmp_path, ["v5.0.1", "rust-0.9.86", "frontend-v5.0.0-rc.7"])
+        assert self._version_in(monkeypatch, repo) == "v5.0.1"
+
+    def test_post_tag_commit_reports_release_distance(self, monkeypatch, tmp_path):
+        repo = _describe_repo(tmp_path, ["v5.0.1", "rust-0.9.86"], extra_commits=1)
+        version = self._version_in(monkeypatch, repo)
+        assert version.startswith("v5.0.1-1-g")
+
+    def test_rust_only_repo_falls_back_to_sha(self, monkeypatch, tmp_path):
+        import subprocess
+
+        repo = _describe_repo(tmp_path, ["rust-0.9.86"])
+        version = self._version_in(monkeypatch, repo)
+        sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        assert sha.startswith(version) and len(version) >= 7
+        assert not version.startswith("rust-")
+
+    def test_describe_argv_is_hardened(self, monkeypatch):
+        import subprocess
+
+        import app.routers.system_router as sr
+
+        seen = []
+
+        def run(args, *a, **k):
+            seen.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "v5.0.1\n", "")
+
+        monkeypatch.setattr(sr.subprocess, "run", run)
+        assert sr.get_git_version() == "v5.0.1"
+        assert seen[0][:4] == ["git", "describe", "--tags", "--always"]
+        assert "--match" in seen[0] and "v[0-9]*.[0-9]*.[0-9]*" in seen[0]
+        assert "--exclude" in seen[0] and "*-*" in seen[0]
+
+
 class TestGetSortedTags:
     """Tests for get_sorted_tags()"""
 

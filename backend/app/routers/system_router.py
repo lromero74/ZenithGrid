@@ -92,7 +92,11 @@ def get_git_version() -> str:
     """
     try:
         result = subprocess.run(
-            ["git", "describe", "--tags", "--always"],
+            # Scope to vX.Y.Z release tags: a commit can also carry rust-*
+            # and frontend-*-rc.* tags, and plain describe may report one
+            # of those as the app version.
+            ["git", "describe", "--tags", "--always",
+             "--match", "v[0-9]*.[0-9]*.[0-9]*", "--exclude", "*-*"],
             capture_output=True,
             text=True,
             cwd=str(get_repo_root()),

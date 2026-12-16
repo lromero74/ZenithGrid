@@ -55,7 +55,7 @@ echo "Building frontend..."
 (cd "$REPO_ROOT/frontend" && npm ci && npm run build)
 
 echo "Writing VERSION file (baked-in version string for the frozen binary)..."
-git -C "$REPO_ROOT" describe --tags --always > "$REPO_ROOT/VERSION"
+git -C "$REPO_ROOT" describe --tags --always --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' > "$REPO_ROOT/VERSION"
 
 echo "Compiling with Nuitka (this takes a while -- large dependency set)..."
 # --disable-ccache (below): CI runners are ephemeral, so ccache/clcache is
