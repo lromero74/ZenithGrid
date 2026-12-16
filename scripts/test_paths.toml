@@ -112,7 +112,7 @@ suites = { backend = ["tests/test_installer_engine.py", "tests/test_gui_setup.py
 
 [[rule]]
 globs = ["docs/**", "*.md", ".claude/**", ".github/**", "frontend/public/**", "frontend/releases/**",
-         ".gitignore", "LICENSE*"]
+         ".gitignore", "LICENSE*", ".gitleaks.toml"]
 suites = {}
 
 # Aggregate tests: assertions over the WHOLE tree (or a scanned subset of it)
