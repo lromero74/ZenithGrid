@@ -72,6 +72,11 @@ def test_valid_file_passes():
     assert problems == [] and code == 0
 
 
+def test_v5_line_passes():
+    problems, code = check(VALID.replace("Line: v4", "Line: v5"))
+    assert problems == [] and code == 0
+
+
 HEADER_KEYS = [
     "Task", "Owner", "Created", "Updated", "Branch",
     "Line", "Base", "Requested-by", "Reviewers", "Status",
@@ -131,7 +136,7 @@ def test_placeholders_fail(bad, line):
     assert code != 0
 
 
-@pytest.mark.parametrize("bad", ["Line: v5", "Status: DONE", "Status: active"])
+@pytest.mark.parametrize("bad", ["Line: v6", "Status: DONE", "Status: active"])
 def test_wrong_enum_fails(bad):
     key = bad.split(":")[0]
     text = "\n".join(

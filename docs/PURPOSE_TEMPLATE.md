@@ -8,8 +8,8 @@ Rules (enforced by `python3 scripts/check_purpose.py [PURPOSE.md]`):
 - Header: exactly these 10 keys, `Key: value`, none blank. No `<...>` / `TODO` /
   `TBD` / `...` placeholders anywhere.
 - `Task` matches `^[A-Za-z][A-Za-z0-9_.-]*$`. `Created`/`Updated` are UTC ISO-8601
-  minute precision (`2026-11-01T04:57Z`). `Line` is `v3` (release/v3.x) | `v4`
-  (main) | `tooling`. `Status` is `ACTIVE` | `AWAITING-REVIEW` |
+  minute precision (`2026-11-01T04:57Z`). `Line` is `v5` (main, current) | `v3` (release/v3.x, retired) | `v4`
+  (main, superseded) | `tooling`. `Status` is `ACTIVE` | `AWAITING-REVIEW` |
   `CHANGES-REQUESTED` | `MERGED-PENDING-CLEANUP` | `ABANDONED`. `Base` has `@`
   and a 40-hex sha (7+ hex accepted for tooling).
 - Sections: exactly these 8 `##` headings, in this order, each with at least 20
@@ -26,8 +26,8 @@ Owner: <seat-id>
 Created: 2026-11-01T04:57Z
 Updated: 2026-11-01T05:30Z
 Branch: fix/example
-Line: v3
-Base: origin/release/v3.x @ 378924ea8c0e0000000000000000000000000000
+Line: v5
+Base: origin/main @ 378924ea8c0e0000000000000000000000000000
 Requested-by: Louis, room event #0000
 Reviewers: claude, muse-code
 Status: ACTIVE
