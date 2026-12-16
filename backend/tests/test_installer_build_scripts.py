@@ -29,3 +29,12 @@ def test_binary_build_readme_documents_defender_and_smartscreen():
     readme = (ROOT / "deployment" / "README-binary-build.md").read_text()
     assert "Defender" in readme
     assert "SmartScreen" in readme
+
+
+def test_linux_app_build_serializes_nuitka_compile():
+    source = (ROOT / "deployment" / "build-binary.sh").read_text()
+    nuitka_block = source.split('NUITKA_EXTRA_ARGS=""', 1)[1]
+    case_tail = nuitka_block.split('case "$(uname -s)" in', 1)[1]
+    case_block = case_tail.split("esac", 1)[0]
+    linux_arm = case_block.split("Linux*)", 1)[1].split(";;", 1)[0]
+    assert 'NUITKA_EXTRA_ARGS="--jobs=1 --low-memory"' in linux_arm
