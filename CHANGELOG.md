@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The Rust performance history (`docs/RUST_PERF.md`) regenerates again. Routes whose Python baseline errored on every request during a benchmark now show `n/a` for the Python numbers instead of crashing the report, and the rust-0.9.90 benchmark (135 routes) is recorded.
+
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
