@@ -10,6 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
+## [v5.0.8] - 2026-12-16
+
+### Fixed
+- The Linux installer build in CI no longer loses its build machine partway through compiling the app. The app compile now runs one file at a time on Linux, the same protection Windows already had, so the build finishes instead of being cut off when the machine runs out of memory.
+
 ## [v5.0.7] - 2026-12-16
 
 ### Fixed
