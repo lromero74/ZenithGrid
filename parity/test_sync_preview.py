@@ -100,11 +100,13 @@ def test_bot_preview_owner(pair, sync_bots, params):
 @pytest.mark.covers(BOT_PATH)
 def test_bot_preview_stored_junction_superset_and_budget_drift_in_sync(pair, sync_bots):
     """Stored-but-unselected junction rows and rebalancer-managed budget
-    drift are not config drift (v5.0.7): the selected pair set and the
+    drift are not config drift (v5.0.9): the selected pair set and the
     rebalancer anchor decide sync state."""
     pgcluster.psql(
         "UPDATE trading.bots SET bot_rebalancer_enabled = TRUE, "
-        "bot_rebalancer_target_pct = 12.5, budget_percentage = 59.47 "
+        "bot_rebalancer_target_pct = 12.5, budget_percentage = 59.47, "
+        "description = 'src', strategy_config = '{\"a\": 1, \"b\": [1.5, 2]}', "
+        "chain_id = NULL, wallet_address = NULL "
         f"WHERE id = {seed.USER_BOT}; "
         "UPDATE trading.bots SET bot_rebalancer_enabled = TRUE, "
         "bot_rebalancer_target_pct = 12.5, budget_percentage = 69.93, "
