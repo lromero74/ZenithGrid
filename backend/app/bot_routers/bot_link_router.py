@@ -211,7 +211,8 @@ async def bot_sync_preview(
             )
     prod_res = await db.execute(
         select(BotProduct.bot_id, BotProduct.product_id).where(
-            BotProduct.bot_id.in_([source_bot.id] + [s.id for s in siblings])
+            BotProduct.bot_id.in_([source_bot.id] + [s.id for s in siblings]),
+            BotProduct.deselected.is_(False),
         )
     )
     products_by_bot: Dict[int, List[str]] = {}

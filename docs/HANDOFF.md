@@ -1,5 +1,30 @@
 # v5 worktree handoff
 
+## Update 2026-12-16 (sync agreement + deselection memory, v5.0.13 prep)
+
+v5.0.10 deployed live Dec 16 ~05:50 PT (both roles v5.0.10; warmup
+draining, one 429 in the final sample). Post-deploy verification found
+three sync defects. Root causes: (1) preview/badge disagreement was the
+stale Rust binary (rust-web predates the v5.0.9 Rust sync routes;
+ship-rust aborted on a cargo fmt gate) — badge is Python-routed
+(ledger-pinned), preview/apply are Rust-routed, so preview compared
+junction sets while the badge used the canonical selected set; closes
+via the rust ship plus parity tests. (2) Badge flap: auto-calculated
+order sizes (base_order_size/safety_order_size/base_order_type, written
+per account by the budget calculator) were compared as raw config;
+comparison now normalizes derived sizing keys when
+auto_calculate_order_sizes is on, in Python and Rust. (3) Pair
+re-promotion: the pair monitor treated every available-but-unselected
+pair as new; bot_products now carries a deselected flag (migration
+119) — sync heals and bot edits mark rows deselected instead of
+deleting them, and auto-add skips deselected pairs. Deploy
+prerequisites for this batch: migration 119 (idempotent add-column;
+run off-prod update path per DEPLOYMENT.md, or it rides the normal
+migrate step), ship-rust for the Rust tag, no frontend build
+(frontend_release unchanged). Re-verify: push re-preview immediately
+clean, badges stable across 2+ rebalancer passes, deselected pairs
+stay unchecked after monitor passes, preview==badge both directions.
+
 ## Update 2026-12-16 (Rust ship unblocked, v5.0.12 + rust-0.9.89)
 
 v5.0.10 deployed (both roles) but ship-rust aborted at `cargo fmt --check`

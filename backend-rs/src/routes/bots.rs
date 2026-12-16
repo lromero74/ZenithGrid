@@ -301,7 +301,8 @@ async fn writable_bot(state: &AppState, user_id: i32, bot_id: i64) -> ApiResult<
 /// Junction-table pairs for a bot (may be empty).
 async fn bot_junction_pairs(state: &AppState, bot_id: i32) -> ApiResult<Vec<String>> {
     let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT product_id FROM trading.bot_products WHERE bot_id = $1 ORDER BY product_id",
+        "SELECT product_id FROM trading.bot_products \
+         WHERE bot_id = $1 AND NOT deselected ORDER BY product_id",
     )
     .bind(bot_id)
     .fetch_all(&state.db)
@@ -2031,20 +2032,32 @@ async fn update_bot(
     .execute(&state.db)
     .await?;
     if let Some(j) = junction_v {
-        sqlx::query("DELETE FROM trading.bot_products WHERE bot_id = $1")
+        // Selected pairs flip deselected off; unselected rows stay as
+        // deselection memory (deleting them lets the pair monitor
+        // resurrect the pairs as "new" listings).
+        let selected: Vec<&str> = j
+            .iter()
+            .map(String::as_str)
+            .filter(|p| !p.is_empty())
+            .collect();
+        sqlx::query(
+            "UPDATE trading.bot_products SET deselected = NOT (product_id = ANY($2)) \
+             WHERE bot_id = $1",
+        )
+        .bind(bot.id)
+        .bind(&selected)
+        .execute(&state.db)
+        .await?;
+        for pid in &selected {
+            sqlx::query(
+                "INSERT INTO trading.bot_products (bot_id, product_id, created_at) VALUES ($1, $2, $3) \
+                 ON CONFLICT (bot_id, product_id) DO NOTHING",
+            )
             .bind(bot.id)
+            .bind(pid)
+            .bind(now)
             .execute(&state.db)
             .await?;
-        for pid in &j {
-            if pid.is_empty() {
-                continue;
-            }
-            sqlx::query("INSERT INTO trading.bot_products (bot_id, product_id, created_at) VALUES ($1, $2, $3)")
-                .bind(bot.id)
-                .bind(pid)
-                .bind(now)
-                .execute(&state.db)
-                .await?;
         }
     }
 

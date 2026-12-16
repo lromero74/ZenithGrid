@@ -581,7 +581,8 @@ class TradingPairMonitor(SessionMakerMixin):
         """Remove delisted pairs / auto-add new pairs for a multi-pair bot."""
         junction_products = list(getattr(bot, "products", []) or [])
         junction_pairs = {
-            bp.product_id for bp in junction_products if bp.product_id
+            bp.product_id for bp in junction_products
+            if bp.product_id and not getattr(bp, "deselected", False)
         }
         json_pairs = list(bot.product_ids or [])
         configured_pairs = bot.get_trading_pairs()
@@ -662,7 +663,14 @@ class TradingPairMonitor(SessionMakerMixin):
         if not auto_add_enabled:
             return set()
 
-        candidate_pairs = valid_pairs - current_pairs
+        # Deselected pairs are remembered on their junction rows and
+        # must never be resurrected as "new" listings; only genuinely
+        # new pairs (never selected, never deselected) auto-add.
+        deselected_pairs = {
+            bp.product_id for bp in (getattr(bot, "products", []) or [])
+            if bp.product_id and getattr(bp, "deselected", False)
+        }
+        candidate_pairs = valid_pairs - current_pairs - deselected_pairs
         # Filter stable/pegged pairs (unless bot explicitly allows them)
         skip_stable = (
             bot.strategy_config.get("skip_stable_pairs", True)

@@ -107,11 +107,12 @@ pub(super) async fn sync_bot_to_linked(
     let accounts: Vec<Option<i32>> = targets.iter().map(|bot| bot.account_id).collect();
     ensure_live_ack(&mut tx, &accounts, body.acknowledge).await?;
 
-    let source_junction: Vec<(String,)> =
-        sqlx::query_as("SELECT product_id FROM trading.bot_products WHERE bot_id = $1")
-            .bind(source.id)
-            .fetch_all(&mut *tx)
-            .await?;
+    let source_junction: Vec<(String,)> = sqlx::query_as(
+        "SELECT product_id FROM trading.bot_products WHERE bot_id = $1 AND NOT deselected",
+    )
+    .bind(source.id)
+    .fetch_all(&mut *tx)
+    .await?;
     let pairs = source_pairs(
         &source,
         &source_junction.into_iter().map(|(pair,)| pair).collect(),
@@ -242,8 +243,10 @@ async fn write_bot_config(
     Ok(())
 }
 
-/// The sibling's junction rows become exactly `wanted`: stale pairs are deleted, missing ones
-/// inserted in sorted order, pairs it already has keep their row.
+/// The sibling's selected junction rows become exactly `wanted`: rows
+/// beyond it flip to deselected (the deselection memory that stops the
+/// pair monitor resurrecting them), missing ones are inserted in
+/// sorted order, pairs it already has keep their row.
 async fn reconcile_pairs(
     conn: &mut PgConnection,
     bot_id: i32,
@@ -256,14 +259,15 @@ async fn reconcile_pairs(
             .fetch_all(&mut *conn)
             .await?;
     let existing: BTreeSet<String> = existing.into_iter().map(|(pair,)| pair).collect();
-    let stale: Vec<&str> = existing.difference(wanted).map(String::as_str).collect();
-    if !stale.is_empty() {
-        sqlx::query("DELETE FROM trading.bot_products WHERE bot_id = $1 AND product_id = ANY($2)")
-            .bind(bot_id)
-            .bind(&stale)
-            .execute(&mut *conn)
-            .await?;
-    }
+    let wanted_list: Vec<&str> = wanted.iter().map(String::as_str).collect();
+    sqlx::query(
+        "UPDATE trading.bot_products SET deselected = NOT (product_id = ANY($2)) \
+         WHERE bot_id = $1",
+    )
+    .bind(bot_id)
+    .bind(&wanted_list)
+    .execute(&mut *conn)
+    .await?;
     for pair in wanted.difference(&existing) {
         sqlx::query(
             "INSERT INTO trading.bot_products (bot_id, product_id, created_at) VALUES ($1, $2, $3)",

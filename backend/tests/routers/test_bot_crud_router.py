@@ -861,7 +861,8 @@ class TestUpdateBot:
     async def test_update_bot_replaces_loaded_junction_products_on_quote_change(
         self, mock_get_strategy, db_session
     ):
-        """Changing quote currency must not retain old junction rows."""
+        """Changing quote currency replaces the selected junction rows;
+        old-quote rows remain only as deselection memory."""
         from sqlalchemy import select
 
         from app.bot_routers.bot_crud_router import update_bot
@@ -899,12 +900,27 @@ class TestUpdateBot:
         junction_products = set(
             (
                 await db_session.execute(
-                    select(BotProduct.product_id).where(BotProduct.bot_id == bot.id)
+                    select(BotProduct.product_id).where(
+                        BotProduct.bot_id == bot.id,
+                        BotProduct.deselected.is_(False),
+                    )
+                )
+            ).scalars()
+        )
+        deselected_products = set(
+            (
+                await db_session.execute(
+                    select(BotProduct.product_id).where(
+                        BotProduct.bot_id == bot.id,
+                        BotProduct.deselected.is_(True),
+                    )
                 )
             ).scalars()
         )
 
         assert junction_products == {"BTC-USDC", "ETH-USDC"}
+        # Old-quote rows stay as deselection memory, never selected.
+        assert deselected_products == {"BTC-USD", "ETH-USD"}
         assert result.quote_currency == "USDC"
 
     @pytest.mark.asyncio

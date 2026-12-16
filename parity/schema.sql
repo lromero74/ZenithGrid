@@ -2387,6 +2387,7 @@ CREATE TABLE trading.bot_products (
     id integer NOT NULL,
     bot_id integer NOT NULL,
     product_id character varying NOT NULL,
+    deselected boolean DEFAULT false NOT NULL,
     created_at timestamp without time zone
 );
 

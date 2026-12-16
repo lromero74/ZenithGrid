@@ -69,6 +69,18 @@ class TestBotLinkGroupSchema:
         assert "link_group_id" in src
         assert any(isinstance(n, ast.FunctionDef) and n.name == "run" for n in tree.body)
 
+    def test_bot_product_model_has_deselected_memory(self):
+        column = BotProduct.__table__.columns["deselected"]
+        assert column.nullable is False
+
+    def test_migration_119_adds_deselected_to_bot_products(self):
+        path = Path(__file__).resolve().parents[3] / "migrations" / "119_bot_product_deselected.py"
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        src = path.read_text(encoding="utf-8")
+        assert "bot_products" in src
+        assert "deselected" in src
+        assert any(isinstance(n, ast.FunctionDef) and n.name == "run" for n in tree.body)
+
 
 class TestLinkBotToAccount:
     @pytest.mark.asyncio
@@ -300,12 +312,26 @@ class TestSyncBotToLinked:
 
         async def _pairs(bot_id):
             rows = (await db_session.execute(
-                select(BotProduct.product_id).where(BotProduct.bot_id == bot_id)
+                select(BotProduct.product_id).where(
+                    BotProduct.bot_id == bot_id,
+                    BotProduct.deselected.is_(False),
+                )
             )).scalars().all()
             return sorted(rows)
 
         assert await _pairs(bot.id) == ["ETH-BTC", "SOL-USD"]
         assert await _pairs(target_id) == ["ETH-BTC", "SOL-USD"]
+
+        # The healed-away pair is remembered as deselected, not deleted:
+        # deleting the row is what let the pair monitor resurrect it as
+        # "new" minutes after the heal (Dec 16 2026).
+        grass = (await db_session.execute(
+            select(BotProduct).where(
+                BotProduct.bot_id == bot.id,
+                BotProduct.product_id == "GRASS-USDC",
+            )
+        )).scalars().one()
+        assert grass.deselected is True
 
         source = await db_session.get(Bot, bot.id)
         sibling = await db_session.get(Bot, target_id)

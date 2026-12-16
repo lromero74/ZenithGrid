@@ -14,7 +14,7 @@ import uuid
 from typing import Dict, Iterable, List, Optional, Sequence
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account, Bot, BotProduct, User
@@ -53,6 +53,28 @@ BOT_SYNC_FIELDS = (
 
 def _pair_quote(pair: str) -> Optional[str]:
     return pair.rsplit("-", 1)[-1].upper() if "-" in pair else None
+
+
+# strategy_config keys the budget calculator derives from the account
+# aggregate x budget_percentage (DCABudgetConfigForm writes them whenever
+# its inputs change; the engine recomputes them at runtime under
+# auto_calculate_order_sizes). They are per-account outputs, not user
+# config: linked twins on different accounts legitimately store
+# different values, so drift compare must not flag them.
+DERIVED_SIZING_KEYS = ("base_order_size", "safety_order_size", "base_order_type")
+
+
+def normalized_strategy_config(config) -> dict:
+    """strategy_config with derived sizing keys dropped when auto-calc is on.
+
+    With auto_calculate_order_sizes off the stored sizes are user
+    config and compare normally. Non-dict configs normalize to {}.
+    """
+    if not isinstance(config, dict):
+        return {}
+    if not config.get("auto_calculate_order_sizes"):
+        return dict(config)
+    return {k: v for k, v in config.items() if k not in DERIVED_SIZING_KEYS}
 
 
 def canonical_bot_pairs(
@@ -109,6 +131,12 @@ def compare_bot_config(
             and getattr(b, "bot_rebalancer_enabled", False)
         ):
             continue  # live rebalancer output, not config (anchor is target_pct)
+        if f == "strategy_config":
+            if normalized_strategy_config(getattr(a, f)) != normalized_strategy_config(
+                getattr(b, f)
+            ):
+                return False
+            continue
         if getattr(a, f) != getattr(b, f):
             return False
     return canonical_bot_pairs(a, products_a) == canonical_bot_pairs(b, products_b)
@@ -227,21 +255,24 @@ async def sync_bot_config(
 
     async def _junction_pairs(bot_id: int) -> set:
         res = await db.execute(
-            select(BotProduct.product_id).where(BotProduct.bot_id == bot_id)
+            select(BotProduct.product_id).where(
+                BotProduct.bot_id == bot_id,
+                BotProduct.deselected.is_(False),
+            )
         )
         return {row[0] for row in res.fetchall()}
 
     async def _reconcile_junction(bot_id: int, wanted_pairs: set) -> None:
-        existing = await _junction_pairs(bot_id)
-        stale = existing - wanted_pairs
-        if stale:
-            await db.execute(
-                delete(BotProduct).where(
-                    BotProduct.bot_id == bot_id,
-                    BotProduct.product_id.in_(stale),
-                )
-            )
-        for pid in sorted(wanted_pairs - existing):
+        # Rows beyond the wanted set are marked deselected, never
+        # deleted: the row is the deselection memory that stops the
+        # pair monitor resurrecting the pair as "new" after a heal.
+        res = await db.execute(
+            select(BotProduct).where(BotProduct.bot_id == bot_id)
+        )
+        rows = {row.product_id: row for row in res.scalars().all()}
+        for pid, row in rows.items():
+            row.deselected = pid not in wanted_pairs
+        for pid in sorted(wanted_pairs - set(rows)):
             db.add(BotProduct(bot_id=bot_id, product_id=pid))
 
     wanted_pairs = canonical_bot_pairs(
@@ -306,7 +337,8 @@ async def bots_in_sync_map(
         by_group.setdefault((row.user_id, row.link_group_id), []).append(row)
     prod_res = await db.execute(
         select(BotProduct.bot_id, BotProduct.product_id).where(
-            BotProduct.bot_id.in_([b.id for b in all_bots])
+            BotProduct.bot_id.in_([b.id for b in all_bots]),
+            BotProduct.deselected.is_(False),
         )
     )
     products_by_bot: Dict[int, List[str]] = {}
@@ -323,6 +355,9 @@ async def bots_in_sync_map(
                 bot, "bot_rebalancer_enabled", False
             ):
                 parts.append(None)  # live rebalancer output, not config
+            elif f == "strategy_config":
+                v = normalized_strategy_config(getattr(bot, f))
+                parts.append(tuple(sorted(v.items())))
             else:
                 v = getattr(bot, f)
                 parts.append(
@@ -433,6 +468,9 @@ def bot_sync_diff(
             continue  # post-sync the sibling is rebalancer-managed too
         if f == "product_ids":
             new, old = sorted(source_pairs), sorted(sibling_pairs)
+        elif f == "strategy_config":
+            new = normalized_strategy_config(getattr(source_bot, f))
+            old = normalized_strategy_config(getattr(sibling_bot, f))
         else:
             new, old = getattr(source_bot, f), getattr(sibling_bot, f)
         if old != new:
