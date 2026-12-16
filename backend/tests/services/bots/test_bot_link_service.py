@@ -256,6 +256,107 @@ class TestSyncBotToLinked:
         assert rows == ["ETH-BTC", "SOL-BTC"]
 
     @pytest.mark.asyncio
+    async def test_sync_reconciles_stored_junction_superset_to_selected_set(self, db_session):
+        """Apply heals stored junction rows down to the selected pair set.
+
+        Regression (MACD, Dec 15 2026): the source junction held stored-
+        but-unchecked pairs beyond its selected product_ids. Pushes
+        propagated the selected set to the sibling yet the source
+        superset survived, so preview kept reporting the extra pairs
+        and the out-of-sync badge never cleared.
+        """
+        from app.bot_routers.bot_link_router import (
+            BotSyncRequest,
+            link_bot_to_account,
+            BotLinkRequest,
+            sync_bot_to_linked,
+        )
+        from app.services.bots.bot_link_service import bot_sync_diff
+
+        user = await _make_user(db_session, "bot_sync_superset@example.com")
+        paper = await _make_account(db_session, user.id, "Paper", paper=True)
+        paper2 = await _make_account(db_session, user.id, "Paper2", paper=True)
+        bot = await _make_bot(db_session, user.id, paper.id)
+        linked = await link_bot_to_account(
+            bot_id=bot.id, body=BotLinkRequest(target_account_id=paper2.id),
+            db=db_session, current_user=user,
+        )
+        target_id = linked["id"]
+
+        # Selected set on both bots; the source junction additionally
+        # carries a stored-but-unchecked pair.
+        bot.product_ids = ["ETH-BTC", "SOL-USD"]
+        target = await db_session.get(Bot, target_id)
+        target.product_ids = ["ETH-BTC", "SOL-USD"]
+        db_session.add(BotProduct(bot_id=bot.id, product_id="SOL-USD"))
+        db_session.add(BotProduct(bot_id=bot.id, product_id="GRASS-USDC"))
+        db_session.add(BotProduct(bot_id=target_id, product_id="SOL-USD"))
+        await db_session.flush()
+
+        result = await sync_bot_to_linked(
+            bot_id=bot.id, body=BotSyncRequest(), db=db_session, current_user=user,
+        )
+        assert result["in_sync"] is True
+
+        async def _pairs(bot_id):
+            rows = (await db_session.execute(
+                select(BotProduct.product_id).where(BotProduct.bot_id == bot_id)
+            )).scalars().all()
+            return sorted(rows)
+
+        assert await _pairs(bot.id) == ["ETH-BTC", "SOL-USD"]
+        assert await _pairs(target_id) == ["ETH-BTC", "SOL-USD"]
+
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(
+            source, sibling, await _pairs(bot.id), await _pairs(target_id))
+        assert diff["in_sync"] is True
+        assert diff["added_pairs"] == [] and diff["removed_pairs"] == []
+
+    @pytest.mark.asyncio
+    async def test_sync_skips_budget_copy_when_source_rebalancer_managed(self, db_session):
+        """A rebalancer-managed budget is recomputed, never copied.
+
+        budget_percentage is the adaptive rebalancer's live output; the
+        synced anchor is bot_rebalancer_target_pct. Copying the live
+        value only churns until the target's next pass rewrites it.
+        """
+        from app.bot_routers.bot_link_router import (
+            BotSyncRequest,
+            link_bot_to_account,
+            BotLinkRequest,
+            sync_bot_to_linked,
+        )
+
+        user = await _make_user(db_session, "bot_sync_budget@example.com")
+        paper = await _make_account(db_session, user.id, "Paper", paper=True)
+        paper2 = await _make_account(db_session, user.id, "Paper2", paper=True)
+        bot = await _make_bot(db_session, user.id, paper.id)
+        linked = await link_bot_to_account(
+            bot_id=bot.id, body=BotLinkRequest(target_account_id=paper2.id),
+            db=db_session, current_user=user,
+        )
+        target_id = linked["id"]
+
+        bot.bot_rebalancer_enabled = True
+        bot.bot_rebalancer_target_pct = 12.5
+        bot.budget_percentage = 59.47
+        target = await db_session.get(Bot, target_id)
+        target.bot_rebalancer_enabled = True
+        target.bot_rebalancer_target_pct = 0.0
+        target.budget_percentage = 69.93
+        await db_session.flush()
+
+        result = await sync_bot_to_linked(
+            bot_id=bot.id, body=BotSyncRequest(), db=db_session, current_user=user,
+        )
+        assert result["in_sync"] is True
+        after = await db_session.get(Bot, target_id)
+        assert after.bot_rebalancer_target_pct == pytest.approx(12.5)
+        assert after.budget_percentage == pytest.approx(69.93)
+
+    @pytest.mark.asyncio
     async def test_sync_toward_live_requires_ack(self, db_session):
         from app.bot_routers.bot_link_router import (
             BotLinkRequest,
@@ -599,4 +700,14 @@ class TestCompareBotConfig:
         b.budget_percentage = 6.0
         assert compare_bot_config(a, b, ["ETH-BTC"], ["ETH-BTC"]) is False
         b.budget_percentage = 5.0
+        # Stored junction rows beyond the selected set are not drift...
+        assert compare_bot_config(a, b, ["ETH-BTC", "GRASS-USDC"], ["ETH-BTC"]) is True
+        # ...but a different selected set is.
+        b.product_ids = ["SOL-USD"]
         assert compare_bot_config(a, b, ["ETH-BTC"], ["SOL-USD"]) is False
+        # Rebalancer-managed budgets are live outputs, not config.
+        b.product_ids = ["ETH-BTC"]
+        a.bot_rebalancer_enabled = b.bot_rebalancer_enabled = True
+        a.bot_rebalancer_target_pct = b.bot_rebalancer_target_pct = 12.5
+        b.budget_percentage = 69.93
+        assert compare_bot_config(a, b, ["ETH-BTC"], ["ETH-BTC"]) is True
