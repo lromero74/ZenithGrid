@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
+## [v5.0.6] - 2026-12-16
+
+### Fixed
+- Windows installer builds in CI no longer risk the freshly built program being stopped by Windows Defender moments after it starts during verification, which made a healthy build look crashed. The build guide now also explains the SmartScreen prompt Windows shows on first launch of an unsigned download.
+
 ## [v5.0.5] - 2026-12-16
 
 ### Fixed
