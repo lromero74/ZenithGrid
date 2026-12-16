@@ -212,17 +212,27 @@ function AppContent() {
                 lg the dense desktop header overflows landscape phones/tablets;
                 secondary blocks — season, BTC/ETH prices, decorative icon —
                 join at 2xl with the nav labels so laptop widths keep the
-                account block and Sign Out on-screen) */}
+                account block and Sign Out on-screen. The container caps at
+                1536px even on wider viewports, so the brand block is the
+                flexible item: its tagline truncates first while the version
+                string stays whole, and the account-switcher label is
+                width-capped so long account names cannot squeeze the brand) */}
             <div className="hidden lg:flex flex-row items-center justify-between gap-4">
-              <div className="flex items-center space-x-3 min-w-0">
+              {/* No min-w-0 on the brand block: its automatic minimum size
+                  (logo + the nowrap version string) floors the brand width,
+                  so the version can never be squeezed or painted over. */}
+              <div className="flex items-center space-x-3">
                 <Truck className="w-8 h-8 text-theme-primary shrink-0" />
-                <div className="min-w-0">
+                <div>
                   <h1 className="text-2xl font-bold truncate">{brand.shortName}</h1>
-                  <p className="text-sm text-slate-400 truncate">
-                    {brand.tagline}{' '}
+                  {/* Tagline truncates first; the version string is its own
+                      nowrap element so it is never the thing sacrificed
+                      when the row squeezes. */}
+                  <p className="flex items-baseline gap-1.5 text-sm text-slate-400 min-w-0">
+                    <span className="truncate min-w-0">{brand.tagline}</span>
                     <button
                       onClick={() => setShowAboutModal(true)}
-                      className={`${updateAvailable ? 'text-yellow-500' : 'text-slate-500'} hover:text-blue-400 hover:underline transition-colors cursor-pointer`}
+                      className={`${updateAvailable ? 'text-yellow-500' : 'text-slate-500'} hover:text-blue-400 hover:underline transition-colors cursor-pointer whitespace-nowrap shrink-0`}
                       title="Click to view changelog"
                     >
                       {appVersion}
@@ -231,7 +241,7 @@ function AppContent() {
                     {updateAvailable && (
                       <button
                         onClick={() => setShowAboutModal(true)}
-                        className="ml-1 text-green-400 hover:text-green-300 hover:underline transition-colors cursor-pointer"
+                        className="text-green-400 hover:text-green-300 hover:underline transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         title={`Latest: ${latestVersion} - Click to view changelog`}
                       >
                         ({latestVersion} available)
@@ -243,7 +253,7 @@ function AppContent() {
 
               {/* Market Season Indicator - desktop standalone */}
               {seasonInfo && (
-                <div className={`hidden 2xl:flex items-center space-x-1.5 px-3 py-2 mr-6 shrink-0 rounded-lg border h-[38px] ${
+                <div className={`hidden 2xl:flex items-center space-x-1.5 px-3 py-2 mr-2 shrink-0 rounded-lg border h-[38px] ${
                   seasonInfo.season === 'accumulation' ? 'bg-pink-900/30 border-pink-700/50' :
                   seasonInfo.season === 'bull' ? 'bg-green-900/30 border-green-700/50' :
                   seasonInfo.season === 'distribution' ? 'bg-orange-900/30 border-orange-700/50' :
@@ -257,7 +267,7 @@ function AppContent() {
                 </div>
               )}
 
-              <div className="flex items-center gap-3 md:gap-6 shrink-0">
+              <div className="flex items-center gap-3 xl:gap-4 2xl:gap-5 shrink-0">
                 {/* Season - tablet only (sm to lg) */}
                 {seasonInfo && (
                   <div className={`flex lg:hidden items-center space-x-1.5 px-3 py-2 rounded-lg border ${
@@ -329,10 +339,12 @@ function AppContent() {
                   </div>
                   <button
                     onClick={() => setShowLogoutConfirm(true)}
-                    className="p-2 text-slate-400 hover:text-red-400 hover:bg-slate-700 rounded-lg transition-colors"
+                    className="flex items-center gap-1.5 px-2 py-2 text-slate-400 hover:text-red-400 hover:bg-slate-700 rounded-lg transition-colors"
                     title="Sign Out"
+                    aria-label="Sign Out"
                   >
                     <LogOut className="w-5 h-5" />
+                    <span className="hidden 2xl:inline text-sm">Sign Out</span>
                   </button>
                 </div>
               </div>
@@ -348,7 +360,7 @@ function AppContent() {
                     <h1 className="text-lg font-bold leading-tight">{brand.shortName}</h1>
                     <button
                       onClick={() => setShowAboutModal(true)}
-                      className={`text-[10px] ${updateAvailable ? 'text-yellow-500' : 'text-slate-500'} hover:text-blue-400 transition-colors`}
+                      className={`text-[10px] ${updateAvailable ? 'text-yellow-500' : 'text-slate-500'} hover:text-blue-400 transition-colors whitespace-nowrap`}
                       title="Click to view changelog"
                     >
                       {appVersion}
@@ -421,6 +433,7 @@ function AppContent() {
                   onClick={() => setShowLogoutConfirm(true)}
                   className="flex items-center px-2 text-slate-400 hover:text-red-400 bg-slate-700 hover:bg-slate-600 rounded-lg border border-slate-600 transition-colors"
                   title="Sign Out"
+                  aria-label="Sign Out"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>

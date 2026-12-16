@@ -115,7 +115,8 @@ export function AccountSwitcher({ onAddAccount, onManageAccounts }: AccountSwitc
       <div className="relative">
         <button
           onClick={() => setIsOpen(!isOpen)}
-          className="flex items-center space-x-1.5 sm:space-x-2 px-2 sm:px-3 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg border border-slate-600 transition-colors min-w-0 h-[38px]"
+          className="flex items-center space-x-1.5 sm:space-x-2 px-2 sm:px-3 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg border border-slate-600 transition-colors min-w-0 max-w-[11rem] xl:max-w-[13rem] 2xl:max-w-[15rem] h-[38px]"
+          title={selectedAccount?.name}
         >
           {selectedAccount?.type === 'cex' ? (
             <Building2 className={`w-3.5 h-3.5 sm:w-4 sm:h-4 flex-shrink-0 ${isSelectedShared ? 'text-violet-400' : 'text-blue-400'}`} />
