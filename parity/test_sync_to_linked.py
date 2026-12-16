@@ -260,6 +260,13 @@ def sync_bots(pair, monkeypatch):
             + _src(2000, USER, U_PAPER1, "Bad pairs src", G_BAD, product_ids=[1], product_id="ETH-USD")
             + _bot(2001, USER, U_PAPER2, "Bad pairs sib A", G_BAD)
             + _bot(2002, USER, U_PAPER2, "Bad pairs sib B", G_BAD)
+            # Stored junction superset: source junction carries SOL-USD beyond
+            # its selected product_ids; sibling budget drifted under its
+            # rebalancer (same anchor). Neither is config drift (v5.0.7).
+            + _src(2200, USER, U_PAPER1, "Super src", "sb-superset")
+            + _src(2201, USER, U_PAPER2, "Super sib", "sb-superset", budget_percentage=69.93)
+            + _prods(2200, "ETH-USD", "BTC-USD", "SOL-USD")
+            + _prods(2201, "ETH-USD", "BTC-USD")
             + _prods(1100, "ETH-USD", "BTC-USD")
             + _prods(1101, "SOL-USD", "DOGE-USD")
             + _prods(1102, "ETH-USD", "BTC-USD")
@@ -289,6 +296,10 @@ def assert_bot_config_copied(db, source_id, sibling_ids):
     bots = rows_by_id(db, "trading.bots")
     for sibling in sibling_ids:
         for col in BOT_CONFIG:
+            # A rebalancer-managed live budget is recomputed from the
+            # synced target anchor, never copied (v5.0.7).
+            if col == "budget_percentage" and bots[source_id]["bot_rebalancer_enabled"]:
+                continue
             assert bots[sibling][col] == bots[source_id][col], f"bot {sibling}.{col}"
 
 
@@ -313,11 +324,35 @@ def test_bot_sync_default_targets_every_writable_sibling(pair, sync_bots, scope)
     assert result.rs.json["linked_account_ids"] == sorted({LIVE_USER, U_PAPER1, U_PAPER2})
     assert_bot_config_copied(result.rs_db, 1100, [1101, 1102, 1103])
     assert_bot_sync_touched_only(before, result.rs_db, {1101, 1102, 1103})
-    # Trading pairs follow the source's product_ids JSON, not its junction rows.
+    # Trading pairs follow the source's selected product_ids set, not its junction rows.
     pairs = {}
     for row in result.rs_db["trading.bot_products"]:
         pairs.setdefault(row["bot_id"], set()).add(row["product_id"])
     assert pairs[1101] == pairs[1102] == pairs[1103] == pairs[1100] == {"ETH-USD", "BTC-USD"}
+    # Source is rebalancer-managed: siblings keep their live budget (5.0);
+    # only the anchor (enabled + target) syncs.
+    bots = rows_by_id(result.rs_db, "trading.bots")
+    for sibling in (1101, 1102, 1103):
+        assert bots[sibling]["budget_percentage"] == 5.0
+        assert bots[sibling]["bot_rebalancer_enabled"] is True
+        assert bots[sibling]["bot_rebalancer_target_pct"] == 12.5
+
+
+@pytest.mark.covers(BOT_PATH)
+def test_bot_sync_reconciles_stored_junction_superset(pair, sync_bots):
+    """Selected pairs are authoritative: a push heals stored junction
+    rows on BOTH bots down to the selected set, and a rebalancer-managed
+    budget difference does not count as drift."""
+    result = bot_sync(pair, USER, 2200).assert_same()
+    assert result.rs.status == 200
+    assert result.rs.json["synced_bot_ids"] == [2201]
+    assert result.rs.json["in_sync"] is True
+    pairs = {}
+    for row in result.rs_db["trading.bot_products"]:
+        pairs.setdefault(row["bot_id"], set()).add(row["product_id"])
+    assert pairs[2200] == pairs[2201] == {"ETH-USD", "BTC-USD"}
+    bots = rows_by_id(result.rs_db, "trading.bots")
+    assert bots[2201]["budget_percentage"] == 69.93  # live value untouched
 
 
 @pytest.mark.covers(BOT_PATH)
