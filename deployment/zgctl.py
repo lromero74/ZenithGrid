@@ -542,8 +542,15 @@ def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = No
     # Process identity BEFORE the checkout, so a stale process is provable even
     # if the restart silently no-ops. Health cannot do this job: it reads the
     # version from git at request time.
+    # deploy="rust" services are excluded: execute() never restarts them
+    # (ship-rust.sh releases them separately), so their MainPID cannot
+    # change here and the stale check below would withhold the Deployed
+    # stamp forever on any release touching backend-rs/*.  Their freshness
+    # is proven by ship-rust activation, the same exemption
+    # assert_plan_covers_changes already applies.
     before = {n: _unit_identity(host, graph.services[n].unit)
-              for n in sorted({n for layer in plan.restart for n in layer}) if graph.services[n].unit}
+              for n in sorted({n for layer in plan.restart for n in layer})
+              if graph.services[n].unit and graph.services[n].deploy != "rust"}
     host.run(["git", "checkout", "-q", tag])
     if (host.run(DESCRIBE_EXACT) or "").strip() != tag:
         raise DeployError(f"checkout did not land on {tag}")

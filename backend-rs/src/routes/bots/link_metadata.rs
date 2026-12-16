@@ -98,12 +98,15 @@ pub(super) async fn load_bot_links(db: &PgPool, bots: &[BotRow]) -> ApiResult<Bo
             .collect();
         let first = fields_of(members[0]);
         let in_sync = members.iter().skip(1).all(|row| {
-            fields_of(row).iter().zip(&first).all(|((name, value), (_, base))| {
-                (*name == "budget_percentage"
-                    && row.bot.bot_rebalancer_enabled
-                    && members[0].bot.bot_rebalancer_enabled)
-                    || py_eq(value, base)
-            })
+            fields_of(row)
+                .iter()
+                .zip(&first)
+                .all(|((name, value), (_, base))| {
+                    (*name == "budget_percentage"
+                        && row.bot.bot_rebalancer_enabled
+                        && members[0].bot.bot_rebalancer_enabled)
+                        || py_eq(value, base)
+                })
         });
         out.insert(key, (accounts, in_sync));
     }

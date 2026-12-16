@@ -183,10 +183,10 @@ fn source_pairs(source: &SyncBot, junction: &BTreeSet<String>) -> ApiResult<BTre
                 return Err(ApiError::internal("unstorable trading pair"));
             }
         }
-    } else if let Some(value) = &source.product_ids {
-        if !value.is_null() {
-            return Err(ApiError::internal("unsupported product_ids"));
-        }
+    } else if let Some(value) = &source.product_ids
+        && !value.is_null()
+    {
+        return Err(ApiError::internal("unsupported product_ids"));
     }
     Ok(canonical_pairs(
         &source.product_ids,
@@ -348,13 +348,18 @@ mod tests {
         source.product_ids = Some(json!(["ETH-USD", "BTC-USD", "ETH-USD"]));
         assert_eq!(pairs(&source, &empty), ["BTC-USD", "ETH-USD"]);
         // Stored junction rows beyond the selected set are not config.
-        let superset: BTreeSet<String> =
-            ["BTC-USD", "ETH-USD", "GRASS-USDC"].iter().map(|p| p.to_string()).collect();
+        let superset: BTreeSet<String> = ["BTC-USD", "ETH-USD", "GRASS-USDC"]
+            .iter()
+            .map(|p| p.to_string())
+            .collect();
         assert_eq!(pairs(&source, &superset), ["BTC-USD", "ETH-USD"]);
         // Legacy bot with no selected list: junction rows are the set.
         source.product_ids = None;
         source.product_id = None;
-        assert_eq!(pairs(&source, &superset), ["BTC-USD", "ETH-USD", "GRASS-USDC"]);
+        assert_eq!(
+            pairs(&source, &superset),
+            ["BTC-USD", "ETH-USD", "GRASS-USDC"]
+        );
         source.product_ids = Some(json!([1]));
         assert!(source_pairs(&source, &empty).is_err());
         source.product_ids = None;
