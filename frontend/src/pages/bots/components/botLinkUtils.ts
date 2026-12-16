@@ -59,6 +59,19 @@ export function linkTooltipText(
   return `${drift} ${names.join(', ')}`
 }
 
+/**
+ * Linked siblings of a bot within a bot list: same non-empty link group,
+ * excluding the bot itself. Link groups span accounts by construction, so
+ * callers must pass an all-accounts list; the account-scoped page list
+ * never contains cross-account counterparts.
+ */
+export function syncSiblingsFromBots(bot: Bot, bots: Bot[]): Bot[] {
+  if (!bot.link_group_id) return []
+  return bots.filter(
+    (b) => b.link_group_id === bot.link_group_id && b.id !== bot.id,
+  )
+}
+
 /** Sync targets default to every linked sibling. */
 export function defaultSyncTargetIds(siblings: Pick<Bot, 'id'>[]): number[] {
   return siblings.map((s) => s.id)

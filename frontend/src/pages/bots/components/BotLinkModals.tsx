@@ -219,6 +219,8 @@ export function SyncBotsModal({
   isOpen,
   bot,
   siblings,
+  siblingsLoading = false,
+  siblingsError = false,
   accounts,
   onClose,
   onSubmit,
@@ -228,6 +230,8 @@ export function SyncBotsModal({
   isOpen: boolean
   bot: Bot
   siblings: Bot[]
+  siblingsLoading?: boolean
+  siblingsError?: boolean
   accounts: Account[]
   onClose: () => void
   onSubmit: (
@@ -291,7 +295,11 @@ export function SyncBotsModal({
       </p>
       {siblings.length === 0 ? (
         <p className="text-sm text-slate-400">
-          No linked siblings yet. Link this bot to another account first.
+          {siblingsLoading
+            ? 'Loading linked bots…'
+            : siblingsError
+              ? 'Could not load linked bots. Close this dialog and try again.'
+              : 'No linked siblings yet. Link this bot to another account first.'}
         </p>
       ) : (
         <div className="space-y-2">
