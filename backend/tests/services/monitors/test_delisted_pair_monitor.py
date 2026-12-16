@@ -371,7 +371,9 @@ class TestCheckAndSyncPairs:
 
         bot.get_trading_pairs.assert_called_once_with()
         assert bot.product_id == "ETH-USDC"
-        assert bot.product_ids == ["ETH-USDC"]
+        # Auto-add writes both pair stores: product_ids mirrors the
+        # junction, so the selected set never lags stored rows.
+        assert bot.product_ids == ["ETH-USDC", "SOL-USDC"]
         assert results["pairs_added"] == 1
         added_products = {
             (call.args[0].bot_id, call.args[0].product_id)

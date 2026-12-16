@@ -16,7 +16,7 @@ use axum::extract::{Path, State};
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 
-use super::sync_preview::{SYNC_BOT_COLUMNS, SyncBot};
+use super::sync_preview::{SYNC_BOT_COLUMNS, SyncBot, canonical_pairs};
 use super::{BOTS_WRITE, add_bot_link_metadata, bot_response, load_bot_links, writable_bot};
 use crate::AppState;
 use crate::access::manager_account_ids;
@@ -107,12 +107,23 @@ pub(super) async fn sync_bot_to_linked(
     let accounts: Vec<Option<i32>> = targets.iter().map(|bot| bot.account_id).collect();
     ensure_live_ack(&mut tx, &accounts, body.acknowledge).await?;
 
-    let pairs = source_pairs(&source)?;
+    let source_junction: Vec<(String,)> =
+        sqlx::query_as("SELECT product_id FROM trading.bot_products WHERE bot_id = $1")
+            .bind(source.id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let pairs = source_pairs(
+        &source,
+        &source_junction.into_iter().map(|(pair,)| pair).collect(),
+    )?;
     let now = utcnow();
     for sibling in &targets {
         write_bot_config(&mut tx, &source, sibling, now).await?;
         reconcile_pairs(&mut tx, sibling.id, &pairs, now).await?;
     }
+    // Heal the source's stored mirror too: junction rows beyond its own
+    // selected set would otherwise keep reading as drift forever.
+    reconcile_pairs(&mut tx, source.id, &pairs, now).await?;
     tx.commit().await?;
 
     let synced: Vec<i32> = targets.iter().map(|bot| bot.id).collect();
@@ -161,28 +172,27 @@ fn resolve_targets<'a>(siblings: &'a [SyncBot], body: &BotSyncBody) -> ApiResult
     Ok(siblings.iter().collect())
 }
 
-/// The pairs the siblings must end up with: the source's `product_ids` JSON (its junction rows
-/// are not consulted), else its single `product_id`. A pair Postgres could not store (not a
-/// string) is the unhandled 500 Python's insert raises.
-fn source_pairs(source: &SyncBot) -> ApiResult<BTreeSet<String>> {
-    let mut pairs = BTreeSet::new();
-    match &source.product_ids {
-        Some(Value::Array(items)) if !items.is_empty() => {
-            for item in items {
-                let Value::String(pair) = item else {
-                    return Err(ApiError::internal("unstorable trading pair"));
-                };
-                pairs.insert(pair.clone());
+/// The pairs the siblings must end up with: the source's canonical
+/// selected set (`canonical_pairs` — `product_ids` authoritative,
+/// junction rows only as the legacy fallback). A pair Postgres could
+/// not store (not a string) is the unhandled 500 Python's insert raises.
+fn source_pairs(source: &SyncBot, junction: &BTreeSet<String>) -> ApiResult<BTreeSet<String>> {
+    if let Some(Value::Array(items)) = &source.product_ids {
+        for item in items {
+            if !item.is_string() {
+                return Err(ApiError::internal("unstorable trading pair"));
             }
         }
-        None | Some(Value::Null | Value::Array(_)) => {
-            if let Some(pair) = source.product_id.as_deref().filter(|pair| !pair.is_empty()) {
-                pairs.insert(pair.to_string());
-            }
+    } else if let Some(value) = &source.product_ids {
+        if !value.is_null() {
+            return Err(ApiError::internal("unsupported product_ids"));
         }
-        Some(_) => return Err(ApiError::internal("unsupported product_ids")),
     }
-    Ok(pairs)
+    Ok(canonical_pairs(
+        &source.product_ids,
+        &source.product_id,
+        junction,
+    ))
 }
 
 /// BOT_SYNC_FIELDS onto one sibling. Nothing else is written but `updated_at`.
@@ -210,7 +220,13 @@ async fn write_bot_config(
     .bind(&source.product_id)
     .bind(python_json_write(&source.product_ids, &sibling.product_ids))
     .bind(source.split_budget_across_pairs)
-    .bind(source.budget_percentage)
+    // A rebalancer-managed budget is recomputed from the synced anchor
+    // (bot_rebalancer_target_pct); copying the live value only churns.
+    .bind(if source.bot_rebalancer_enabled {
+        sibling.budget_percentage
+    } else {
+        source.budget_percentage
+    })
     .bind(&source.exchange_type)
     .bind(&source.market_type)
     .bind(source.chain_id)
@@ -319,19 +335,30 @@ mod tests {
     }
 
     #[test]
-    fn pairs_come_from_product_ids_then_product_id() {
+    fn pairs_come_from_selected_set_then_legacy_fallbacks() {
         let mut source = bot(1, None);
         source.product_id = Some("SOL-USD".into());
-        let pairs = |s: &SyncBot| source_pairs(s).unwrap().into_iter().collect::<Vec<_>>();
-        assert_eq!(pairs(&source), ["SOL-USD"]);
+        let empty = BTreeSet::new();
+        let pairs = |s: &SyncBot, j: &BTreeSet<String>| {
+            source_pairs(s, j).unwrap().into_iter().collect::<Vec<_>>()
+        };
+        assert_eq!(pairs(&source, &empty), ["SOL-USD"]);
         source.product_ids = Some(json!([]));
-        assert_eq!(pairs(&source), ["SOL-USD"]);
+        assert_eq!(pairs(&source, &empty), ["SOL-USD"]);
         source.product_ids = Some(json!(["ETH-USD", "BTC-USD", "ETH-USD"]));
-        assert_eq!(pairs(&source), ["BTC-USD", "ETH-USD"]);
+        assert_eq!(pairs(&source, &empty), ["BTC-USD", "ETH-USD"]);
+        // Stored junction rows beyond the selected set are not config.
+        let superset: BTreeSet<String> =
+            ["BTC-USD", "ETH-USD", "GRASS-USDC"].iter().map(|p| p.to_string()).collect();
+        assert_eq!(pairs(&source, &superset), ["BTC-USD", "ETH-USD"]);
+        // Legacy bot with no selected list: junction rows are the set.
+        source.product_ids = None;
+        source.product_id = None;
+        assert_eq!(pairs(&source, &superset), ["BTC-USD", "ETH-USD", "GRASS-USDC"]);
         source.product_ids = Some(json!([1]));
-        assert!(source_pairs(&source).is_err());
+        assert!(source_pairs(&source, &empty).is_err());
         source.product_ids = None;
         source.product_id = Some(String::new());
-        assert!(pairs(&source).is_empty());
+        assert!(pairs(&source, &empty).is_empty());
     }
 }
