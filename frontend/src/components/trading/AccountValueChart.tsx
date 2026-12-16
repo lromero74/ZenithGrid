@@ -6,7 +6,7 @@ import { LoadingSpinner } from '../shared/LoadingSpinner'
 import { useAccount } from '../../contexts/AccountContext'
 import { accountValueApi, type ActivityItem } from '../../services/api'
 import {
-  buildAccountValueSeries, getDaysForTimeRange,
+  buildAccountValueSeries, buildActivityMarkers, getDaysForTimeRange, MARKER_STYLE,
   type AccountValueSnapshot, type ChartMode, type TimeRange,
 } from './accountValueChartData'
 
@@ -20,44 +20,15 @@ interface AccountValueChartProps {
   onTimeRangeChange?: (range: TimeRange) => void
 }
 
-// Marker config per activity category
-const MARKER_CONFIG: Record<MarkerCategory, {
-  shape: 'arrowUp' | 'arrowDown'
-  position: 'belowBar' | 'aboveBar'
-  color: string
-  label: string
-  symbol: string
-  textClass: string
-}> = {
-  trade_win:  { shape: 'arrowUp',   position: 'belowBar', color: '#10b981', label: 'Wins',
-                symbol: '\u25B2', textClass: 'text-emerald-400' },
-  trade_loss: { shape: 'arrowDown', position: 'aboveBar', color: '#ef4444', label: 'Losses',
-                symbol: '\u25BC', textClass: 'text-red-400' },
-  deposit:    { shape: 'arrowUp',   position: 'belowBar', color: '#3b82f6', label: 'Deposits',
-                symbol: '\u25B2', textClass: 'text-blue-400' },
-  withdrawal: { shape: 'arrowDown', position: 'aboveBar', color: '#f59e0b', label: 'Withdrawals',
-                symbol: '\u25BC', textClass: 'text-amber-400' },
+// Legend glyphs per activity category (placement/color live in MARKER_STYLE)
+const MARKER_LEGEND: Record<MarkerCategory, { symbol: string; textClass: string }> = {
+  trade_win:  { symbol: '\u25B2', textClass: 'text-emerald-400' },
+  trade_loss: { symbol: '\u25BC', textClass: 'text-red-400' },
+  deposit:    { symbol: '\u25B2', textClass: 'text-blue-400' },
+  withdrawal: { symbol: '\u25BC', textClass: 'text-amber-400' },
 }
 
 const ALL_CATEGORIES: MarkerCategory[] = ['trade_win', 'trade_loss', 'deposit', 'withdrawal']
-
-function formatMarkerText(item: ActivityItem): string {
-  const cfg = MARKER_CONFIG[item.category]
-  const isBtc = item.line === 'btc'
-
-  if (item.category === 'trade_win' || item.category === 'trade_loss') {
-    const sign = item.amount >= 0 ? '+' : ''
-    const amt = isBtc ? `${sign}${item.amount.toFixed(8)} BTC` : `${sign}$${Math.abs(item.amount).toLocaleString()}`
-    const singular = item.category === 'trade_win' ? 'Win' : 'Loss'
-    const plural = item.count > 1 ? `${item.count} ${singular}${item.count > 1 ? (singular === 'Loss' ? 'es' : 's') : ''}` : singular
-    return `${plural}: ${amt}`
-  }
-  // Deposits/withdrawals
-  const amt = isBtc ? `${item.amount.toFixed(8)} BTC` : `$${Math.abs(item.amount).toLocaleString()}`
-  const singular = cfg.label.replace(/s$/, '')
-  const plural = item.count > 1 ? `${item.count} ${cfg.label}` : singular
-  return `${plural}: ${amt}`
-}
 
 export function AccountValueChart({ className = '', liveBtcValue, liveUsdValue, onTimeRangeChange }: AccountValueChartProps) {
   const [timeRange, setTimeRange] = useState<TimeRange>('all')
@@ -158,32 +129,9 @@ export function AccountValueChart({ className = '', liveBtcValue, liveUsdValue, 
       return
     }
 
-    const btcMarkers: SeriesMarker<Time>[] = []
-    const usdMarkers: SeriesMarker<Time>[] = []
-
-    for (const item of activity) {
-      if (!visibleMarkers.has(item.category)) continue
-      const cfg = MARKER_CONFIG[item.category]
-      const marker: SeriesMarker<Time> = {
-        time: item.date as Time,
-        position: cfg.position,
-        color: cfg.color,
-        shape: cfg.shape,
-        text: formatMarkerText(item),
-      }
-      if (item.line === 'btc') {
-        btcMarkers.push(marker)
-      } else {
-        usdMarkers.push(marker)
-      }
-    }
-
-    // Markers must be sorted by time
-    btcMarkers.sort((a, b) => (a.time as string).localeCompare(b.time as string))
-    usdMarkers.sort((a, b) => (a.time as string).localeCompare(b.time as string))
-
-    btcSeries.setMarkers(btcMarkers)
-    usdSeries.setMarkers(usdMarkers)
+    const { btcMarkers, usdMarkers } = buildActivityMarkers(activity, visibleMarkers)
+    btcSeries.setMarkers(btcMarkers as SeriesMarker<Time>[])
+    usdSeries.setMarkers(usdMarkers as SeriesMarker<Time>[])
   }, [activity, visibleMarkers, chartVersion])
 
   // Initialize chart
@@ -511,7 +459,7 @@ export function AccountValueChart({ className = '', liveBtcValue, liveUsdValue, 
         </div>
         <span className="text-slate-600">|</span>
         {ALL_CATEGORIES.map((cat) => {
-          const cfg = MARKER_CONFIG[cat]
+          const cfg = { ...MARKER_STYLE[cat], ...MARKER_LEGEND[cat] }
           const active = visibleMarkers.has(cat)
           return (
             <button

@@ -69,3 +69,75 @@ describe('buildAccountValueSeries', () => {
     expect(usdData).toEqual([{ time: '2026-06-09', value: 222 }])
   })
 })
+
+import { buildActivityMarkers, type ActivityMarkerInput } from './accountValueChartData'
+
+describe('buildActivityMarkers', () => {
+  const item = (over: Partial<ActivityMarkerInput> & { date: string }): ActivityMarkerInput => ({
+    category: 'trade_win',
+    line: 'usd',
+    amount: 100,
+    count: 1,
+    ...over,
+  })
+  const all = new Set(['trade_win', 'trade_loss', 'deposit', 'withdrawal'])
+
+  it('splits markers by line and sorts by time', () => {
+    const { btcMarkers, usdMarkers } = buildActivityMarkers(
+      [
+        item({ date: '2026-06-03', line: 'usd' }),
+        item({ date: '2026-06-01', line: 'btc', amount: 0.1 }),
+        item({ date: '2026-06-02', line: 'usd', category: 'deposit', amount: 500 }),
+      ],
+      all,
+    )
+    expect(btcMarkers.map(m => m.time)).toEqual(['2026-06-01'])
+    expect(usdMarkers.map(m => m.time)).toEqual(['2026-06-02', '2026-06-03'])
+    expect(btcMarkers[0].text).toContain('0.1 BTC')
+    expect(usdMarkers[0].text).toContain('Deposit')
+  })
+
+  it('respects the visible-category filter', () => {
+    const { usdMarkers } = buildActivityMarkers(
+      [item({ date: '2026-06-01' }), item({ date: '2026-06-02', category: 'deposit' })],
+      new Set(['deposit']),
+    )
+    expect(usdMarkers).toHaveLength(1)
+    expect(usdMarkers[0].text).toContain('Deposit')
+  })
+
+  it('keeps text on spaced markers', () => {
+    const { usdMarkers } = buildActivityMarkers(
+      [item({ date: '2026-01-01' }), item({ date: '2026-06-01' }), item({ date: '2026-12-01' })],
+      all,
+    )
+    expect(usdMarkers.every(m => m.text.length > 0)).toBe(true)
+  })
+
+  it('suppresses text on clustered markers so labels do not collide', () => {
+    const { usdMarkers } = buildActivityMarkers(
+      [
+        item({ date: '2026-01-01' }),
+        item({ date: '2026-01-03', category: 'deposit', amount: 250 }),
+        item({ date: '2026-01-05', amount: 40 }),
+        item({ date: '2026-12-31' }),
+      ],
+      all,
+    )
+    // Arrows remain for every event; only the first of the cluster and the
+    // far-apart marker carry text.
+    expect(usdMarkers).toHaveLength(4)
+    expect(usdMarkers[0].text.length).toBeGreaterThan(0)
+    expect(usdMarkers[1].text).toBe('')
+    expect(usdMarkers[2].text).toBe('')
+    expect(usdMarkers[3].text.length).toBeGreaterThan(0)
+  })
+
+  it('trims trailing zeros from BTC amounts', () => {
+    const { btcMarkers } = buildActivityMarkers(
+      [item({ date: '2026-06-01', line: 'btc', amount: 0.10000000 })],
+      all,
+    )
+    expect(btcMarkers[0].text).toBe('Win: +0.1 BTC')
+  })
+})
