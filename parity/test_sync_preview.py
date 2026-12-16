@@ -125,9 +125,9 @@ def test_bot_preview_stored_junction_superset_and_budget_drift_in_sync(pair, syn
     result = get(pair, USER, bot_url(seed.USER_BOT), params={"target_bot_id": SIB_BOT}).assert_same()
     assert result.rs.status == 200
     entry = result.rs.json[str(SIB_BOT)]
-    assert entry["in_sync"] is True
-    assert entry["added_pairs"] == [] and entry["removed_pairs"] == []
-    assert entry["field_diffs"] == []
+    assert entry["in_sync"] is True, entry
+    assert entry["added_pairs"] == [] and entry["removed_pairs"] == [], entry
+    assert entry["field_diffs"] == [], entry
 
 
 @pytest.mark.covers(BOT_PATH)
