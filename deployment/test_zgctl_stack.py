@@ -45,7 +45,13 @@ class FakeHost:
         if "show" in argv:
             return "MainPID=1234\nActiveEnterTimestamp=Wed 2026-10-22 01:02:03 UTC\n"
         if argv[:2] == ["git", "describe"]:
-            return "v3.63.27\n"
+            # Hardened argv only: the v-release --match must be present, or
+            # a multi-tag commit could report its rust tag instead.
+            if "--match" in argv and "v[0-9]*.[0-9]*.[0-9]*" in argv:
+                return "v3.63.27\n"
+            if check:
+                raise zgctl.CommandFailed("describe: no hardened match")
+            return None
         if "pgrep" in argv:
             return ""
         if argv[:2] == ["ps", "-o"] or (len(argv) >= 2 and argv[1] == "ps"):
@@ -231,6 +237,38 @@ class TestStatusProvenance(unittest.TestCase):
         self.assertIn("ADVISORY", text)
         self.assertIn("cloudflared", text.lower())
         self.assertIn("nginx", text.lower())
+
+
+class MultiTagHost:
+    """Models git describe tag selection on a commit carrying several tags.
+
+    Without --match, describe may report the rust tag; with the v-release
+    --match (and hyphen --exclude) it reports the v tag.
+    """
+
+    def __init__(self, *, past_tag: bool = False) -> None:
+        self.past_tag = past_tag
+
+    def run(self, args, *, check: bool = True):
+        argv = list(args)
+        if argv[:2] != ["git", "describe"]:
+            return ""
+        hardened = "--match" in argv and "v[0-9]*.[0-9]*.[0-9]*" in argv
+        if "--exact-match" in argv:
+            if self.past_tag:
+                if check:
+                    raise zgctl.CommandFailed("describe: no exact tag")
+                return None
+            return "v5.0.2\n" if hardened else "rust-0.9.87\n"
+        return "v5.0.2-1-gabc1234\n" if hardened else "rust-0.9.87-1-gabc1234\n"
+
+
+class TestCheckoutTagMultiTag(unittest.TestCase):
+    def test_multi_tag_commit_reports_v_tag(self):
+        self.assertEqual(zgctl._checkout_tag(MultiTagHost()), "v5.0.2")
+
+    def test_past_tag_commit_reports_v_tag_distance(self):
+        self.assertEqual(zgctl._checkout_tag(MultiTagHost(past_tag=True)), "v5.0.2-1-gabc1234")
 
 
 if __name__ == "__main__":

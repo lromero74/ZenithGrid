@@ -15,7 +15,7 @@ def test_recovery_exercise_wrapper_has_production_and_confirmation_fences():
     assert 'source "$ROOT_DIR/deployment/rollback-stream-execution.sh"' in source
     assert "distrobox enter zenith-box" in shared_runtime_source
     assert 'local_unit="user:zenithgrid-local.service"' in shared_runtime_source
-    assert "git describe --tags --exact-match" in source
+    assert "git describe --tags --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*'" in source
     assert "tracked_checkout_changes" in source
     assert "select_trading_topology" in source
     assert "--yes" in source

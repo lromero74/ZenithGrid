@@ -61,6 +61,13 @@ DEPLOY_STATE = Path.home() / ".zenithgrid" / "zgctl-deploy.json"
 RUST_RELEASE_NOTE = "released separately (deployment/rust/ship-rust.sh)"
 FRONTEND_REFUSAL = "frontend activation, never a restart"
 DATA_SERVICES = ("postgres", "valkey")
+# Scope describe to vX.Y.Z release tags: a release commit can also carry
+# rust-* and frontend-*-rc.* tags, and plain describe may report one of
+# those instead of the release tag the checkout is on.
+DESCRIBE_EXACT = ["git", "describe", "--tags", "--exact-match",
+                  "--match", "v[0-9]*.[0-9]*.[0-9]*", "--exclude", "*-*"]
+DESCRIBE_APPROX = ["git", "describe", "--tags",
+                   "--match", "v[0-9]*.[0-9]*.[0-9]*", "--exclude", "*-*"]
 
 
 class CommandFailed(RuntimeError):
@@ -499,7 +506,7 @@ def _deploy_baseline(graph: Graph, tag: str, host, *, from_ref: str | None,
     recorded = _read_state(state_path)
     if recorded and recorded in known and recorded != tag:
         return recorded, f"last deploy recorded in {state_path}"
-    checkout = (host.run(["git", "describe", "--tags", "--exact-match"], check=False) or "").strip()
+    checkout = (host.run(DESCRIBE_EXACT, check=False) or "").strip()
     if checkout and checkout != tag and checkout in known:
         return checkout, "the tag the host checkout is on"
     raise DeployError(
@@ -538,7 +545,7 @@ def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = No
     before = {n: _unit_identity(host, graph.services[n].unit)
               for n in sorted({n for layer in plan.restart for n in layer}) if graph.services[n].unit}
     host.run(["git", "checkout", "-q", tag])
-    if (host.run(["git", "describe", "--tags", "--exact-match"]) or "").strip() != tag:
+    if (host.run(DESCRIBE_EXACT) or "").strip() != tag:
         raise DeployError(f"checkout did not land on {tag}")
     if plan.install_pip:
         host.run([*BOX, "backend/venv/bin/python3", "-m", "pip", "install", "-q", "-r",
@@ -607,10 +614,10 @@ def _is_split(host) -> bool:
 
 def _checkout_tag(host) -> str:
     """Host checkout tag via git describe (proves checkout, never running code)."""
-    exact = (host.run(["git", "describe", "--tags", "--exact-match"], check=False) or "").strip()
+    exact = (host.run(DESCRIBE_EXACT, check=False) or "").strip()
     if exact:
         return exact
-    approx = (host.run(["git", "describe", "--tags"], check=False) or "").strip()
+    approx = (host.run(DESCRIBE_APPROX, check=False) or "").strip()
     return approx or "unknown"
 
 

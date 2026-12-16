@@ -29,7 +29,7 @@ HEALTH_TIMEOUT_SECONDS="${HEALTH_TIMEOUT_SECONDS:-420}"
     echo "working tree must be clean before shipping" >&2
     exit 1
 }
-[ "$(git -C "$REPO_ROOT" describe --tags --exact-match 2>/dev/null)" = "$VERSION" ] || {
+[ "$(git -C "$REPO_ROOT" describe --tags --exact-match --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' 2>/dev/null)" = "$VERSION" ] || {
     echo "HEAD must be tagged $VERSION before shipping" >&2
     exit 1
 }
