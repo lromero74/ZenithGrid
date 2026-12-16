@@ -1,5 +1,24 @@
 # v5 worktree handoff
 
+## Update 2026-12-16 (Rust ship unblocked, v5.0.12 + rust-0.9.89)
+
+v5.0.10 deployed (both roles) but ship-rust aborted at `cargo fmt --check`
+on rust-0.9.88 (6 rustfmt diffs in 4 sync-route files), so the Rust web
+binary still predates the v5.0.9 Rust sync routes and zgctl withheld its
+Deployed stamp (state file still v5.0.2). This release: rustfmt applied
+(formatting only), one clippy collapsible-if fix the newer toolchain
+requires, the select_tests rust suite now runs ship-rust's fmt+clippy
+gates ahead of cargo test (CI previously ran cargo test only, which is
+how the fmt diffs shipped), and zgctl's stale-process check now exempts
+deploy="rust" services (execute() never restarts them, so their MainPID
+cannot change and the stamp was withheld forever on backend-rs changes).
+Ship sequence: `bash deployment/rust/ship-rust.sh rust-0.9.89` from a
+clean checkout at the tag, then `zgctl deploy v5.0.12 --yes` (clears the
+stamp). No frontend paths changed in this release; frontend_release stays v5.0.11.
+The host may combine the v5.0.11 frontend build with this Rust ship in one
+`zgctl deploy v5.0.12 --yes` (frontend build for the deployed tag first).
+Deploy signal v2 (`ops/deploy-status-signal`) still unmerged.
+
 ## Update 2026-12-16 (sync modal resize fix, v5.0.11 prep)
 
 Sync confirmation modal resizing fixed: the dialog shell auto-sized to

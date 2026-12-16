@@ -101,10 +101,7 @@ pub(super) fn bot_fields(b: &SyncBot, canonical: &BTreeSet<String>) -> Fields {
         ("strategy_type", json!(b.strategy_type)),
         ("strategy_config", json_or_null(&b.strategy_config)),
         ("product_id", json!(b.product_id)),
-        (
-            "product_ids",
-            json!(canonical.iter().collect::<Vec<_>>()),
-        ),
+        ("product_ids", json!(canonical.iter().collect::<Vec<_>>())),
         (
             "split_budget_across_pairs",
             json!(b.split_budget_across_pairs),
@@ -268,10 +265,7 @@ mod tests {
             canonical_pairs(&Some(json!([])), &Some("BTC-USDC".into()), &junction),
             set(&["BTC-USDC", "ETH-USDC"])
         );
-        assert_eq!(
-            canonical_pairs(&None, &None, &junction),
-            junction
-        );
+        assert_eq!(canonical_pairs(&None, &None, &junction), junction);
         assert_eq!(
             canonical_pairs(&None, &Some("SOL-USD".into()), &BTreeSet::new()),
             set(&["SOL-USD"])

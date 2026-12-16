@@ -261,7 +261,10 @@ mod tests {
             .output()
             .expect("git runs");
         let sha = String::from_utf8_lossy(&sha.stdout).trim().to_string();
-        assert!(sha.starts_with(&got) && got.len() >= 7, "got {got} for {sha}");
+        assert!(
+            sha.starts_with(&got) && got.len() >= 7,
+            "got {got} for {sha}"
+        );
         assert!(!got.starts_with("rust-"));
     }
 

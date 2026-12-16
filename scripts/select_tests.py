@@ -439,6 +439,12 @@ def commands(plan: Plan, only: str | None = None, *, parallel: bool = False,
             out.append((suite, ["npx", "vitest", "run"] if target == ALL
                         else ["npx", "vitest", "related", "--run", *target]))
         elif suite == "rust":
+            # Mirror ship-rust.sh's gates (fmt, clippy, test) so a tree that
+            # would abort the Rust ship fails here first.  rust-0.9.88
+            # shipped with 6 rustfmt diffs because this suite ran only
+            # `cargo test`, and ship-rust then refused at `cargo fmt --check`.
+            out.append((suite, ["cargo", "fmt", "--check"]))
+            out.append((suite, ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]))
             out.append((suite, ["cargo", "test", "--quiet", "--no-fail-fast"]))
         elif suite == "parity":
             out.append((suite, ["../backend/venv/bin/python3", "-m", "pytest", "-q",

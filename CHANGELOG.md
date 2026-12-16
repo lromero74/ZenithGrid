@@ -10,6 +10,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
+## [v5.0.12] - 2026-12-16
+
+### Fixed
+- Deploys that touch Rust code can now record their Deployed stamp again. The deploy tool was treating the Rust services as "did not restart" failures because it never restarts them itself (they release through the Rust ship step), so every such deploy withheld its stamp even when the Python services restarted correctly. The stale-process check now covers only the services the deploy tool actually restarts; Rust freshness stays proven by the Rust ship step, and a Python service that fails to restart still blocks the stamp.
+- The automated test gate now runs the same Rust checks the Rust release step requires (formatting, lint, tests, in that order), so a Rust change that would stop a release is caught by the gate instead of at ship time.
+
+## [rust-0.9.89] - 2026-12-16
+
+### Fixed
+- Rust source formatting now matches the current formatter across the linked-sync routes, so the Rust release step's format check passes and the v5.0.9 sync fixes can ship in the Rust backend. No behavior changed; the update is formatting only.
+
 ## [v5.0.11] - 2026-12-16
 
 ### Fixed
