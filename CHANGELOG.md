@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The header no longer clips your account name and Sign Out control off-screen on laptop-width windows, and the title and version stay on one line instead of wrapping. Secondary header items (season, BTC/ETH prices) now appear only on wide screens, matching the navigation labels. Account value chart event labels no longer pile up illegibly when trades and deposits cluster together.
+
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
