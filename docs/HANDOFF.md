@@ -1,5 +1,23 @@
 # v5 worktree handoff
 
+## Update 2026-12-16 (header geometry fix, v5.0.9 prep)
+
+v5.0.8 is live (deployed Dec 15 evening). Tonight's batches landed v5.0.3
+(cross-account linked-bot sync siblings), v5.0.4 (header overflow + chart
+labels), v5.0.5 + rust-0.9.87 (git-describe hardening), v5.0.6 (installer
+Defender exclusion; installer branch reconciled and deleted), v5.0.7 (header
+version legibility + chart label clustering), v5.0.8 (Linux Nuitka serialize
+for installer CI). In flight: PR #64 (sync residual: stored vs selected pair
+set + rebalancer budget drift, v5.0.9), a streak-repair refresh fix, and this
+header geometry fix (version stacked under the tagline, brand capped, right
+cluster shrinks through the account switcher, decorative dollar icon
+removed; width budget encoded in
+`frontend/src/test/headerResponsiveLayout.test.ts`). Deploy signal v2
+(`ops/deploy-status-signal`) is still unmerged, so fedora-deploy statuses
+remain absent and warmup close-out comes through Louis/host. Branches:
+main, release/v3.x, fix/sync-product-ids-diff, fix/zgctl-stale-guard,
+fix/header-version-placement.
+
 ## Update 2026-12-15 (Batch 1a)
 
 v5.0.0 was cut and v5.0.1 is live on the backend (the frontend is still the
