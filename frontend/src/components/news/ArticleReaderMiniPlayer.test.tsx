@@ -142,6 +142,109 @@ describe('ArticleReaderMiniPlayer offline wait', () => {
   })
 })
 
+describe('ArticleReaderMiniPlayer mini display toggle', () => {
+  const tickerWords = [
+    { text: 'Bitcoin', startTime: 0, endTime: 0.4 },
+    { text: 'rallies', startTime: 0.4, endTime: 0.8 },
+    { text: 'today', startTime: 0.8, endTime: 1.2 },
+  ]
+
+  beforeEach(() => {
+    setReaderOverrides({})
+    localStorage.clear()
+  })
+
+  function renderPlayer() {
+    return render(
+      <MemoryRouter>
+        <ArticleReaderMiniPlayer />
+      </MemoryRouter>,
+    )
+  }
+
+  test('shows the article title by default, with no ticker', () => {
+    renderPlayer()
+    expect(screen.getByText('BTC rallies')).toBeTruthy()
+    expect(screen.queryByTestId('mini-player-ticker')).toBeNull()
+  })
+
+  test('toggle switches to a text ticker with the spoken word highlighted', async () => {
+    const user = userEvent.setup()
+    setReaderOverrides({ words: tickerWords, currentWordIndex: 1 })
+    renderPlayer()
+
+    await user.click(screen.getByTitle('Show article text'))
+
+    const ticker = screen.getByTestId('mini-player-ticker')
+    expect(ticker).toBeTruthy()
+    expect(screen.queryByText('BTC rallies')).toBeNull()
+    const current = screen.getByText('rallies')
+    expect(current.className).toContain('bg-yellow-500/40')
+    expect(current.className).toContain('text-white')
+    expect(screen.getByText('Bitcoin').className).not.toContain('bg-yellow-500/40')
+    // Centering effect positions the strip via transform
+    const strip = ticker.firstElementChild as HTMLElement
+    expect(strip.style.transform).toContain('translateX')
+  })
+
+  test('toggle switches back to the title', async () => {
+    const user = userEvent.setup()
+    setReaderOverrides({ words: tickerWords, currentWordIndex: 0 })
+    renderPlayer()
+
+    await user.click(screen.getByTitle('Show article text'))
+    expect(screen.getByTestId('mini-player-ticker')).toBeTruthy()
+    await user.click(screen.getByTitle('Show title'))
+    expect(screen.getByText('BTC rallies')).toBeTruthy()
+    expect(screen.queryByTestId('mini-player-ticker')).toBeNull()
+  })
+
+  test('persists the choice and restores it on the next mount', async () => {
+    const user = userEvent.setup()
+    setReaderOverrides({ words: tickerWords, currentWordIndex: 0 })
+    const first = renderPlayer()
+
+    await user.click(screen.getByTitle('Show article text'))
+    expect(localStorage.getItem('article-mini-player-display')).toBe('text')
+
+    first.unmount()
+    renderPlayer()
+    expect(screen.getByTestId('mini-player-ticker')).toBeTruthy()
+    expect(screen.queryByText('BTC rallies')).toBeNull()
+  })
+
+  test('falls back to the title in text mode when no words are loaded yet', () => {
+    localStorage.setItem('article-mini-player-display', 'text')
+    setReaderOverrides({ words: [], currentWordIndex: -1 })
+    renderPlayer()
+    expect(screen.getByText('BTC rallies')).toBeTruthy()
+    expect(screen.queryByTestId('mini-player-ticker')).toBeNull()
+  })
+
+  test('ticker follows when the article changes mid-playback', () => {
+    localStorage.setItem('article-mini-player-display', 'text')
+    setReaderOverrides({ words: tickerWords, currentWordIndex: 0 })
+    const { rerender } = renderPlayer()
+    expect(screen.getByText('Bitcoin')).toBeTruthy()
+
+    setReaderOverrides({
+      words: [
+        { text: 'Ethereum', startTime: 0, endTime: 0.4 },
+        { text: 'dips', startTime: 0.4, endTime: 0.8 },
+      ],
+      currentWordIndex: 1,
+    })
+    rerender(
+      <MemoryRouter>
+        <ArticleReaderMiniPlayer />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText('Ethereum')).toBeTruthy()
+    expect(screen.getByText('dips').className).toContain('bg-yellow-500/40')
+    expect(screen.queryByText('Bitcoin')).toBeNull()
+  })
+})
+
 describe('ArticleReaderMiniPlayer queue menu', () => {
   test('keeps the reading queue inside a phone viewport', async () => {
     const user = userEvent.setup()
