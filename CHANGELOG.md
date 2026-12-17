@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Three YouTube sources in the news reader linked to the wrong channels. AI Explained and DW News had outdated channel links, and the "Matt Wolfe" source was actually pulling a completely unrelated channel's videos; all three now point at the real channels.
 
+## [v5.0.15] - 2026-12-17
+
+### Fixed
+- The Windows and Linux installer builds compile again. The Microsoft C compiler ran out of memory on the app's largest generated source file (the Google AI types module), which failed the Windows build outright and left the Linux build running long enough that the build machine was lost mid-run. Both builds now compile the generated C with the clang compiler instead, which has no such memory limit; the installer binary uses the same compiler so the two builds cannot drift apart, and the Windows build now checks in seconds, before the long compile starts, that its clang can read the system headers it needs. The Windows build runs on the previous-generation build image, whose system headers its clang can read (the newest image's headers require a newer clang than the image ships).
+- Three more Windows-only problems that the compiler failure had hidden are fixed: the build's self-check starts its throwaway Redis in a way current PowerShell accepts; the app no longer assumes a Unix-only system module exists when it starts (it only feeds a memory reading, which now reports as unavailable on Windows); and the finished Windows package is zipped with the archiver built into Windows instead of one the build machine does not have.
+
 ## [v5.0.14] - 2026-12-16
 
 ### Fixed
