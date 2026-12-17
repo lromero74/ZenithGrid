@@ -67,6 +67,8 @@ export function ArticleSection({
   const {
     openArticle,
     startPlaylist: startArticlePlaylist,
+    setReadNext,
+    setFilteredSet,
     isPlaying: isArticleReaderPlaying,
     currentIndex: articleReaderIndex,
     playlist: articlePlaylist,
@@ -117,6 +119,12 @@ export function ArticleSection({
 
   const allArticleItems = useMemo(() => paginatedNews.map(toArticleItem), [paginatedNews])
 
+  // Keep the reader's filtered set in sync so Read Next auto-advance
+  // follows the list the user currently sees, not a stale snapshot.
+  useEffect(() => {
+    setFilteredSet(allArticleItems)
+  }, [allArticleItems, setFilteredSet])
+
   return (
     <>
       {/* Read All controls */}
@@ -127,7 +135,9 @@ export function ArticleSection({
         <button
           onClick={() => {
             const isBrokenFilter = seenFilter === 'broken'
-            startArticlePlaylist(allArticleItems, 0, false, true, false, isBrokenFilter)
+            // Read All = start at the first filtered article with Read Next on.
+            setReadNext(true)
+            startArticlePlaylist(allArticleItems, 0, false, false, isBrokenFilter)
           }}
           disabled={paginatedNews.length === 0}
           className="flex items-center space-x-2 px-4 py-2 bg-green-600 hover:bg-green-500 disabled:bg-slate-600 disabled:cursor-not-allowed rounded-lg text-white font-medium transition-colors"

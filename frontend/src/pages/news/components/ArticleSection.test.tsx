@@ -10,10 +10,19 @@ const readerState = vi.hoisted(() => ({
   currentArticle: null as { url: string; title: string } | null,
 }))
 
+const readerMocks = vi.hoisted(() => ({
+  openArticle: vi.fn(),
+  startPlaylist: vi.fn(),
+  setReadNext: vi.fn(),
+  setFilteredSet: vi.fn(),
+}))
+
 vi.mock('../../../contexts/ArticleReaderContext', () => ({
   useArticleReader: () => ({
-    openArticle: vi.fn(),
-    startPlaylist: vi.fn(),
+    openArticle: readerMocks.openArticle,
+    startPlaylist: readerMocks.startPlaylist,
+    setReadNext: readerMocks.setReadNext,
+    setFilteredSet: readerMocks.setFilteredSet,
     isPlaying: readerState.isPlaying,
     currentIndex: 0,
     playlist: [],
@@ -241,6 +250,30 @@ describe('ArticleSection category narrows source pills', () => {
     NEWS_CATEGORIES.forEach((category) => {
       expect(screen.getByRole('button', { name: category })).toBeInTheDocument()
     })
+  })
+})
+
+describe('ArticleSection Read All wiring', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    readerState.isPlaying = false
+    readerState.currentArticle = null
+  })
+
+  test('syncs the filtered set into the reader and Read All enables Read Next', async () => {
+    const user = userEvent.setup()
+    renderSection()
+
+    // The section keeps the reader's filtered set in sync with what it shows.
+    expect(readerMocks.setFilteredSet).toHaveBeenCalled()
+    const synced = readerMocks.setFilteredSet.mock.calls[readerMocks.setFilteredSet.mock.calls.length - 1][0]
+    expect(synced.map((a: { url: string }) => a.url)).toEqual([article.url])
+
+    await user.click(screen.getByRole('button', { name: 'Read All' }))
+    expect(readerMocks.setReadNext).toHaveBeenCalledWith(true)
+    expect(readerMocks.startPlaylist).toHaveBeenCalledWith(
+      expect.any(Array), 0, false, false, false,
+    )
   })
 })
 

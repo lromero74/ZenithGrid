@@ -47,8 +47,8 @@ vi.mock('../../contexts/ArticleReaderContext', () => ({
     toggleVoiceCycle: vi.fn(),
     voiceEnabled: {},
     setVoiceSubscription: vi.fn(),
-    continuousPlay: true,
-    setContinuousPlay: vi.fn(),
+    readNext: true,
+    setReadNext: vi.fn(),
     pendingResume: null,
     resumeSession: vi.fn(),
     dismissResume: vi.fn(),
@@ -242,6 +242,35 @@ describe('ArticleReaderMiniPlayer mini display toggle', () => {
     expect(screen.getByText('Ethereum')).toBeTruthy()
     expect(screen.getByText('dips').className).toContain('bg-yellow-500/40')
     expect(screen.queryByText('Bitcoin')).toBeNull()
+  })
+})
+
+describe('ArticleReaderMiniPlayer Read Next toggle', () => {
+  beforeEach(() => {
+    setReaderOverrides({})
+  })
+
+  test('toggle is labeled Read Next and flips the preference', async () => {
+    const user = userEvent.setup()
+    const setReadNext = vi.fn()
+    setReaderOverrides({ readNext: true, setReadNext })
+    render(
+      <MemoryRouter>
+        <ArticleReaderMiniPlayer />
+      </MemoryRouter>,
+    )
+    await user.click(screen.getByTitle('Read Next: ON'))
+    expect(setReadNext).toHaveBeenCalledWith(false)
+  })
+
+  test('toggle shows OFF state when Read Next is disabled', () => {
+    setReaderOverrides({ readNext: false })
+    render(
+      <MemoryRouter>
+        <ArticleReaderMiniPlayer />
+      </MemoryRouter>,
+    )
+    expect(screen.getByTitle('Read Next: OFF')).toBeTruthy()
   })
 })
 

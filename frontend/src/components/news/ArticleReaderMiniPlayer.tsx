@@ -208,8 +208,8 @@ export function ArticleReaderMiniPlayer() {
     toggleVoiceCycle,
     voiceEnabled,
     setVoiceSubscription,
-    continuousPlay,
-    setContinuousPlay,
+    readNext,
+    setReadNext,
     isWaitingForConnection,
     offlineWaitMessage,
     pendingResume,
@@ -1002,15 +1002,15 @@ export function ArticleReaderMiniPlayer() {
                   </span>
                 </button>
 
-                {/* Continuous play toggle */}
+                {/* Read Next toggle */}
                 <button
-                  onClick={() => setContinuousPlay(!continuousPlay)}
+                  onClick={() => setReadNext(!readNext)}
                   className={`flex items-center justify-center rounded-full transition-colors ${
-                    continuousPlay
+                    readNext
                       ? 'bg-green-600/30 text-green-400 hover:bg-green-600/40'
                       : 'bg-slate-700 text-slate-400 hover:bg-slate-600'
                   } ${isExpanded ? 'w-10 h-10' : 'w-8 h-8'}`}
-                  title={continuousPlay ? 'Continuous play: ON' : 'Continuous play: OFF'}
+                  title={readNext ? 'Read Next: ON' : 'Read Next: OFF'}
                 >
                   <Repeat className={isExpanded ? 'w-5 h-5' : 'w-4 h-4'} />
                 </button>
