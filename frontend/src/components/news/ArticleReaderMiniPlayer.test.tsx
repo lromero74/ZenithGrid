@@ -1,5 +1,5 @@
-import { describe, test, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { ArticleReaderMiniPlayer } from './ArticleReaderMiniPlayer'
@@ -271,6 +271,149 @@ describe('ArticleReaderMiniPlayer Read Next toggle', () => {
       </MemoryRouter>,
     )
     expect(screen.getByTitle('Read Next: OFF')).toBeTruthy()
+  })
+})
+
+describe('ArticleReaderMiniPlayer expanded auto-scroll follow', () => {
+  const scrollWords = ['Alpha', 'beta', 'gamma', 'delta', 'epsilon'].map((text, i) => ({
+    text,
+    startTime: i * 0.4,
+    endTime: i * 0.4 + 0.4,
+  }))
+  const scrollIntoViewMock = vi.fn()
+
+  function expandedOverrides(currentWordIndex: number) {
+    return {
+      isExpanded: true,
+      isPlaying: false,
+      isPaused: false,
+      isReady: false,
+      articleContent: 'Alpha beta gamma delta epsilon',
+      words: scrollWords,
+      currentWordIndex,
+    }
+  }
+
+  function renderExpanded(currentWordIndex = 0) {
+    setReaderOverrides(expandedOverrides(currentWordIndex))
+    return render(
+      <MemoryRouter>
+        <ArticleReaderMiniPlayer />
+      </MemoryRouter>,
+    )
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function rerenderExpanded(rerender: any, currentWordIndex: number) {
+    setReaderOverrides(expandedOverrides(currentWordIndex))
+    rerender(
+      <MemoryRouter>
+        <ArticleReaderMiniPlayer />
+      </MemoryRouter>,
+    )
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    setReaderOverrides({})
+    scrollIntoViewMock.mockClear()
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+    Element.prototype.scrollTo = vi.fn()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  test('follows the spoken word when the user is not scrolling', () => {
+    const { rerender } = renderExpanded(0)
+    expect(scrollIntoViewMock).toHaveBeenCalled()
+    scrollIntoViewMock.mockClear()
+
+    rerenderExpanded(rerender, 2)
+    expect(scrollIntoViewMock).toHaveBeenCalled()
+  })
+
+  test('wheel scrolling suppresses the follow while the user reads ahead', () => {
+    const { rerender } = renderExpanded(0)
+    scrollIntoViewMock.mockClear()
+
+    fireEvent.wheel(screen.getByText('Alpha'))
+    rerenderExpanded(rerender, 2)
+
+    expect(scrollIntoViewMock).not.toHaveBeenCalled()
+  })
+
+  test('after scrolling stops, the view returns to the spoken word once the dwell passes', () => {
+    const { rerender } = renderExpanded(0)
+    fireEvent.wheel(screen.getByText('Alpha'))
+    scrollIntoViewMock.mockClear()
+    rerenderExpanded(rerender, 2)
+    expect(scrollIntoViewMock).not.toHaveBeenCalled()
+
+    act(() => {
+      vi.advanceTimersByTime(3000)
+    })
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1)
+
+    // Following resumes for subsequent words.
+    scrollIntoViewMock.mockClear()
+    rerenderExpanded(rerender, 3)
+    expect(scrollIntoViewMock).toHaveBeenCalled()
+  })
+
+  test('scrolling again during the dwell resets it', () => {
+    renderExpanded(0)
+    fireEvent.wheel(screen.getByText('Alpha'))
+    scrollIntoViewMock.mockClear()
+
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    fireEvent.wheel(screen.getByText('Alpha'))
+    act(() => {
+      vi.advanceTimersByTime(2000)
+    })
+    // 4s after the first wheel event but only 2s after the last: no return yet.
+    expect(scrollIntoViewMock).not.toHaveBeenCalled()
+
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('touch scrolling holds the follow until the finger lifts plus the dwell', () => {
+    const { rerender } = renderExpanded(0)
+    const word = screen.getByText('Alpha')
+    fireEvent.touchStart(word)
+    fireEvent.touchMove(word)
+    scrollIntoViewMock.mockClear()
+
+    rerenderExpanded(rerender, 2)
+    expect(scrollIntoViewMock).not.toHaveBeenCalled()
+
+    // Still touching: the dwell alone must not release the hold.
+    act(() => {
+      vi.advanceTimersByTime(5000)
+    })
+    expect(scrollIntoViewMock).not.toHaveBeenCalled()
+
+    fireEvent.touchEnd(word)
+    act(() => {
+      vi.advanceTimersByTime(3000)
+    })
+    expect(scrollIntoViewMock).toHaveBeenCalledTimes(1)
+  })
+
+  test('scroll keys (PageDown) also hold the follow', () => {
+    const { rerender } = renderExpanded(0)
+    scrollIntoViewMock.mockClear()
+
+    fireEvent.keyDown(document, { key: 'PageDown' })
+    rerenderExpanded(rerender, 2)
+
+    expect(scrollIntoViewMock).not.toHaveBeenCalled()
   })
 })
 

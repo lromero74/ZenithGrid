@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - The news reader's mini player can show the article text instead of the title. A toggle on the mini bar switches between the two; in text mode the words scroll ticker-style so the word currently being read aloud stays centered and highlighted, the same way the full reader view highlights it. The choice is remembered across sessions, and the title still shows until the reading voice's words are ready.
 
+- The news reader's continuous-play toggle is now "Read Next", and it is a real preference: it is remembered across sessions, and starting an article by clicking it no longer switches it off. Read All is simply the first article of the current filtered list with Read Next on. Auto-advance follows the list as it currently stands — jumping ahead by hand skips the articles in between instead of replaying them, and changing filters mid-article continues into the new list. In the expanded reader, scrolling to read ahead no longer fights the auto-scroll: the view stays where you put it and eases back to the spoken word a few seconds after you stop scrolling.
+
 ### Fixed
 - The Rust performance history (`docs/RUST_PERF.md`) regenerates again. Routes whose Python baseline errored on every request during a benchmark now show `n/a` for the Python numbers instead of crashing the report, and the rust-0.9.90 benchmark (135 routes) is recorded.
 
