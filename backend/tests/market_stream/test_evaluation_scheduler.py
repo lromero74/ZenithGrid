@@ -851,7 +851,7 @@ async def test_scheduler_bounds_repeated_worker_restarts_and_marks_worker_unheal
         telemetry = scheduler.worker_telemetry()
         assert telemetry["worker_restarts"] == 3
         assert telemetry["workers_unhealthy"] == 1
-        assert telemetry["workers_restarting"] == 0
+        assert telemetry["workers_restarting"] == 1
         assert telemetry["workers_alive"] == 0
         assert "respawning disabled" in caplog.text.lower()
         restart_intervals = [later - earlier for earlier, later in zip(start_times, start_times[1:])]
@@ -866,6 +866,55 @@ async def test_scheduler_bounds_repeated_worker_restarts_and_marks_worker_unheal
         assert starts == stopped_starts
         assert scheduler.worker_telemetry()["workers_alive"] == 0
         await pulse
+    finally:
+        await scheduler.stop()
+
+
+@pytest.mark.asyncio
+async def test_scheduler_revives_worker_after_restart_limit_probation(monkeypatch):
+    monkeypatch.setattr("app.market_stream.evaluation_scheduler.WORKER_RESTART_BASE_DELAY_SECONDS", 0.02, raising=False)
+    monkeypatch.setattr("app.market_stream.evaluation_scheduler.MAX_WORKER_RESTARTS_PER_WINDOW", 3, raising=False)
+    monkeypatch.setattr("app.market_stream.evaluation_scheduler.WORKER_REVIVAL_DELAY_SECONDS", 0.05, raising=False)
+    subscription = _subscription(requirements=(("ONE_MINUTE", 1),))
+    index = StreamSubscriptionIndex((subscription,))
+    pipeline = StreamCandlePipeline(redis=AsyncMock())
+    pipeline.configure_requirements(index.requirements)
+    pipeline.store.append(_candle(60), recorded_at=NOW)
+    snapshot = await _snapshot(pipeline, as_of_end=120, requirements={"ONE_MINUTE": 1})
+    scheduler = _scheduler(index, AsyncMock(side_effect=_result), worker_count=1)
+    original_worker = scheduler.run_worker
+    failing = True
+    starts = 0
+
+    async def flaky_worker(worker_id):
+        nonlocal starts
+        starts += 1
+        if failing:
+            raise RuntimeError("persistent worker failure")
+        await original_worker(worker_id)
+
+    scheduler.run_worker = flaky_worker
+    await scheduler.start()
+    try:
+        deadline = asyncio.get_running_loop().time() + 1.0
+        while not scheduler.worker_telemetry().get("worker_restart_limit_reached", False):
+            if asyncio.get_running_loop().time() >= deadline:
+                pytest.fail("worker restart limit was not surfaced")
+            await asyncio.sleep(0.005)
+        assert scheduler.worker_telemetry()["workers_alive"] == 0
+
+        failing = False
+        deadline = asyncio.get_running_loop().time() + 1.0
+        while scheduler.worker_telemetry()["workers_alive"] != 1:
+            if asyncio.get_running_loop().time() >= deadline:
+                pytest.fail("worker was not revived after its restart-limit probation")
+            await asyncio.sleep(0.005)
+
+        assert scheduler.worker_telemetry()["workers_unhealthy"] == 0
+        scheduler.enqueue_work(ShadowEvaluationWork(subscription, "ONE_MINUTE", 60, snapshot))
+        await asyncio.wait_for(scheduler.join(), timeout=0.5)
+        assert scheduler.completed_work == 1
+        assert scheduler.pending_work == 0
     finally:
         await scheduler.stop()
 

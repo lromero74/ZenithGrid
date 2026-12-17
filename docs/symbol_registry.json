@@ -2255,6 +2255,7 @@
         "_notify_terminal",
         "_process_work",
         "_restart_worker",
+        "_revive_worker",
         "_run_with_retries",
         "_spawn_worker",
         "_worker_done",
