@@ -5,13 +5,14 @@
  */
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
-import { Play, Pause, SkipBack, SkipForward, X, Maximize2, Minimize2, ListVideo, ExternalLink, RotateCcw, Volume2, Volume1, VolumeX, RefreshCw, Repeat, AlertCircle } from 'lucide-react'
+import { Play, Pause, SkipBack, SkipForward, X, Maximize2, Minimize2, ListVideo, ExternalLink, RotateCcw, Volume2, Volume1, VolumeX, RefreshCw, Repeat, AlertCircle, CaseSensitive, Heading1 } from 'lucide-react'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useArticleReader } from '../../contexts/ArticleReaderContext'
 import { markdownToPlainText, scrollToArticle } from '../../utils/newsHelpers'
 import { CATEGORY_COLORS } from '../../types/newsTypes'
 import { useHasPermission } from '../../hooks/usePermission'
 import { articlePickerVoices, TTS_VOICES_BY_ID, VOICE_CYCLE_IDS } from '../../constants/voices'
+import type { WordTiming } from '../../hooks/useTTSSync'
 import { TTSResumeBanner } from './TTSResumeBanner'
 import { TTSVoiceSpeedSelects } from './TTSVoiceSpeedSelects'
 import { TTSEngineBadge } from './TTSEngineBadge'
@@ -107,6 +108,78 @@ const VolumeControls = React.memo(function VolumeControls({
   )
 })
 
+// Mini-mode text ticker: scrolls the article text so the currently spoken
+// word stays centered and highlighted, driven by the same words /
+// currentWordIndex state the expanded reader highlights from.
+function MiniPlayerTicker({ words, currentWordIndex }: { words: WordTiming[]; currentWordIndex: number }) {
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const stripRef = useRef<HTMLDivElement>(null)
+  const wordRefs = useRef<(HTMLSpanElement | null)[]>([])
+  const prevHighlightRef = useRef<number>(-1)
+
+  // New article: the strip re-renders with fresh spans, so forget the
+  // previously highlighted index before the highlight effect runs.
+  useEffect(() => {
+    prevHighlightRef.current = -1
+  }, [words])
+
+  // O(1) word highlighting via direct DOM manipulation, same pattern and
+  // classes as the expanded reader — word changes don't re-render.
+  useEffect(() => {
+    const prev = prevHighlightRef.current
+    if (prev >= 0 && wordRefs.current[prev]) {
+      const el = wordRefs.current[prev]!
+      el.classList.remove('bg-yellow-500/40', 'text-white', 'font-medium')
+      el.classList.add('text-slate-300')
+    }
+    if (currentWordIndex >= 0 && wordRefs.current[currentWordIndex]) {
+      const el = wordRefs.current[currentWordIndex]!
+      el.classList.remove('text-slate-300')
+      el.classList.add('bg-yellow-500/40', 'text-white', 'font-medium')
+    }
+    prevHighlightRef.current = currentWordIndex
+  }, [currentWordIndex, words])
+
+  // Center the current word by translating the strip — direct DOM update,
+  // same pattern as the progress bar.
+  useEffect(() => {
+    const viewport = viewportRef.current
+    const strip = stripRef.current
+    const wordEl = currentWordIndex >= 0 ? wordRefs.current[currentWordIndex] : null
+    if (!viewport || !strip || !wordEl) return
+    const x = viewport.clientWidth / 2 - (wordEl.offsetLeft + wordEl.offsetWidth / 2)
+    strip.style.transform = `translateX(${x}px)`
+  }, [currentWordIndex, words])
+
+  return (
+    <div
+      ref={viewportRef}
+      data-testid="mini-player-ticker"
+      className="relative flex-1 min-w-0 h-5 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_24px,black_calc(100%-24px),transparent)]"
+    >
+      <div
+        ref={stripRef}
+        className="absolute left-0 top-0 flex items-center gap-1 whitespace-nowrap transition-transform duration-300 ease-linear will-change-transform"
+      >
+        {words.map((word, i) => (
+          <span
+            key={i}
+            ref={(el) => { wordRefs.current[i] = el }}
+            className="text-sm px-0.5 rounded transition-colors duration-150 text-slate-300"
+          >
+            {word.text}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// Mini bar display preference (title vs text ticker), persisted like the
+// other reader preferences in localStorage.
+const MINI_DISPLAY_MODE_KEY = 'article-mini-player-display'
+type MiniDisplayMode = 'title' | 'text'
+
 export function ArticleReaderMiniPlayer() {
   const canWritePrefs = useHasPermission('preferences:write')
   const {
@@ -164,6 +237,24 @@ export function ArticleReaderMiniPlayer() {
   const navigate = useNavigate()
   const location = useLocation()
 
+  const [miniDisplayMode, setMiniDisplayMode] = useState<MiniDisplayMode>(() => {
+    try {
+      return localStorage.getItem(MINI_DISPLAY_MODE_KEY) === 'text' ? 'text' : 'title'
+    } catch {
+      return 'title'
+    }
+  })
+  const toggleMiniDisplayMode = useCallback(() => {
+    setMiniDisplayMode(prev => {
+      const next: MiniDisplayMode = prev === 'title' ? 'text' : 'title'
+      try {
+        localStorage.setItem(MINI_DISPLAY_MODE_KEY, next)
+      } catch {
+        // Ignore localStorage errors
+      }
+      return next
+    })
+  }, [])
   const [showPlaylistDropdown, setShowPlaylistDropdown] = useState(false)
   const [showSettingsDropdown, setShowSettingsDropdown] = useState(false)
   const [hoveredPlaylistIndex, setHoveredPlaylistIndex] = useState<number | null>(null)
@@ -677,10 +768,25 @@ export function ArticleReaderMiniPlayer() {
                     Regen
                   </button>
                 )}
-                <h4 className="text-sm font-medium text-white truncate flex-1">
-                  {currentArticle.title}
-                </h4>
+                {miniDisplayMode === 'text' && words.length > 0 ? (
+                  <MiniPlayerTicker words={words} currentWordIndex={currentWordIndex} />
+                ) : (
+                  <h4 className="text-sm font-medium text-white truncate flex-1">
+                    {currentArticle.title}
+                  </h4>
+                )}
                 <div className="flex items-center gap-2 text-xs text-slate-500 flex-shrink-0">
+                  <button
+                    onClick={toggleMiniDisplayMode}
+                    className="flex items-center justify-center w-6 h-6 rounded bg-slate-700 hover:bg-slate-600 text-slate-300 hover:text-white transition-colors flex-shrink-0"
+                    title={miniDisplayMode === 'title' ? 'Show article text' : 'Show title'}
+                    aria-label={miniDisplayMode === 'title' ? 'Show article text' : 'Show title'}
+                    aria-pressed={miniDisplayMode === 'text'}
+                  >
+                    {miniDisplayMode === 'title'
+                      ? <CaseSensitive className="w-3.5 h-3.5" />
+                      : <Heading1 className="w-3.5 h-3.5" />}
+                  </button>
                   <span>{voiceInfo.name}</span>
                   <TTSEngineBadge engine={engine} />
                   <span>{currentIndex + 1}/{playlist.length}</span>
