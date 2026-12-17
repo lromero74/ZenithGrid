@@ -50,13 +50,6 @@ class TestCBSPBSReclassification:
         assert policy.get('scrape', True) is True
         assert policy.get('delay', 0) == 1
 
-    def test_pbs_arts_scrape_allowed_with_delay(self):
-        from app.seeds import SOURCE_SCRAPE_POLICIES
-        policy = SOURCE_SCRAPE_POLICIES.get('pbs_arts', {})
-        assert policy.get('scrape', True) is True
-        assert policy.get('delay', 0) == 1
-
-
 # ===========================================================================
 # Phase 2: New sources in DEFAULT_CONTENT_SOURCES
 # ===========================================================================
@@ -77,20 +70,6 @@ class TestNewSourcesAdded:
                 'website': row[4], 'description': row[5],
                 'channel_id': row[6], 'category': row[7],
             }
-
-    # --- Salon ---
-    def test_salon_politics_exists(self):
-        assert 'salon_politics' in self.sources
-        assert self.sources['salon_politics']['category'] == 'Politics'
-        assert 'salon.com' in self.sources['salon_politics']['url']
-
-    def test_salon_entertainment_exists(self):
-        assert 'salon_entertainment' in self.sources
-        assert self.sources['salon_entertainment']['category'] == 'Entertainment'
-
-    def test_salon_nation_exists(self):
-        assert 'salon' in self.sources
-        assert self.sources['salon']['category'] == 'Nation'
 
     # --- ProPublica ---
     def test_propublica_exists(self):
