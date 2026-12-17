@@ -9,6 +9,7 @@ import { Play, Pause, SkipBack, SkipForward, X, Maximize2, Minimize2, ListVideo,
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useArticleReader } from '../../contexts/ArticleReaderContext'
 import { markdownToPlainText, scrollToArticle } from '../../utils/newsHelpers'
+import { useFollowScroll } from './useFollowScroll'
 import { CATEGORY_COLORS } from '../../types/newsTypes'
 import { useHasPermission } from '../../hooks/usePermission'
 import { articlePickerVoices, TTS_VOICES_BY_ID, VOICE_CYCLE_IDS } from '../../constants/voices'
@@ -208,8 +209,8 @@ export function ArticleReaderMiniPlayer() {
     toggleVoiceCycle,
     voiceEnabled,
     setVoiceSubscription,
-    continuousPlay,
-    setContinuousPlay,
+    readNext,
+    setReadNext,
     isWaitingForConnection,
     offlineWaitMessage,
     pendingResume,
@@ -317,28 +318,9 @@ export function ArticleReaderMiniPlayer() {
     }
   }, [showPlaylistDropdown, showSettingsDropdown])
 
-  // Auto-scroll to keep current word visible in expanded mode
-  useEffect(() => {
-    if (isExpanded && currentWordIndex >= 0 && wordRefs.current[currentWordIndex] && contentRef.current) {
-      const wordEl = wordRefs.current[currentWordIndex]
-      const container = contentRef.current
-
-      if (wordEl) {
-        const wordRect = wordEl.getBoundingClientRect()
-        const containerRect = container.getBoundingClientRect()
-
-        const isAbove = wordRect.top < containerRect.top + 50
-        const isBelow = wordRect.bottom > containerRect.bottom - 50
-
-        if (isAbove || isBelow) {
-          wordEl.scrollIntoView({
-            behavior: 'smooth',
-            block: 'center',
-          })
-        }
-      }
-    }
-  }, [currentWordIndex, isExpanded])
+  // Follow-scroll for the expanded reader: keep the spoken word in
+  // view, yielding to the user's own panning (see useFollowScroll).
+  useFollowScroll({ contentRef, wordRefs, currentWordIndex, isExpanded })
 
   // O(1) word highlighting via direct DOM manipulation (P1)
   useEffect(() => {
@@ -1002,15 +984,15 @@ export function ArticleReaderMiniPlayer() {
                   </span>
                 </button>
 
-                {/* Continuous play toggle */}
+                {/* Read Next toggle */}
                 <button
-                  onClick={() => setContinuousPlay(!continuousPlay)}
+                  onClick={() => setReadNext(!readNext)}
                   className={`flex items-center justify-center rounded-full transition-colors ${
-                    continuousPlay
+                    readNext
                       ? 'bg-green-600/30 text-green-400 hover:bg-green-600/40'
                       : 'bg-slate-700 text-slate-400 hover:bg-slate-600'
                   } ${isExpanded ? 'w-10 h-10' : 'w-8 h-8'}`}
-                  title={continuousPlay ? 'Continuous play: ON' : 'Continuous play: OFF'}
+                  title={readNext ? 'Read Next: ON' : 'Read Next: OFF'}
                 >
                   <Repeat className={isExpanded ? 'w-5 h-5' : 'w-4 h-4'} />
                 </button>

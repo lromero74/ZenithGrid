@@ -53,9 +53,11 @@ export interface ArticleReaderContextType {
   voiceEnabled: Record<string, boolean>
   setVoiceSubscription: (voiceId: string, enabled: boolean) => void
 
-  // Continuous play
-  continuousPlay: boolean
-  setContinuousPlay: (enabled: boolean) => void
+  // Read Next (auto-advance to the next article when one finishes)
+  readNext: boolean
+  setReadNext: (enabled: boolean) => void
+  // Sync the news list's current filtered set; auto-advance follows it
+  setFilteredSet: (articles: ArticleItem[]) => void
 
   // Offline wait (dead-zone guard): network errors freeze the playlist
   // instead of skipping. True while waiting for reconnection.
@@ -70,7 +72,7 @@ export interface ArticleReaderContextType {
 
   // Actions
   openArticle: (article: ArticleItem, allArticles?: ArticleItem[]) => void
-  startPlaylist: (articles: ArticleItem[], startIndex?: number, startExpanded?: boolean, startContinuousPlay?: boolean, userInitiated?: boolean, retryBroken?: boolean) => void
+  startPlaylist: (articles: ArticleItem[], startIndex?: number, startExpanded?: boolean, userInitiated?: boolean, retryBroken?: boolean) => void
   stopPlaylist: () => void
   playArticle: (index: number) => void
   nextArticle: () => void
@@ -105,7 +107,8 @@ export interface TTSSession {
   playlist: ArticleItem[]
   currentIndex: number
   timestamp: number
-  continuousPlay: boolean
+  readNext: boolean
+  continuousPlay?: boolean  // Legacy field, from sessions saved before the Read Next rename
   currentTime?: number    // Playback position in seconds
   voice?: string          // Voice ID used for the current article
   playbackRate?: number   // Playback speed
