@@ -54,7 +54,7 @@ DEFAULT_CONTENT_SOURCES = [
         'Crypto news, guides & price analysis', None, 'CryptoCurrency',
     ),
     (
-        'blockworks', 'Blockworks', 'news', 'https://blockworks.co/feed', 'https://blockworks.co',
+        'blockworks', 'Blockworks', 'news', 'https://blockworks.com/feed', 'https://blockworks.com',
         'Crypto & DeFi institutional news', None, 'CryptoCurrency',
     ),
     (
@@ -86,7 +86,7 @@ DEFAULT_CONTENT_SOURCES = [
         'https://bitcoinist.com', 'Bitcoin & blockchain news', None, 'CryptoCurrency',
     ),
     (
-        'u_today', 'U.Today', 'news', 'https://u.today/rss',
+        'u_today', 'U.Today', 'news', 'https://u.today/rss.php',
         'https://u.today', 'Crypto market news', None, 'CryptoCurrency',
     ),
     (
@@ -94,16 +94,8 @@ DEFAULT_CONTENT_SOURCES = [
         'https://coinjournal.net', 'Crypto news & guides', None, 'CryptoCurrency',
     ),
     (
-        'the_crypto_basic', 'The Crypto Basic', 'news', 'https://thecryptobasic.com/feed/',
-        'https://thecryptobasic.com', 'Crypto news & education', None, 'CryptoCurrency',
-    ),
-    (
         'crypto_briefing', 'Crypto Briefing', 'news', 'https://cryptobriefing.com/feed/',
         'https://cryptobriefing.com', 'Crypto research & analysis', None, 'CryptoCurrency',
-    ),
-    (
-        'watcher_guru', 'Watcher Guru', 'news', 'https://watcher.guru/news/feed',
-        'https://watcher.guru', 'Crypto & finance news', None, 'CryptoCurrency',
     ),
     (
         'blockchain_news', 'Blockchain.News', 'news', 'https://blockchain.news/rss/',
@@ -191,17 +183,13 @@ DEFAULT_CONTENT_SOURCES = [
     ),
     # ===== AI =====
     (
-        'openai_blog', 'OpenAI Blog', 'news', 'https://openai.com/blog/rss.xml', 'https://openai.com/blog',
+        'openai_blog', 'OpenAI Blog', 'news', 'https://openai.com/news/rss.xml', 'https://openai.com/blog',
         'OpenAI announcements & research', None, 'AI',
     ),
     (
         'mit_tech_ai', 'MIT Tech Review AI', 'news',
         'https://www.technologyreview.com/topic/artificial-intelligence/feed',
         'https://www.technologyreview.com/topic/artificial-intelligence', 'AI research & industry analysis', None, 'AI',
-    ),
-    (
-        'the_ai_beat', 'VentureBeat AI', 'news', 'https://venturebeat.com/category/ai/feed/',
-        'https://venturebeat.com/category/ai', 'Enterprise AI news & analysis', None, 'AI',
     ),
     # AI video sources
     (
@@ -213,17 +201,20 @@ DEFAULT_CONTENT_SOURCES = [
     (
         'ai_explained', 'AI Explained', 'video',
         'https://www.youtube.com/feeds/videos.xml?channel_id=UCNJ1Ymd5yFuUPtn21xtRbbw',
-        'https://www.youtube.com/@aiaborz', 'Clear AI news and explanations', 'UCNJ1Ymd5yFuUPtn21xtRbbw', 'AI',
+        'https://www.youtube.com/@aiexplained-official', 'Clear AI news and explanations',
+        'UCNJ1Ymd5yFuUPtn21xtRbbw', 'AI',
     ),
     (
         'matt_wolfe', 'Matt Wolfe', 'video',
-        'https://www.youtube.com/feeds/videos.xml?channel_id=UCJtUOos_MwJa_Ewii-R3cJA',
-        'https://www.youtube.com/@maborz', 'AI tools, news & tutorials', 'UCJtUOos_MwJa_Ewii-R3cJA', 'AI',
+        'https://www.youtube.com/feeds/videos.xml?channel_id=UC5Wz4fFacYuON6IKbhSa7Zw',
+        'https://www.youtube.com/@MattVidPro', 'AI tools, news & tutorials',
+        'UC5Wz4fFacYuON6IKbhSa7Zw', 'AI',
     ),
     # ===== Finance =====
     (
-        'yahoo_finance_news', 'Yahoo Finance', 'news', 'https://finance.yahoo.com/news/rssindex',
-        'https://finance.yahoo.com', 'Financial news & market analysis', None, 'Finance',
+        'marketwatch_top_stories', 'MarketWatch Top Stories', 'news',
+        'https://feeds.content.dowjones.io/public/rss/mw_topstories',
+        'https://www.marketwatch.com', 'Top stories & market news', None, 'Finance',
     ),
     (
         'motley_fool', 'Motley Fool', 'news', 'https://www.fool.com/feeds/index.aspx', 'https://www.fool.com',
@@ -270,16 +261,8 @@ DEFAULT_CONTENT_SOURCES = [
         'https://www.pbs.org/newshour/world', 'PBS world coverage', None, 'World',
     ),
     (
-        'voa_news', 'VOA News', 'news', 'https://www.voanews.com/api/z-pqpevi$mqe',
-        'https://www.voanews.com', 'Voice of America world news', None, 'World',
-    ),
-    (
         'global_voices', 'Global Voices', 'news', 'https://globalvoices.org/feed/',
         'https://globalvoices.org', 'Citizen media & global news', None, 'World',
-    ),
-    (
-        'rferl', 'RFE/RL', 'news', 'https://www.rferl.org/api/z-pqpevi$mqe',
-        'https://www.rferl.org', 'Radio Free Europe / Radio Liberty', None, 'World',
     ),
     (
         'africanews', 'Africanews', 'news', 'https://www.africanews.com/feed',
@@ -288,6 +271,10 @@ DEFAULT_CONTENT_SOURCES = [
     (
         'scmp', 'SCMP', 'news', 'https://www.scmp.com/rss/91/feed',
         'https://www.scmp.com', 'South China Morning Post', None, 'World',
+    ),
+    (
+        'un_news', 'UN News', 'news', 'https://news.un.org/feed/subscribe/en/news/all/rss.xml',
+        'https://news.un.org', 'United Nations global news', None, 'World',
     ),
     # ===== Politics =====
     (
@@ -325,10 +312,6 @@ DEFAULT_CONTENT_SOURCES = [
     ),
     # Full-article sources (robots.txt verified)
     (
-        'salon_politics', 'Salon Politics', 'news', 'https://www.salon.com/category/politics/feed',
-        'https://www.salon.com', 'Progressive news & commentary', None, 'Politics',
-    ),
-    (
         'propublica', 'ProPublica', 'news', 'https://feeds.propublica.org/propublica/main',
         'https://www.propublica.org', 'Pulitzer-winning investigative journalism', None, 'Politics',
     ),
@@ -351,10 +334,6 @@ DEFAULT_CONTENT_SOURCES = [
         'https://www.pbs.org/newshour', 'In-depth US news', None, 'Nation',
     ),
     (
-        'ap_news', 'AP News', 'news', 'https://feedx.net/rss/ap.xml', 'https://apnews.com',
-        'Associated Press top stories', None, 'Nation',
-    ),
-    (
         'cbs_news_us', 'CBS News US', 'news', 'https://www.cbsnews.com/latest/rss/us',
         'https://www.cbsnews.com/us', 'CBS US news', None, 'Nation',
     ),
@@ -368,15 +347,11 @@ DEFAULT_CONTENT_SOURCES = [
     ),
     # Full-article sources (robots.txt verified)
     (
-        'salon', 'Salon', 'news', 'https://www.salon.com/feed/',
-        'https://www.salon.com', 'News, politics & culture', None, 'Nation',
-    ),
-    (
         'independent_nation', 'The Independent US', 'news', 'https://www.independent.co.uk/news/rss',
         'https://www.independent.co.uk', 'UK perspective on US & world news', None, 'Nation',
     ),
     (
-        'common_dreams', 'Common Dreams', 'news', 'https://www.commondreams.org/rss.xml',
+        'common_dreams', 'Common Dreams', 'news', 'https://www.commondreams.org/feeds/feed.rss',
         'https://www.commondreams.org', 'Progressive US news', None, 'Nation',
     ),
     # ===== Business =====
@@ -386,7 +361,7 @@ DEFAULT_CONTENT_SOURCES = [
         'Business & financial news', None, 'Business',
     ),
     (
-        'business_insider', 'Business Insider', 'news', 'https://www.businessinsider.com/rss',
+        'business_insider', 'Business Insider', 'news', 'https://feeds.businessinsider.com/custom/all',
         'https://www.businessinsider.com', 'Business & tech news', None, 'Business',
     ),
     (
@@ -413,10 +388,6 @@ DEFAULT_CONTENT_SOURCES = [
     (
         'pbs_economy', 'PBS NewsHour Economy', 'news', 'https://www.pbs.org/newshour/feeds/rss/economy',
         'https://www.pbs.org/newshour/economy', 'PBS economic coverage', None, 'Business',
-    ),
-    (
-        'politico_economy', 'Politico Economy', 'news', 'https://rss.politico.com/economy.xml',
-        'https://www.politico.com/economy', 'Economic policy news', None, 'Business',
     ),
     (
         'entrepreneur', 'Entrepreneur', 'news', 'https://www.entrepreneur.com/rss-feed/latest',
@@ -499,16 +470,7 @@ DEFAULT_CONTENT_SOURCES = [
         'https://abcnews.go.com/abcnews/entertainmentheadlines',
         'https://abcnews.com/entertainment', 'ABC entertainment headlines', None, 'Entertainment',
     ),
-    (
-        'pbs_arts', 'PBS NewsHour Arts', 'news', 'https://www.pbs.org/newshour/feeds/rss/arts',
-        'https://www.pbs.org/newshour/arts', 'PBS arts coverage', None, 'Entertainment',
-    ),
     # Full-article sources (robots.txt verified)
-    (
-        'salon_entertainment', 'Salon Entertainment', 'news',
-        'https://www.salon.com/category/entertainment/feed',
-        'https://www.salon.com', 'Entertainment news & culture', None, 'Entertainment',
-    ),
     (
         'et_online', 'ET Online', 'news', 'https://www.etonline.com/news/rss',
         'https://www.etonline.com', 'Celebrity & entertainment news', None, 'Entertainment',
@@ -613,8 +575,8 @@ DEFAULT_CONTENT_SOURCES = [
         'Health & pharma reporting', None, 'Health',
     ),
     (
-        'npr_health', 'NPR Health', 'news', 'https://feeds.npr.org/103537970/rss.xml',
-        'https://www.npr.org/sections/health', 'Public health news', None, 'Health',
+        'kff_health_news', 'KFF Health News', 'news', 'https://kffhealthnews.org/feed/',
+        'https://kffhealthnews.org', 'Nonprofit health policy news', None, 'Health',
     ),
     (
         'science_daily_health', 'Science Daily Health', 'news', 'https://www.sciencedaily.com/rss/health_medicine.xml',
@@ -633,16 +595,8 @@ DEFAULT_CONTENT_SOURCES = [
         'https://www.genengnews.com', 'Genetics & biotech news', None, 'Health',
     ),
     (
-        'who_news', 'WHO News', 'news', 'https://www.who.int/rss-feeds/news-english.xml', 'https://www.who.int',
-        'World Health Organization', None, 'Health',
-    ),
-    (
         'nutrition_org', 'Nutrition.org', 'news', 'https://nutrition.org/feed/', 'https://nutrition.org',
         'Nutrition science & research', None, 'Health',
-    ),
-    (
-        'self_wellness', 'SELF', 'news', 'https://www.self.com/feed/rss', 'https://www.self.com', 'Wellness & fitness',
-        None, 'Health',
     ),
     (
         'bbc_health', 'BBC Health', 'news', 'https://feeds.bbci.co.uk/news/health/rss.xml',
@@ -671,13 +625,14 @@ DEFAULT_CONTENT_SOURCES = [
     ),
     # ===== World video sources =====
     (
-        'wion', 'WION', 'video', 'https://www.youtube.com/feeds/videos.xml?channel_id=UCWEIPvoxRwn6llPOIn555rQ',
-        'https://www.youtube.com/@WIONews', 'World Is One News - international coverage', 'UCWEIPvoxRwn6llPOIn555rQ',
-        'World',
+        'france24', 'FRANCE 24 English', 'video',
+        'https://www.youtube.com/feeds/videos.xml?channel_id=UCQfwfsi5VrQ8yKZ-UWmAEFg',
+        'https://www.youtube.com/@France24_en', 'International news from FRANCE 24',
+        'UCQfwfsi5VrQ8yKZ-UWmAEFg', 'World',
     ),
     (
         'dw_news', 'DW News', 'video', 'https://www.youtube.com/feeds/videos.xml?channel_id=UCknLrEdhRCp1aegoMqRaCZg',
-        'https://www.youtube.com/@daborintv', 'Deutsche Welle international news', 'UCknLrEdhRCp1aegoMqRaCZg', 'World',
+        'https://www.youtube.com/@dwnews', 'Deutsche Welle international news', 'UCknLrEdhRCp1aegoMqRaCZg', 'World',
     ),
     (
         'channel4_news', 'Channel 4 News', 'video',
@@ -812,6 +767,13 @@ DEAD_SOURCES = [
     # CNN RSS feeds frozen since August 2024 — rss.cnn.com returns stale content
     'cnn_world', 'cnn_politics', 'cnn_us', 'cnn_business',
     'cnn_tech', 'cnn_entertainment', 'cnn_health',
+    # Dropped in the 2026-12-16 source audit: dead/stale feeds, the
+    # unofficial AP mirror, Salon, and VentureBeat (429 on every prod fetch)
+    'watcher_guru', 'the_crypto_basic', 'voa_news', 'rferl', 'ap_news',
+    'salon', 'salon_politics', 'salon_entertainment',
+    'who_news', 'self_wellness', 'pbs_arts', 'politico_economy', 'the_ai_beat',
+    # Replaced keys (successors are in DEFAULT_CONTENT_SOURCES)
+    'yahoo_finance_news', 'npr_health', 'wion',
 ]
 
 # Per-source scraping policies based on robots.txt audit.
@@ -821,12 +783,9 @@ DEAD_SOURCES = [
 SOURCE_SCRAPE_POLICIES = {
     # RSS-only (robots.txt blocks AI bots/scrapers)
     'coindesk': {'scrape': False},
+    'marketwatch_top_stories': {'scrape': False},
     'mit_tech_ai': {'scrape': False},
-    'the_ai_beat': {'scrape': False},
-    'yahoo_finance_news': {'scrape': False},
     'npr_news': {'scrape': False},
-    'npr_health': {'scrape': False},
-    'ap_news': {'scrape': False},
     'cnbc_business': {'scrape': False},
     'engadget': {'scrape': False},
     'ars_technica': {'scrape': False},
@@ -840,10 +799,8 @@ SOURCE_SCRAPE_POLICIES = {
     'stat_news': {'scrape': False},
     'the_lancet': {'scrape': False, 'delay': 1},
     'nature_medicine': {'scrape': False},
-    'self_wellness': {'scrape': False},
     'business_insider': {'scrape': False},
     'genetic_engineering_news': {'scrape': False, 'delay': 10},
-    'who_news': {'scrape': False},
     'pbs_newshour': {'delay': 1},  # Reclassified: robots.txt allows our user-agent
     'cbs_sports': {},  # Reclassified: robots.txt only blocks GPTBot, not ZenithGrid
     # BBC — main site blocks scrapers; RSS via feeds.bbci.co.uk is fine
@@ -855,7 +812,7 @@ SOURCE_SCRAPE_POLICIES = {
     'bbc_sport': {'scrape': False},
     'bbc_science': {'scrape': False},
     'bbc_health': {'scrape': False},
-    # NPR — additional category feeds (npr_news & npr_health already above)
+    # NPR — additional category feeds (npr_news already above)
     'npr_world': {'scrape': False},
     'npr_politics': {'scrape': False},
     'npr_business': {'scrape': False},
@@ -893,14 +850,12 @@ SOURCE_SCRAPE_POLICIES = {
     'pbs_world': {'scrape': False, 'delay': 1},
     'pbs_politics': {'delay': 1},  # Reclassified for full-article coverage
     'pbs_economy': {'scrape': False, 'delay': 1},
-    'pbs_arts': {'delay': 1},  # Reclassified for full-article coverage
     'pbs_science': {'scrape': False, 'delay': 1},
     'pbs_health': {'scrape': False, 'delay': 1},
     # The Hill — blocks scrapers
     'the_hill': {'scrape': False},
     # Politico — blocks scrapers
     'politico': {'scrape': False},
-    'politico_economy': {'scrape': False},
     'politico_tech': {'scrape': False},
     'politico_healthcare': {'scrape': False},
     # Permissive but with crawl delays

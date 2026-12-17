@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
 
+- The built-in news lineup was refreshed after a full source audit. Dead and stale feeds are gone (Watcher Guru, The Crypto Basic, VOA, RFE/RL, the AP feed, all three Salon feeds, WHO, SELF, PBS Arts, Politico Economy, and VentureBeat, which the server could no longer fetch). MarketWatch Top Stories replaces Yahoo Finance, KFF Health News replaces NPR Health, FRANCE 24 English replaces WION, and UN News joins the World section. Blockworks, U.Today, OpenAI, Business Insider, and Common Dreams now point at their current feed addresses. CoinDesk stays: production logs show it fetching fine. (The Defiant and Protos were verified as available crypto additions and were left out on purpose; crypto coverage is already deep.)
+
+### Fixed
+- Three YouTube sources in the news reader linked to the wrong channels. AI Explained and DW News had outdated channel links, and the "Matt Wolfe" source was actually pulling a completely unrelated channel's videos; all three now point at the real channels.
+
 ## [v5.0.14] - 2026-12-16
 
 ### Fixed
