@@ -18,9 +18,16 @@ import {
   isEnglishCapableVoiceId,
   isLocalVoiceId,
   resolveEnglishArticleVoice,
-  sanitizeVoiceCache,
 } from '../constants/voices'
 import { useWakeLock } from './articleReader/useWakeLock'
+import {
+  loadStoredReaderPrefs,
+  storeReadNext,
+  storeVoiceCache,
+  storeVoiceCycleEnabled,
+  trimVoiceCache,
+} from './articleReader/readerStorage'
+import { fetchArticleContentText, flagArticleIssueRequest } from './articleReader/articleApi'
 import type {
   ArticleItem,
   ArticleReaderContextType,
@@ -43,10 +50,7 @@ interface ArticleReaderProviderProps {
   children: ReactNode
 }
 
-// Storage keys
-const VOICE_CACHE_KEY = 'article-reader-voice-cache'
-const VOICE_CYCLE_ENABLED_KEY = 'article-reader-voice-cycle-enabled'
-const READ_NEXT_KEY = 'article-reader-read-next'
+// Storage keys (preference keys live in articleReader/readerStorage)
 const TTS_SESSION_KEY = 'article-reader-session'
 
 // Offline wait bounds: a dead zone freezes the playlist (same article retried
@@ -158,11 +162,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   const setReadNext = useCallback((enabled: boolean) => {
     readNextRef.current = enabled
     setReadNextState(enabled)
-    try {
-      localStorage.setItem(READ_NEXT_KEY, String(enabled))
-    } catch {
-      // Ignore localStorage errors
-    }
+    storeReadNext(enabled)
   }, [])
 
   // The news list's current filtered set, synced by ArticleSection on
@@ -175,37 +175,14 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   // Keep a ref to the latest loadAndPlayArticle (for use in timeout callbacks)
   const loadAndPlayRef = useRef<typeof loadAndPlayArticle | null>(null)
 
-  // Load voice cache and cycle preference from localStorage
+  // Load voice cache and reader preferences from localStorage
   useEffect(() => {
-    try {
-      const savedCache = localStorage.getItem(VOICE_CACHE_KEY)
-      if (savedCache) {
-        const sanitized = sanitizeVoiceCache(JSON.parse(savedCache) || {})
-        setVoiceCache(sanitized)
-        localStorage.setItem(VOICE_CACHE_KEY, JSON.stringify(sanitized))
-      }
-      // Check if we've migrated the voice cycling setting (v1.20.6 fix)
-      const migrated = localStorage.getItem('voice-cycle-migrated-v1206')
-      if (!migrated) {
-        // One-time migration: reset to true to fix stale 'false' values
-        localStorage.setItem(VOICE_CYCLE_ENABLED_KEY, 'true')
-        localStorage.setItem('voice-cycle-migrated-v1206', 'true')
-        setVoiceCycleEnabled(true)
-      } else {
-        // Normal behavior: load from localStorage
-        const savedCycleEnabled = localStorage.getItem(VOICE_CYCLE_ENABLED_KEY)
-        if (savedCycleEnabled !== null) {
-          setVoiceCycleEnabled(savedCycleEnabled === 'true')
-        }
-      }
-      const savedReadNext = localStorage.getItem(READ_NEXT_KEY)
-      if (savedReadNext !== null) {
-        const enabled = savedReadNext === 'true'
-        setReadNextState(enabled)
-        readNextRef.current = enabled
-      }
-    } catch {
-      // Ignore localStorage errors
+    const { voiceCache: storedCache, voiceCycleEnabled: storedCycle, readNext: storedReadNext } = loadStoredReaderPrefs()
+    if (storedCache) setVoiceCache(storedCache)
+    if (storedCycle !== null) setVoiceCycleEnabled(storedCycle)
+    if (storedReadNext !== null) {
+      setReadNextState(storedReadNext)
+      readNextRef.current = storedReadNext
     }
   }, [])
 
@@ -213,11 +190,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   const toggleVoiceCycle = useCallback(() => {
     setVoiceCycleEnabled(prev => {
       const newValue = !prev
-      try {
-        localStorage.setItem(VOICE_CYCLE_ENABLED_KEY, String(newValue))
-      } catch {
-        // Ignore localStorage errors
-      }
+      storeVoiceCycleEnabled(newValue)
       return newValue
     })
   }, [])
@@ -242,23 +215,11 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     }).catch(() => {})
   }, [])
 
-  // Save voice cache to localStorage
+  // Save voice cache to localStorage (trimmed to the entry cap)
   const saveVoiceCache = useCallback((cache: ArticleVoiceCache) => {
-    // Cap voice cache at 200 entries to prevent unbounded growth
-    const keys = Object.keys(cache)
-    if (keys.length > 200) {
-      const trimmed: ArticleVoiceCache = {}
-      for (const k of keys.slice(-200)) {
-        trimmed[k] = cache[k]
-      }
-      cache = trimmed
-    }
-    setVoiceCache(cache)
-    try {
-      localStorage.setItem(VOICE_CACHE_KEY, JSON.stringify(cache))
-    } catch {
-      // Ignore localStorage errors
-    }
+    const trimmed = trimVoiceCache(cache)
+    setVoiceCache(trimmed)
+    storeVoiceCache(trimmed)
   }, [])
 
   // Get voice for an article (from cache for display purposes)
@@ -278,18 +239,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   const fetchArticleContent = useCallback(async (url: string): Promise<string | null> => {
     setArticleContentLoading(true)
     try {
-      const response = await authFetch(`/api/news/article-content?url=${encodeURIComponent(url)}`)
-      if (!response.ok) {
-        throw new Error('Failed to fetch article')
-      }
-      const data = await response.json()
-      if (data.success && data.content) {
-        return data.content
-      }
-      return null
-    } catch (err) {
-      console.error('Failed to fetch article content:', err)
-      return null
+      return await fetchArticleContentText(url)
     } finally {
       setArticleContentLoading(false)
     }
@@ -297,12 +247,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
   // Flag an article as having an issue (fire-and-forget)
   const flagArticleIssue = useCallback((articleId: number | undefined, hasIssue = true) => {
-    if (!articleId) return
-    authFetch('/api/news/article-issue', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ article_id: articleId, has_issue: hasIssue }),
-    }).catch(() => {})
+    flagArticleIssueRequest(articleId, hasIssue)
   }, [])
 
   // Load and play an article

@@ -9,7 +9,7 @@ import { Play, Pause, SkipBack, SkipForward, X, Maximize2, Minimize2, ListVideo,
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useArticleReader } from '../../contexts/ArticleReaderContext'
 import { markdownToPlainText, scrollToArticle } from '../../utils/newsHelpers'
-import { isEditableHotkeyTarget } from '../../utils/mediaHotkeys'
+import { useFollowScroll } from './useFollowScroll'
 import { CATEGORY_COLORS } from '../../types/newsTypes'
 import { useHasPermission } from '../../hooks/usePermission'
 import { articlePickerVoices, TTS_VOICES_BY_ID, VOICE_CYCLE_IDS } from '../../constants/voices'
@@ -181,11 +181,6 @@ function MiniPlayerTicker({ words, currentWordIndex }: { words: WordTiming[]; cu
 const MINI_DISPLAY_MODE_KEY = 'article-mini-player-display'
 type MiniDisplayMode = 'title' | 'text'
 
-// When the user pans the expanded reader to read ahead, follow-scroll
-// waits this long after the last scroll input (and after the pointer or
-// finger is lifted) before easing the view back to the spoken word.
-export const FOLLOW_SCROLL_RESUME_MS = 3000
-
 export function ArticleReaderMiniPlayer() {
   const canWritePrefs = useHasPermission('preferences:write')
   const {
@@ -269,12 +264,6 @@ export function ArticleReaderMiniPlayer() {
   const contentRef = useRef<HTMLDivElement>(null)
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([])
   const prevHighlightRef = useRef<number>(-1)
-  const currentWordIndexRef = useRef(currentWordIndex)
-  const userScrollHoldRef = useRef(false)
-  const scrollContactRef = useRef(false)
-  const followResumeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const returnScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const returnScrollInFlightRef = useRef(false)
   const progressBarRef = useRef<HTMLDivElement>(null)
   const progressRafRef = useRef<number | null>(null)
   const getPlaybackStateRef = useRef(getPlaybackState)
@@ -329,136 +318,9 @@ export function ArticleReaderMiniPlayer() {
     }
   }, [showPlaylistDropdown, showSettingsDropdown])
 
-  // Scroll the expanded reader so the spoken word is back in view when
-  // it has drifted out of the ±50px band — the follow behavior, shared
-  // by the word-tick effect and the post-scroll dwell return below.
-  const followCurrentWord = useCallback(() => {
-    const idx = currentWordIndexRef.current
-    const wordEl = idx >= 0 ? wordRefs.current[idx] : null
-    const container = contentRef.current
-    if (!wordEl || !container) return
-
-    const wordRect = wordEl.getBoundingClientRect()
-    const containerRect = container.getBoundingClientRect()
-
-    const isAbove = wordRect.top < containerRect.top + 50
-    const isBelow = wordRect.bottom > containerRect.bottom - 50
-
-    if (isAbove || isBelow) {
-      wordEl.scrollIntoView({
-        behavior: 'smooth',
-        block: 'center',
-      })
-    }
-  }, [])
-
-  useEffect(() => {
-    currentWordIndexRef.current = currentWordIndex
-  }, [currentWordIndex])
-
-  // Auto-scroll to keep the current word visible in expanded mode —
-  // unless the user is panning the text themselves (hold effect below).
-  // Word highlighting is a separate effect and keeps advancing either way.
-  useEffect(() => {
-    if (!isExpanded) return
-    if (userScrollHoldRef.current) return
-    followCurrentWord()
-  }, [currentWordIndex, isExpanded, followCurrentWord])
-
-  // User-wins scrolling: any pan input in the expanded reader holds the
-  // follow-scroll. The hold releases FOLLOW_SCROLL_RESUME_MS after the
-  // last input AND after the pointer/finger is lifted; then the view
-  // eases back to the spoken word once. New input during the dwell, or
-  // during the return scroll, cancels the return.
-  useEffect(() => {
-    if (!isExpanded) return
-    const container = contentRef.current
-    if (!container) return
-
-    const scheduleResume = () => {
-      if (followResumeTimerRef.current) clearTimeout(followResumeTimerRef.current)
-      followResumeTimerRef.current = setTimeout(() => {
-        followResumeTimerRef.current = null
-        if (scrollContactRef.current) {
-          // Still touching — the release restarts the dwell.
-          scheduleResume()
-          return
-        }
-        userScrollHoldRef.current = false
-        returnScrollInFlightRef.current = true
-        followCurrentWord()
-        if (returnScrollTimerRef.current) clearTimeout(returnScrollTimerRef.current)
-        returnScrollTimerRef.current = setTimeout(() => {
-          returnScrollTimerRef.current = null
-          returnScrollInFlightRef.current = false
-        }, 700)
-      }, FOLLOW_SCROLL_RESUME_MS)
-    }
-
-    const noteUserScroll = () => {
-      userScrollHoldRef.current = true
-      if (followResumeTimerRef.current) {
-        clearTimeout(followResumeTimerRef.current)
-        followResumeTimerRef.current = null
-      }
-      if (returnScrollInFlightRef.current) {
-        // Snap-stop our own smooth return scroll at the current offset.
-        container.scrollTo({ top: container.scrollTop })
-        returnScrollInFlightRef.current = false
-        if (returnScrollTimerRef.current) {
-          clearTimeout(returnScrollTimerRef.current)
-          returnScrollTimerRef.current = null
-        }
-      }
-      scheduleResume()
-    }
-
-    const onContactStart = () => {
-      scrollContactRef.current = true
-      noteUserScroll()
-    }
-    const onContactEnd = () => {
-      scrollContactRef.current = false
-      noteUserScroll()
-    }
-    const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'])
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!SCROLL_KEYS.has(e.key) || isEditableHotkeyTarget(e.target)) return
-      noteUserScroll()
-    }
-
-    container.addEventListener('wheel', noteUserScroll, { passive: true })
-    container.addEventListener('touchstart', onContactStart, { passive: true })
-    container.addEventListener('touchmove', noteUserScroll, { passive: true })
-    container.addEventListener('touchend', onContactEnd)
-    container.addEventListener('touchcancel', onContactEnd)
-    container.addEventListener('pointerdown', onContactStart)
-    container.addEventListener('pointerup', onContactEnd)
-    container.addEventListener('pointercancel', onContactEnd)
-    document.addEventListener('keydown', onKeyDown)
-    return () => {
-      container.removeEventListener('wheel', noteUserScroll)
-      container.removeEventListener('touchstart', onContactStart)
-      container.removeEventListener('touchmove', noteUserScroll)
-      container.removeEventListener('touchend', onContactEnd)
-      container.removeEventListener('touchcancel', onContactEnd)
-      container.removeEventListener('pointerdown', onContactStart)
-      container.removeEventListener('pointerup', onContactEnd)
-      container.removeEventListener('pointercancel', onContactEnd)
-      document.removeEventListener('keydown', onKeyDown)
-      if (followResumeTimerRef.current) {
-        clearTimeout(followResumeTimerRef.current)
-        followResumeTimerRef.current = null
-      }
-      if (returnScrollTimerRef.current) {
-        clearTimeout(returnScrollTimerRef.current)
-        returnScrollTimerRef.current = null
-      }
-      userScrollHoldRef.current = false
-      scrollContactRef.current = false
-      returnScrollInFlightRef.current = false
-    }
-  }, [isExpanded, followCurrentWord])
+  // Follow-scroll for the expanded reader: keep the spoken word in
+  // view, yielding to the user's own panning (see useFollowScroll).
+  useFollowScroll({ contentRef, wordRefs, currentWordIndex, isExpanded })
 
   // O(1) word highlighting via direct DOM manipulation (P1)
   useEffect(() => {
