@@ -353,7 +353,10 @@ async def cleanup_in_memory_caches():
     Sweep all in-memory caches to prevent unbounded growth.
     Called every 5 minutes via APScheduler.
     """
-    import resource
+    try:
+        import resource
+    except ImportError:  # Windows has no resource module; RSS line is skipped there.
+        resource = None
     try:
         # --- Price cache (dex_wallet_service) ---
         from app.services.dex_wallet_service import prune_price_cache, _price_cache
@@ -415,9 +418,11 @@ async def cleanup_in_memory_caches():
         from app.services.websocket_manager import ws_manager
         ws_stale = await ws_manager.sweep_stale_connections()
 
-        rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+        rss_line = "RSS=unavailable"
+        if resource is not None:
+            rss_line = f"RSS={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024:.0f}MB"
         logger.info(
-            f"Memory sweep: RSS={rss_mb:.0f}MB | "
+            f"Memory sweep: {rss_line} | "
             f"price_cache={len(_price_cache)}(-{price_evicted}) | "
             f"rooms_cleaned={rooms_cleaned} | "
             f"monitor={monitor_stats} | "

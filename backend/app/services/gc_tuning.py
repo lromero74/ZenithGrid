@@ -10,10 +10,14 @@ Prod stalls were full (gen2) collections scanning a ~1.8 GB long-lived heap. Thi
 import asyncio
 import gc
 import logging
-import resource
 import sys
 import time
 from typing import Any, Dict, Optional, Tuple
+
+try:
+    import resource
+except ImportError:  # Windows has no resource module; _rss_mb() reports None there.
+    resource = None  # type: ignore[assignment]
 
 from app.constants import GC_FREEZE_COLLECT_WARN_SECONDS
 
@@ -21,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 
 def _rss_mb() -> Optional[float]:
+    if resource is None:
+        return None
     try:
         raw = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # peak RSS: bytes on macOS, KiB on Linux
     except (OSError, ValueError):

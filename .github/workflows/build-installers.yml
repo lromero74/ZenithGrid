@@ -26,7 +26,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        # windows-2022, not windows-latest: the windows-latest image pairs
+        # the VS2026 STL (which requires Clang 22+) with Clang 20, so
+        # clang-cl cannot compile anything against it (STL1000, caught by
+        # the preflight step below). windows-2022's VS2022 STL accepts its
+        # image Clang. Revisit when windows-latest ships Clang 22+.
+        os: [macos-latest, windows-2022, ubuntu-latest]
     defaults:
       run:
         shell: bash
@@ -50,6 +55,23 @@ jobs:
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
 
+      # The Nuitka builds compile the generated C with clang-cl on Windows
+      # (MSVC dies with C1002 on the giant generated files). Prove early --
+      # before the hour-long builds -- that this image's clang-cl can
+      # actually consume the MSVC STL headers; if a future image's clang is
+      # incompatible, this step fails in seconds instead.
+      - name: Preflight clang-cl against the MSVC STL (Windows only)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'stl_preflight.cpp'
+          $exe = Join-Path $env:RUNNER_TEMP 'stl_preflight.exe'
+          Set-Content -Path $src -Value '#include <vector>','#include <string>','int main() { std::vector<std::string> v; v.emplace_back("ok"); return v.size() == 1 ? 0 : 1; }'
+          clang-cl /std:c++17 /EHsc $src /Fe:$exe
+          if ($LASTEXITCODE -ne 0) { throw "clang-cl STL preflight compile failed" }
+          & $exe
+          if ($LASTEXITCODE -ne 0) { throw "clang-cl STL preflight run failed" }
+
       # Fresh Nuitka onefile executables are routinely flagged by Defender
       # real-time protection and terminated seconds after launch, which
       # looks exactly like a crashed verify step. Exclude the workspace
@@ -60,7 +82,7 @@ jobs:
         run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE
       - name: Install system build tools (Linux only)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y build-essential patchelf
+        run: sudo apt-get update && sudo apt-get install -y build-essential patchelf clang
 
       - name: Bake installer version
         shell: bash
@@ -103,7 +125,14 @@ jobs:
           else
             cp deployment/dist-binary/zenithgrid-installer "dist-artifacts/zenithgrid-installer-${OS_TAG}-${ARCH_TAG}"
           fi
-          (cd deployment/dist-binary && zip -qr "$GITHUB_WORKSPACE/dist-artifacts/zenithgrid-app-${OS_TAG}-${ARCH_TAG}.zip" zenithgrid)
+          if [ "$OS_TAG" = "windows" ]; then
+            # Git Bash on the Windows image has no `zip` binary; PowerShell's
+            # Compress-Archive is the built-in equivalent and produces the
+            # same layout (the zenithgrid folder as the top-level entry).
+            (cd deployment/dist-binary && powershell.exe -NoProfile -Command "Compress-Archive -Path zenithgrid -DestinationPath '$GITHUB_WORKSPACE/dist-artifacts/zenithgrid-app-${OS_TAG}-${ARCH_TAG}.zip'")
+          else
+            (cd deployment/dist-binary && zip -qr "$GITHUB_WORKSPACE/dist-artifacts/zenithgrid-app-${OS_TAG}-${ARCH_TAG}.zip" zenithgrid)
+          fi
           ls -la dist-artifacts/
 
       - name: Upload artifacts
