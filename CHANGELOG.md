@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v5.0.16] - 2026-12-17
+
 ### Added
 - The news reader's mini player can show the article text instead of the title. A toggle on the mini bar switches between the two; in text mode the words scroll ticker-style so the word currently being read aloud stays centered and highlighted, the same way the full reader view highlights it. The choice is remembered across sessions, and the title still shows until the reading voice's words are ready.
 
