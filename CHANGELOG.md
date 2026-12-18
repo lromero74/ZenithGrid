@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Shadow strategy evaluation could seize permanently after a burst of worker failures: a worker that hit its restart limit was disabled for the life of the process, so the evaluation pool silently shrank, pending work backed up to its limits, and only a full trader restart recovered it (this froze shadow evaluation on Dec 16 and again on Dec 17, 2026). A worker that exhausts its restart budget now serves a one-minute probation and is then revived with a fresh budget, so a transient failure burst degrades evaluation briefly instead of disabling it until the next restart.
+- The deploy tool (zgctl) would happily deploy any release tag it was handed, including an old one: a mistyped or out-of-date tag could silently roll production back to an earlier release with full restarts. Deploying a tag that is not the newest release tag is now refused, with the newest tag named in the error; an intentional rollback stays possible by passing --allow-stale explicitly, and the deploy report then flags the override.
 
 ## [v5.0.16] - 2026-12-17
 
