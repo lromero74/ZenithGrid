@@ -154,14 +154,15 @@ app.add_middleware(
 
 # Security headers middleware
 # Shared with the unhandled-exception handler so 500s get the same headers.
-# Note: CSP and HSTS are owned by nginx (tradebot.conf) — do NOT set them here.
+# Note: CSP, HSTS and Permissions-Policy are owned by nginx (tradebot.conf)
+# — do NOT set them here. nginx is the only Permissions-Policy setter present
+# on every path (static files, the /ws handshake, and API routes served by
+# the Rust backend, whose middleware sets no headers); setting it here as
+# well duplicated the header on proxied API responses.
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
     "Referrer-Policy": "strict-origin-when-cross-origin",
-    # Deny browser features this API never uses — pure JSON/WS backend, no
-    # media capture, geolocation, or in-browser payment UI.
-    "Permissions-Policy": "geolocation=(), microphone=(), camera=(), payment=()",
 }
 
 
