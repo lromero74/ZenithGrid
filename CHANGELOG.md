@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v5.0.17] - 2026-12-17
+
 ### Added
 - The build toolchain is pinned in the repo and a bare Fedora-family host can now bootstrap it from a fresh clone. `rust-toolchain.toml` pins Rust 1.100.1 (with the musl target and the clippy/rustfmt components), `frontend/.nvmrc` pins Node 22.22.3, and the new `deployment/bootstrap-host.sh` installs everything else a build host needs: the dnf packages, rustup, the pinned Node from the official tarball with its SHA256 checked, zig via the pinned ziglang package, and cargo-zigbuild. The script is idempotent, skips installs that are already at the pinned version, and ends with a verification pass that fails loud on any mismatch, including a PostgreSQL major other than 16 (production's major; current Fedora ships a newer one, so the pass deliberately refuses to call such a host done). This is the first phase of making ZenithGrid builds and disaster recovery independent of any one machine.
 - Installer releases now include a SHA256SUMS file with a checksum for every download, so an installer can be verified as intact and untampered before running it. The builds are still unsigned, but a download can now be checked against the release instead of trusted on its word.
