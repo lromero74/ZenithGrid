@@ -35,6 +35,38 @@ jobs:
           # Required for pull-request scans (breaks the action's own rule check otherwise).
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+  # Dependency audits, REPORT-ONLY (continue-on-error): findings print in the
+  # job log but never fail the run, so a fresh CVE batch cannot jam a release
+  # train. Promote to blocking only as a deliberate follow-up.
+  audit-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+
+      - name: pip-audit backend requirements (report-only)
+        run: |
+          python3 -m pip install pip-audit
+          python3 -m pip_audit -r backend/requirements.txt
+
+  audit-frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: npm audit frontend (report-only)
+        run: npm audit --prefix frontend
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 120
