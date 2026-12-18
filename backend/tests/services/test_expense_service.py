@@ -506,6 +506,49 @@ class TestPercentOfIncomeDonations:
         assert result["items"][0]["normalized_amount"] == pytest.approx(300.0)
 
 
+class TestPercentOfIncomeBuffer:
+    """Percent-of-income also applies to Buffer items, so the buffer
+    grows with income instead of staying a fixed amount."""
+
+    def test_pre_tax_basic(self):
+        """5% pre-tax of $2000 income = $100 buffer."""
+        from app.services.expense_service import compute_expense_coverage
+        items = [
+            _mock_item("Emergency Buffer", 0, "monthly", category="Buffer",
+                       amount_mode="percent_of_income",
+                       percent_of_income=5.0, percent_basis="pre_tax"),
+        ]
+        result = compute_expense_coverage(items, "monthly", 2000.0, 0.0)
+        assert result["items"][0]["normalized_amount"] == pytest.approx(100.0)
+        assert result["items"][0]["amount_mode"] == "percent_of_income"
+        assert result["items"][0]["percent_of_income"] == 5.0
+        assert result["items"][0]["percent_basis"] == "pre_tax"
+
+    def test_post_tax_basic(self):
+        """10% post-tax of $1000 with 20% tax = 10% of $800 = $80."""
+        from app.services.expense_service import compute_expense_coverage
+        items = [
+            _mock_item("Emergency Buffer", 0, "monthly", category="Buffer",
+                       amount_mode="percent_of_income",
+                       percent_of_income=10.0, percent_basis="post_tax"),
+        ]
+        result = compute_expense_coverage(items, "monthly", 1000.0, 20.0)
+        assert result["items"][0]["normalized_amount"] == pytest.approx(80.0)
+
+    def test_buffer_grows_with_income(self):
+        """Same percent, higher income: the buffer amount grows with it."""
+        from app.services.expense_service import compute_expense_coverage
+        items = [
+            _mock_item("Emergency Buffer", 0, "monthly", category="Buffer",
+                       amount_mode="percent_of_income",
+                       percent_of_income=5.0, percent_basis="pre_tax"),
+        ]
+        low = compute_expense_coverage(items, "monthly", 2000.0, 0.0)
+        high = compute_expense_coverage(items, "monthly", 4000.0, 0.0)
+        assert low["items"][0]["normalized_amount"] == pytest.approx(100.0)
+        assert high["items"][0]["normalized_amount"] == pytest.approx(200.0)
+
+
 class TestComputeMonthlySavingsContribution:
     """Tests for PMT-based monthly contribution calculator."""
 
