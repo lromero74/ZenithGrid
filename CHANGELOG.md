@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The Dashboard's Portfolio Totals projections now include Quarterly, 2-Year and 5-Year columns alongside Daily, Weekly, Monthly and Yearly, in both the Projected PnL and Compounded rows. The basis dropdowns moved out of the table into their own line above it, so the wider table no longer pushes them aside.
+
 ## [v5.0.17] - 2026-12-17
 
 ### Added
