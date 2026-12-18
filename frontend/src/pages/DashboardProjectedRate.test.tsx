@@ -140,6 +140,36 @@ describe('Dashboard projected rate basis (real-account fixture, chart range 7d)'
     expect((await screen.findAllByText(pct(DAILY, d), undefined, { timeout: 4000 })).length).toBeGreaterThanOrEqual(2)
   }, 15000)
 
+  test('Quarterly, 2-Year and 5-Year columns compute like the existing periods', async () => {
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    fireEvent.click(await screen.findByText('range-7d'))
+    const d = 199.83848906100002 + 13.18
+    for (const days of [90, 730, 1825]) {
+      // Straight row: daily PnL x days, as % of the basis
+      expect(await screen.findByText(pct(DAILY * days, d), undefined, { timeout: 4000 })).toBeInTheDocument()
+      // Compounded row: same basis, compounded over the same day counts
+      expect(await screen.findByText(pct(compOnBasis(days, d), d), undefined, { timeout: 4000 })).toBeInTheDocument()
+      expect(screen.getAllByText(`+$${compOnBasis(days, d).toFixed(2)}`).length).toBeGreaterThanOrEqual(1)
+    }
+    for (const label of ['Quarterly', '2-Year', '5-Year']) {
+      expect(screen.getByRole('columnheader', { name: label })).toBeInTheDocument()
+    }
+  }, 15000)
+
+  test('basis selects sit in a header line above the table, not inside it', async () => {
+    render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
+    fireEvent.click(await screen.findByText('range-7d'))
+    const table = (await screen.findByText('Projected PnL')).closest('table')
+    expect(table).not.toBeNull()
+    const basisSelect = screen.getByTitle('Projection basis period')
+    const rateSelect = screen.getByLabelText('Rate based on')
+    expect(basisSelect.closest('table')).toBeNull()
+    expect(rateSelect.closest('table')).toBeNull()
+    // Both selects precede the table in document order (the header line above it)
+    expect(basisSelect.compareDocumentPosition(table as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(rateSelect.compareDocumentPosition(table as Node) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }, 15000)
+
   test('switching chart range updates the basis', async () => {
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     fireEvent.click(await screen.findByText('range-7d'))
@@ -157,7 +187,7 @@ describe('Dashboard projected rate basis (real-account fixture, chart range 7d)'
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     fireEvent.click(await screen.findByText('range-7d'))
     const dashes = await screen.findAllByTitle(/Not computable: capital basis .*start value .*net transfers/, undefined, { timeout: 4000 })
-    expect(dashes.length).toBe(8) // 4 straight + 4 compounded cells, one shared tooltip
+    expect(dashes.length).toBe(14) // 7 straight + 7 compounded cells, one shared tooltip
   }, 15000)
 
   test('basis <= 0 still shows the explanatory dash', async () => {
