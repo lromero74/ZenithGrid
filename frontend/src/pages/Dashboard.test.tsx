@@ -315,7 +315,7 @@ describe('Dashboard startup query deferral', () => {
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     const dashes = await screen.findAllByTitle(/Not computable: capital basis .*\(start value .* \+ net transfers .*\) is \u2264 0; check Transfers/,
       undefined, { timeout: 4000 })
-    expect(dashes.length).toBe(8) // 4 straight + 4 compounded cells, one shared tooltip
+    expect(dashes.length).toBe(14) // 7 straight + 7 compounded cells, one shared tooltip
     localStorage.removeItem('zenith-projected-rate-basis')
   }, 8000)
 
