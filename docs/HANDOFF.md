@@ -1,5 +1,36 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (v5.0.21 / rust-0.9.93 release cut — ship chain in flight)
+
+Release **v5.0.21** (Rust **rust-0.9.93**) cut from main
+`f40ec47c4` (merge of PR #107). This is the train that supersedes
+the held v5.0.20: it carries everything merged since — PR #90
+($0-pricing fallback), PR #91 (Phase 1 F1–F7 coverage, Python),
+PR #94's Python half (maintenance-window endpoint + `kind`),
+PR #107 (Rust reports.rs F1–F7 port), PR #119 (news split),
+PR #121 + #126 (protective exits on invalid-indicator cycles,
+both stacks), PR #122 (Rust mirrors: `partial`/`errors`,
+`budget_data_available`), PR #124 (Rust stable-channel mirror,
+QUEUE item 14), PR #127 (strategy_decisions golden regen + Rust
+M1 mirror), PR #130 (soft-ceiling disabled-path coercion),
+PR #133 (Rust pnl-timeseries `range_stats`), and the complete
+deal-exchange build (PRs #104–#137; per-group flag still OFF).
+`parity/route_ledger.json` is current at 417 routes. Phase 1 was
+verified independent of migration 120 (PR #91 merged and passed
+full CI on the pre-120 schema; migration 120 changes no columns),
+so PR #92 stays unmerged and migration 120 does NOT run in this
+train — it lands later with the supervised Phase-0 sequence,
+together with PR #132 (Rust latest-capture vintage semantics,
+stacked on #92, its parity green except the pre-existing
+`test_list_expenses` F1–F7 absence on that base). The staged
+rust-0.9.92 binaries remain DO NOT ACTIVATE. Remaining in this
+chain, in order: ship-rust gates incl. gate 4 (full parity, serial,
+test-user-owned checkout, no waivers) on the release SHA → zgctl
+deploy of v5.0.21 (stale-version verify exit precedent applies)
+→ confirm `/api/system/maintenance-window` answers JSON →
+activate rust-0.9.93 → bench + `docs/rust_perf/rust-0.9.93.json`
+via docs PR → browser verification by the parent agent.
+
 ## Update 2026-12-19 (golden fixture drift resolved: strategy_decisions regenerated + Rust M1 mirror)
 
 `parity/golden/strategy_decisions.json` was stale on main: regenerating

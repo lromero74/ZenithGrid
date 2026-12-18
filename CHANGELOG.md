@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v5.0.21] - 2026-12-20
+
 ### Added
 - Deal exchange can now be switched on or off per rebalancer group from the budget rebalancer panel: the group's deal-exchange control is a real switch saved with the rest of the group settings. No group is switched on yet.
 - An operator tool now exists to force rebalancer compliance for an account: it resets every participating bot's budget percentage to that bot's own configured rebalancer target (undoing any drift left by older rebalancer behaviour), reports before and after values per bot, and changes nothing unless explicitly applied. It has not been run against any live account.
@@ -15,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Foundations for deal-exchange rebalancing are in place, dormant and switched off: an append-only ledger records deal-slot borrows between bots in a rebalancer group (one borrow event with its lender legs, give-backs as linked reversals), and a pure exchange engine plans borrows and give-backs and derives each bot's effective percentage and dust balance from the ledger. Nothing is wired to trading yet, the per-group switch defaults off, and no bot's configured percentage or deal counts change.
 - The deal-exchange pass now runs on the existing rebalancer group tick for groups whose per-group switch is turned on: a bot that reaches its deal cap borrows one slot at a time from best-fit lenders, and idle borrowed slots are handed back one per cycle, all recorded in the ledger. Groups with the switch on no longer receive the old adaptive percentage treatment, and the pass stays dormant until a group is flagged on.
 - Borrowed deal slots are now honoured everywhere a bot's deal cap is counted: in groups with deal exchange switched on, a bot that borrowed a slot can actually open the extra deal on every entry path (soft ceiling on or off, batch and sequential scanning, bull-flag, and shadow evaluation), a bot that lent slots counts the reduced cap, and the bot-overweight gate allows a borrower the extra deployment its borrowed slots carry (positions opened under a borrowed slot are exempt) instead of flagging it overweight. Deal sizing is unchanged: borrowed slots never change how much each deal gets.
+
+- Software updates are now offered only for releases promoted on the stable channel. A release that has been tagged but held back (for example because one of its components has not cleared its checks) is no longer surfaced as "update available" by the app, the installer, or the deployment tooling; the held release stays invisible until it is promoted or superseded.
 
 ### Fixed
 - Two deal-exchange safeguards were tightened before the feature is switched on for any group: a bot that has lent out all of its deal slots can no longer slip one more deal past its cap, a failed read of the exchange ledger now pauses new deals for the affected group instead of silently restoring lent slots, unrelated ledger errors are no longer mistaken for an already-recorded cycle, and the exchange pass now derives its state from exactly the values it stored.
@@ -26,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - An existing trade whose deployed amount exceeds its pair budget (for example after grace safety orders) no longer computes a negative available budget; the available amount now floors at zero.
 - Paper account holdings that Coinbase's bulk price list does not carry were valued at $0, understating the account total. Those holdings are now priced from the exchange's per-coin price feed instead, and the Portfolio page marks such prices "via exchange feed" so a figure built on a fallback price says so. Holdings the exchange feed cannot price either still show $0.
 - The bot budget rebalancer no longer overwrites the budget percentage set on a bot. Saving rebalancer settings or running an adaptive rebalancing pass used to replace each participating bot's budget percentage with the rebalancer's value; the percentage a user sets on a bot now stays exactly as they set it.
+
+- Protective exits now still run on cycles where indicator calculation fails for a timeframe. Previously such a cycle skipped the sell decision entirely, which also suspended price-based stop losses, trailing stops and pattern exits for as long as the indicator fault persisted; those price-based exits are now evaluated on their own, while indicator-driven exits wait for a healthy cycle. Forced sells were and are unaffected.
 
 ## [v5.0.20] - 2026-12-19
 

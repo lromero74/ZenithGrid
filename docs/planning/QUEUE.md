@@ -87,6 +87,14 @@ Design: `trade-hold/FINAL-SYNTHESIS.md` + `FINAL-SYNTHESIS-ADDENDUM.md`
 
 ## 2. rust-0.9.92 — gate 4 run COMPLETED, activation refused; do NOT activate these binaries
 
+**Dec 20, 2026 update:** the successor train is cut — **v5.0.21 /
+rust-0.9.93** from main `f40ec47c4` (PRs #107, #119, #122, #124,
+#127, #130, #133 merged; route ledger current at 417 routes).
+Gate 4 runs on the new release SHA; on green, the train deploys
+(Python via zgctl, then rust-0.9.93 activation) and this item
+closes with the 0.9.93 bench. rust-0.9.92 stays refused
+permanently — it is superseded, not repaired.
+
 PR #94 merged (merge `731a898b8`); release v5.0.20 (commit
 `4112cc1f3`); **frontend v5.0.20 is LIVE** (local build, restart-free
 activation, verified via /build-info.json). The Rust release
