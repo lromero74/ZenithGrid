@@ -154,6 +154,15 @@ jobs:
           path: dist-artifacts
           merge-multiple: true
 
+      # The installers are unsigned; publish checksums so a download can be
+      # verified against the release before anyone bypasses Gatekeeper /
+      # SmartScreen on its word. Standard format: `sha256sum -c SHA256SUMS`.
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist-artifacts
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Create GitHub release with installers
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -161,5 +170,5 @@ jobs:
           ls -la dist-artifacts/
           gh release create '${{ github.ref_name }}' \
             --title 'ZenithGrid installers ${{ github.ref_name }}' \
-            --notes "Standalone installers for macOS, Windows, and Linux, plus the matching app binaries. Unsigned builds — see README for Gatekeeper/SmartScreen bypass steps." \
+            --notes "Standalone installers for macOS, Windows, and Linux, plus the matching app binaries. Unsigned builds — verify your download against SHA256SUMS, then see README for Gatekeeper/SmartScreen bypass steps." \
             dist-artifacts/* || gh release upload '${{ github.ref_name }}' dist-artifacts/* --clobber

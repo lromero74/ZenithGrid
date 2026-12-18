@@ -100,6 +100,18 @@ def test_linux_ci_installs_clang_for_nuitka():
     assert "clang" in linux_step.split("\n", 3)[2]
 
 
+def test_installer_release_publishes_sha256sums():
+    workflow = (ROOT / ".github" / "workflows" / "build-installers.yml").read_text()
+    release = workflow.split("\n  release:", 1)[1]
+    # The installers are unsigned, so the release must carry a SHA256SUMS
+    # file buyers can verify downloads against. It is generated over the
+    # merged artifacts inside the release job, before the release is
+    # created, so the checksums file itself ships as a release asset.
+    assert "SHA256SUMS" in release
+    assert "sha256sum" in release
+    assert release.index("sha256sum") < release.index("gh release create")
+
+
 def test_workflow_packages_windows_zip_without_the_zip_binary():
     workflow = (ROOT / ".github" / "workflows" / "build-installers.yml").read_text()
     package = workflow.split("Package artifacts")[1].split("Upload artifacts")[0]
