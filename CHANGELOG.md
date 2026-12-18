@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Dashboard's Portfolio Totals projections now include Quarterly, 2-Year and 5-Year columns alongside Daily, Weekly, Monthly and Yearly, in both the Projected PnL and Compounded rows. The basis dropdowns moved out of the table into their own line above it, so the wider table no longer pushes them aside.
 - Buffer expenses in a plan can now be set as a percentage of income, the same option Donations already had, instead of only a fixed amount. A buffer set this way grows as income grows, so the cushion builds itself into the plan rather than staying at the amount that fit when it was first set.
 
+### Fixed
+- Windows installer downloads could have shipped without the app itself. During the installer build, the freshly built app executable could still be locked by a leftover verification process when the Windows package was zipped; the zip step failed quietly, the build reported success, and the finished download contained only the installer. The standalone-binary verifier now shuts its process down completely (including any child processes on Windows) and fails the build if the process cannot be stopped, instead of reporting success and leaving it running. The packaging step also stops any leftover app processes before zipping, treats a zip failure as a failed build with one retry, and refuses to upload an installer package that is missing the app. As a final guard, a release is no longer published unless every operating system's app package is present.
+
 ## [v5.0.17] - 2026-12-17
 
 ### Added
