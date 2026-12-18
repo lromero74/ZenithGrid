@@ -20,7 +20,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
 import { SortableExpenseRow } from './SortableExpenseRow'
-import { FREQUENCY_PILLS, FREQ_LABELS, DAY_OF_WEEK, MONTH_NAMES, formatDueBadge } from './ExpenseItemsEditor.helpers'
+import { FREQUENCY_PILLS, FREQ_LABELS, DAY_OF_WEEK, MONTH_NAMES, formatDueBadge, isPercentOfIncomeCategory } from './ExpenseItemsEditor.helpers'
 
 interface ExpenseItemsEditorProps {
   goalId: number
@@ -84,8 +84,8 @@ export function ExpenseItemsEditor({ goalId, expensePeriod, currency, onClose, r
   const [savingsRecurrenceMonths, setSavingsRecurrenceMonths] = useState('')
 
   const resolvedCategory = category === '__custom__' ? customCategory : category
-  const isDonations = resolvedCategory.toLowerCase() === 'donations'
-  const isPercentMode = isDonations && amountMode === 'percent_of_income'
+  const isPercentEligible = isPercentOfIncomeCategory(resolvedCategory)
+  const isPercentMode = isPercentEligible && amountMode === 'percent_of_income'
   const isSavings = itemType === 'savings_target'
 
   const needsMonth = frequency === 'quarterly' || frequency === 'semi_annual' || frequency === 'yearly'
@@ -521,8 +521,8 @@ export function ExpenseItemsEditor({ goalId, expensePeriod, currency, onClose, r
         </div>
       )}
 
-      {/* Amount mode toggle — Donations only (expense mode) */}
-      {!isSavings && isDonations && (
+      {/* Amount mode toggle — Donations and Buffer only (expense mode) */}
+      {!isSavings && isPercentEligible && (
         <div>
           <label className="block text-xs text-slate-400 mb-1.5">Amount Mode</label>
           <div className="flex gap-1.5">
