@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import re
 import subprocess
 import sys
 import time
@@ -518,13 +519,37 @@ def _deploy_baseline(graph: Graph, tag: str, host, *, from_ref: str | None,
     )
 
 
+def newest_release_tag(host) -> str | None:
+    """Newest vX.Y.Z release tag known after fetch, by numeric version.
+
+    Plain lexicographic order would rank v3.63.9 above v3.63.27 and could
+    bless a stale deploy; non-release tags (rust-*, frontend-*-rc.*) never
+    count. Returns None when no release tag is known."""
+    tags = (host.run(["git", "tag", "--list"]) or "").split()
+    best: tuple[int, int, int] | None = None
+    newest: str | None = None
+    for tag in tags:
+        match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag.strip())
+        if not match:
+            continue
+        version = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        if best is None or version > best:
+            best, newest = version, tag.strip()
+    return newest
+
+
 def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = None,
-           state_path: Path | None = None) -> list[str]:
+           state_path: Path | None = None, allow_stale: bool = False) -> list[str]:
     """Move fedora from its current release tag to `tag` with minimal restarts."""
     state_path = DEPLOY_STATE if state_path is None else Path(state_path)
     host.run(["git", "fetch", "-q", "--tags", "origin"])
     if tag not in (host.run(["git", "tag", "--list", tag]) or "").split():
         raise DeployError(f"unknown tag {tag}")
+    newest = newest_release_tag(host)
+    if newest is not None and tag != newest and not allow_stale:
+        raise DeployError(
+            f"refusing to deploy stale tag {tag}: the newest release tag is {newest}. "
+            f"Deploy {newest} instead, or pass --allow-stale to override explicitly.")
     baseline, source = _deploy_baseline(graph, tag, host, from_ref=from_ref, state_path=state_path)
     paths = [p for p in host.run(["git", "diff", "--name-only", f"{baseline}..{tag}"]).splitlines() if p]
     plan = plan_for_paths(graph, paths)
@@ -532,6 +557,10 @@ def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = No
     # a changed path must be restarted (or, for frontend, republished).
     assert_plan_covers_changes(graph, plan, paths)
     report = [f"{baseline} -> {tag}  (baseline from {source})", *render_plan(graph, plan).splitlines()]
+    if newest is not None and tag != newest:
+        # Reachable only via --allow-stale: the guard above refused otherwise.
+        report.append(f"WARNING: {tag} is not the newest release tag ({newest}); "
+                      "proceeding on explicit --allow-stale override.")
     if plan.migrate:
         raise DeployError("release contains migrations: follow the migration procedure in docs/DEPLOYMENT.md "
                           "(dump, stop consumers, migrate); zgctl does not run migrations")
@@ -800,6 +829,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="tag the running code came from (default: the last tag zgctl deployed, "
                         "recorded in ~/.zenithgrid/zgctl-deploy.json; required when the host checkout "
                         "is already on TAG, because then the diff would be empty)")
+    d.add_argument("--allow-stale", action="store_true",
+                   help="deploy TAG even when it is not the newest release tag "
+                        "(otherwise stale tags are refused)")
     d.add_argument("--yes", action="store_true")
     a = sub.add_parser("adopt", help="(fedora) switch to per-service units, or back with --rollback")
     a.add_argument("--rollback", action="store_true")
@@ -843,7 +875,8 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(down(graph, host, yes=args.yes, with_data=args.with_data)))
             return 0
         if args.command == "deploy":
-            print("\n".join(deploy(graph, args.tag, host, yes=args.yes, from_ref=args.from_ref)))
+            print("\n".join(deploy(graph, args.tag, host, yes=args.yes, from_ref=args.from_ref,
+                                   allow_stale=args.allow_stale)))
             return 0
         if args.command == "adopt":
             if not args.yes:
