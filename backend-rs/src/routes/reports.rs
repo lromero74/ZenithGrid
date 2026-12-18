@@ -989,7 +989,11 @@ fn build_savings_target_entry(
 struct Waterfall {
     remaining_balance: f64,
     current_income: f64,
-    blocked: bool,
+    /// Name of the first savings target with a capital gap (F2): items
+    /// below it are gated (marker only), never zeroed or "blocked".
+    gate_source_name: Option<String>,
+    has_balance_context: bool,
+    adjusted_balance: Option<f64>,
     has_uncovered_expense_above: bool,
     normalized: Vec<Map<String, Value>>,
     savings_entries: Vec<Map<String, Value>>,
@@ -1002,19 +1006,25 @@ struct Waterfall {
     first_blocked_after_savings_idx: Option<usize>,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_savings_target_entry(
     entry: &mut Map<String, Value>,
     item: &ExpenseRow,
     state: &mut Waterfall,
     period: &str,
     tax_pct: f64,
-    account_balance: f64,
     income_rate: f64,
     today: NaiveDate,
 ) {
     let cap_req = entry["capital_required"].as_f64().unwrap_or(0.0);
-    let dynamic_reserved = if state.blocked || state.has_uncovered_expense_above {
+    // No settled payments reach the Rust routes (no caller supplies them),
+    // so the F3 "paid" branch of the Python waterfall has no input here.
+    let dynamic_reserved = if state.has_balance_context {
+        // F1 + F6: the reservation is a balance-basis fact — clamped at
+        // >= 0 and reported regardless of uncovered expenses above or a
+        // prior savings gate.
+        cap_req.min(state.remaining_balance.max(0.0))
+    } else if state.gate_source_name.is_some() || state.has_uncovered_expense_above {
+        // Income-fallback path (no balance context): legacy behaviour.
         0.0
     } else {
         cap_req.min(state.remaining_balance)
@@ -1025,6 +1035,14 @@ fn apply_savings_target_entry(
         json!(py_round(dynamic_reserved, 2)),
     );
     entry.insert("capital_gap".to_string(), json!(py_round(cap_gap, 2)));
+    if state.has_balance_context {
+        if let Some(gate) = &state.gate_source_name {
+            entry.insert("gated_by_savings_gap".to_string(), json!(gate));
+        }
+        if state.has_uncovered_expense_above {
+            entry.insert("gated_by_uncovered_expense_above".to_string(), json!(true));
+        }
+    }
     let income_earmarked = dynamic_reserved * income_rate;
     entry.insert(
         "income_earmarked".to_string(),
@@ -1056,27 +1074,42 @@ fn apply_savings_target_entry(
     entry.insert("dynamic_on_track".to_string(), json!(cap_gap <= 0.0));
     let status = entry["status"].as_str().unwrap_or("").to_string();
     if status != "past_due" {
-        if state.has_uncovered_expense_above || (state.blocked && dynamic_reserved == 0.0) {
+        if !state.has_balance_context
+            && (state.has_uncovered_expense_above
+                || (state.gate_source_name.is_some() && dynamic_reserved == 0.0))
+        {
+            // Income-fallback path only (goal snapshots): legacy gated label.
             entry.insert("status".to_string(), json!("blocked"));
             entry.insert("coverage_pct".to_string(), json!(0.0));
-        } else if cap_gap <= 0.0 {
-            entry.insert("status".to_string(), json!("funded"));
-            entry.insert("coverage_pct".to_string(), json!(100.0));
-        } else if account_balance > 0.0 {
-            if dynamic_reserved > 0.0 {
+        } else if state.has_balance_context {
+            // Capital-reservation path — one vocabulary at every numeric
+            // balance, across the zero boundary (F5).
+            if cap_gap <= 0.0 {
+                entry.insert("status".to_string(), json!("funded"));
+                entry.insert("coverage_pct".to_string(), json!(100.0));
+            } else if dynamic_reserved > 0.0 {
                 entry.insert("status".to_string(), json!("partial"));
+                // F2(a): a gapped target never displays a rounded-up 100.0%.
                 entry.insert(
                     "coverage_pct".to_string(),
-                    json!(py_round(dynamic_reserved / cap_req * 100.0, 1)),
+                    json!((py_round(dynamic_reserved / cap_req * 100.0, 1)).min(99.9)),
                 );
             } else {
                 entry.insert("status".to_string(), json!("uncovered"));
                 entry.insert("coverage_pct".to_string(), json!(0.0));
             }
-            state.blocked = true;
-            if state.first_gap_savings_idx.is_none() {
-                state.first_gap_savings_idx = Some(state.savings_entries.len());
+            if cap_gap > 0.0 {
+                // F2(b): this target gates items below (marker, not zeroing).
+                if state.gate_source_name.is_none() {
+                    state.gate_source_name = Some(entry["name"].as_str().unwrap_or("").to_string());
+                }
+                if state.first_gap_savings_idx.is_none() {
+                    state.first_gap_savings_idx = Some(state.savings_entries.len());
+                }
             }
+        } else if cap_gap <= 0.0 {
+            entry.insert("status".to_string(), json!("funded"));
+            entry.insert("coverage_pct".to_string(), json!(100.0));
         } else {
             let norm_contrib = entry["normalized_amount"].as_f64().unwrap_or(0.0);
             if state.current_income >= norm_contrib && norm_contrib > 0.0 {
@@ -1087,7 +1120,7 @@ fn apply_savings_target_entry(
                 entry.insert("status".to_string(), json!("partial"));
                 entry.insert(
                     "coverage_pct".to_string(),
-                    json!(py_round(state.current_income / norm_contrib * 100.0, 1)),
+                    json!((py_round(state.current_income / norm_contrib * 100.0, 1)).min(99.9)),
                 );
                 entry.insert(
                     "shortfall".to_string(),
@@ -1139,14 +1172,19 @@ fn apply_expense_entry(item: &ExpenseRow, normalized_amount: f64, state: &mut Wa
     }
     let amt = normalized_amount;
     state.total_expenses += amt;
-    if state.blocked {
-        entry.insert("status".to_string(), json!("blocked"));
-        entry.insert("coverage_pct".to_string(), json!(0.0));
+    if state.has_balance_context && state.gate_source_name.is_some() {
+        // F2(b): gated, not zeroed — the income-basis verdict below still
+        // runs exactly as if the gate were not there; the gate is a marker.
+        entry.insert(
+            "gated_by_savings_gap".to_string(),
+            json!(state.gate_source_name.clone().unwrap_or_default()),
+        );
         if state.first_gap_savings_idx.is_some() && state.first_blocked_after_savings_idx.is_none()
         {
             state.first_blocked_after_savings_idx = Some(state.normalized.len());
         }
-    } else if state.current_income >= amt {
+    }
+    if state.current_income >= amt {
         entry.insert("status".to_string(), json!("covered"));
         entry.insert("coverage_pct".to_string(), json!(100.0));
         state.current_income -= amt;
@@ -1187,21 +1225,29 @@ fn compute_expense_coverage(
     tax_pct: f64,
     sort_mode: &str,
     account_annual_return_pct: f64,
-    account_balance: f64,
+    account_balance: Option<f64>,
     today: NaiveDate,
 ) -> Result<Value, ApiError> {
     let income_after_tax = projected_income * (1.0 - tax_pct / 100.0);
-    let income_rate = if account_balance > 0.0 {
-        income_after_tax / account_balance
-    } else {
-        0.0
+    // F5: None means "no balance context" (the income-fallback behaviour
+    // goal snapshots have always used); any numeric balance (0, positive,
+    // or negative alike) takes the capital-reservation path. No Rust
+    // caller supplies settled payments, so the F4 payment-adjusted basis
+    // is the raw balance here.
+    let has_balance = account_balance.is_some();
+    let adjusted_balance = account_balance;
+    let income_rate = match adjusted_balance {
+        Some(b) if b > 0.0 => income_after_tax / b,
+        _ => 0.0,
     };
     let entries =
         normalize_coverage_entries(items, period, projected_income, income_after_tax, sort_mode)?;
     let mut state = Waterfall {
-        remaining_balance: account_balance,
+        remaining_balance: adjusted_balance.unwrap_or(0.0),
         current_income: income_after_tax,
-        blocked: false,
+        gate_source_name: None,
+        has_balance_context: has_balance,
+        adjusted_balance,
         has_uncovered_expense_above: false,
         normalized: Vec::new(),
         savings_entries: Vec::new(),
@@ -1224,7 +1270,6 @@ fn compute_expense_coverage(
                 &mut state,
                 period,
                 tax_pct,
-                account_balance,
                 income_rate,
                 today,
             );
@@ -1266,6 +1311,12 @@ fn compute_expense_coverage(
         "items": state.normalized.iter().map(|m| Value::Object(m.clone())).collect::<Vec<_>>(),
         "savings_targets": state.savings_entries.iter().map(|m| Value::Object(m.clone())).collect::<Vec<_>>(),
         "account_annual_return_pct": py_round(account_annual_return_pct, 4),
+        // F4: composition disclosed — the (payment-adjusted) balance basis
+        // this evaluation ran on; null when no balance context was supplied.
+        "account_balance": match state.adjusted_balance {
+            Some(b) => json!(py_round(b, 2)),
+            None => Value::Null,
+        },
         "free_balance": py_round(state.remaining_balance, 2),
         "income_earmarked_for_savings": py_round(
             state.savings_entries.iter().map(|m| m["income_earmarked"].as_f64().unwrap_or(0.0)).sum::<f64>(), 2),
@@ -2932,21 +2983,78 @@ async fn user_trading_metrics(
     if total_profit <= 0.0 || balance <= 0.0 {
         return Ok((0.0, balance));
     }
-    let daily_rate = (total_profit / 30.0) / balance;
-    let annual = (1.0 + daily_rate).powf(365.0) - 1.0;
-    if annual.is_finite() {
-        Ok((py_round(annual * 100.0, 4), balance))
-    } else {
-        Ok((0.0, balance))
-    }
+    // F4: the return comes from the income flow's own history, relative to
+    // the AVERAGE snapshot balance over the same lookback — never the
+    // latest point balance as a denominator, and never the compound
+    // (1 + daily/balance)^365 annualization.
+    let average: Option<f64> = sqlx::query_scalar(&format!(
+        "SELECT AVG({value_col}) FROM reporting.account_value_snapshots \
+         WHERE user_id = $1 AND ($2::int IS NULL OR account_id = $2) \
+         AND snapshot_date >= $3"
+    ))
+    .bind(user_id)
+    .bind(account_id)
+    .bind(cutoff)
+    .fetch_one(db)
+    .await?;
+    // Python: `r_avg.scalar() or account_balance` — None and 0.0 both fall
+    // back to the point balance.
+    let average_balance = match average {
+        Some(a) if a != 0.0 => a,
+        _ => balance,
+    };
+    Ok((
+        py_round(
+            annual_return_from_history(total_profit, 30.0, average_balance),
+            4,
+        ),
+        balance,
+    ))
 }
 
-fn monthly_growth_rate(annual_return_pct: f64) -> f64 {
-    if annual_return_pct <= 0.0 {
-        0.0
-    } else {
-        (1.0 + annual_return_pct / 100.0).powf(1.0 / 12.0) - 1.0
+/// `annual_return_from_history` (report_data_service.py): realized profit
+/// over the lookback relative to the average balance over the same window.
+fn annual_return_from_history(total_profit: f64, lookback_days: f64, average_balance: f64) -> f64 {
+    if total_profit <= 0.0 || lookback_days <= 0.0 || average_balance <= 0.0 {
+        return 0.0;
     }
+    let daily_profit = total_profit / lookback_days;
+    py_round(daily_profit / average_balance * 365.0 * 100.0, 4)
+}
+
+/// `realized_profit_run_rate` (report_data_service.py): total profit over
+/// the lookback, scaled to the target period. It never reads a balance,
+/// so a deposit vintage cannot lower it and negative profit flows
+/// through (F4).
+fn realized_profit_run_rate(total_profit: f64, lookback_days: f64, period_days: f64) -> f64 {
+    if lookback_days <= 0.0 {
+        return 0.0;
+    }
+    total_profit / lookback_days * period_days
+}
+
+/// Total closed-position profit over the last 30 days, scoped to
+/// `user_id` and, when given, a single `account_id` (HARD RULE).
+async fn closed_profit_total_30d(
+    db: &sqlx::PgPool,
+    user_id: i32,
+    is_btc: bool,
+    account_id: Option<i32>,
+    now: NaiveDateTime,
+) -> Result<f64, ApiError> {
+    let profit_col = if is_btc { "profit_quote" } else { "profit_usd" };
+    let cutoff = now - chrono::TimeDelta::days(30);
+    let total: Option<f64> = sqlx::query_scalar(&format!(
+        "SELECT COALESCE(SUM({profit_col}), 0) FROM trading.positions \
+         WHERE user_id = $1 AND status = 'closed' AND closed_at >= $2 \
+         AND ($3::int IS NULL OR account_id = $3)"
+    ))
+    .bind(user_id)
+    .bind(cutoff)
+    .bind(account_id)
+    .fetch_one(db)
+    .await?;
+    Ok(total.unwrap_or(0.0))
 }
 
 // ---------------------------------------------------------------------------
@@ -4737,16 +4845,23 @@ async fn list_expense_items(
     let tax_pct = goal.tax_withholding_pct.unwrap_or(0.0);
     let (annual_return_pct, account_balance) =
         user_trading_metrics(&state.db, goal.user_id, is_btc, goal.account_id, now).await?;
-    let monthly_rate = monthly_growth_rate(annual_return_pct);
-    let projected_monthly = if account_balance > 0.0 && monthly_rate > 0.0 {
-        account_balance * monthly_rate
-    } else {
-        0.0
-    };
     let period = goal
         .expense_period
         .clone()
         .unwrap_or_else(|| "monthly".to_string());
+    // F4: projected income is the realized-profit run-rate from the income
+    // flow's own history — never account_balance x growth rate, which made
+    // income proportional to the balance vintage.
+    let period_days = match period.as_str() {
+        "weekly" => 7.0,
+        "monthly" => 30.0,
+        "quarterly" => 91.0,
+        "yearly" => 365.0,
+        _ => 30.0,
+    };
+    let total_profit =
+        closed_profit_total_30d(&state.db, goal.user_id, is_btc, goal.account_id, now).await?;
+    let projected_monthly = realized_profit_run_rate(total_profit, 30.0, period_days);
     let coverage = compute_expense_coverage(
         &items,
         &period,
@@ -4754,7 +4869,7 @@ async fn list_expense_items(
         tax_pct,
         "custom",
         annual_return_pct,
-        account_balance,
+        Some(account_balance),
         local_today(),
     )?;
     let cov_items = coverage["items"].as_array().cloned().unwrap_or_default();
@@ -6089,7 +6204,9 @@ async fn backfill_expense_snapshots(
                 tax_pct,
                 "custom",
                 0.0,
-                0.0,
+                // F5: goal snapshots have no balance context (income
+                // fallback), exactly like the Python snapshot services.
+                None,
                 today_date,
             )?;
             let income_after_tax = coverage["income_after_tax"].as_f64().unwrap_or(0.0);

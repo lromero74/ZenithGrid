@@ -55,8 +55,14 @@ Design: `trade-hold/FINAL-SYNTHESIS.md` + `FINAL-SYNTHESIS-ADDENDUM.md`
   Python coverage semantics must be ported to the Rust route before
   the train ships (the Dec 19 code-quality review's top finding —
   the live Rust-served expenses route still runs the pre-F1–F7
-  math). Rust builds run on the maintainer's Mac; there is no cargo
-  toolchain on the build VM.
+  math). **The port has landed** in the F1–F7 parity PR (branch
+  `fix/reports-rs-f1f7-parity`): `backend-rs/src/routes/reports.rs`
+  now mirrors the Python waterfall (negative values flow through,
+  gated-not-blocked cascade, one status vocabulary across the zero
+  balance boundary, F4 run-rate income and average-balance return),
+  and `parity/route_ledger.json` was regenerated in the same change.
+  What remains is the ship chain in item 2 (merge, new rust tag,
+  gate-4 full parity rerun, Python deploy, Rust activation, bench).
 - **The Python train is frozen as one train.** Any Python deploy
   restarts web+trader onto current main, which contains Phase 1's
   math (needs Phase 0's migration + the Rust parity above) and
@@ -123,11 +129,15 @@ side of v5.0.20 must deploy first (the normal zgctl step for the
 tag) before any activation of a v5.0.20-line Rust binary.
 
 *Unblock order:*
-1. Port the F1–F7 coverage semantics to
+1. ~~Port the F1–F7 coverage semantics to
    `backend-rs/src/routes/reports.rs` (mirror
    `backend/app/services/expense_service.py` as merged in PR #91;
    parity scenarios are the spec) AND regenerate
-   `parity/route_ledger.json` — in one change.
+   `parity/route_ledger.json` — in one change.~~ **DONE** in the
+   F1–F7 parity PR (branch `fix/reports-rs-f1f7-parity`):
+   `parity/test_reports.py` and `parity/test_ledger.py` green on
+   that branch; the full gate-4 rerun is step 3 below, on the
+   tagged release SHA.
 2. Cut the NEXT rust tag from the fixed main (never activate the
    0.9.92 binaries) and rebuild via `deployment/rust/ship-rust.sh`
    gates 1–3, 5–6.

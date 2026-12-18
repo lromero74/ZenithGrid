@@ -1,5 +1,62 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (F1–F7 Rust reports port + route ledger regeneration — in PR, not merged)
+
+The Rust reports route now mirrors Python's Phase 1 F1–F7 expense
+coverage semantics (PR #91's `backend/app/services/expense_service.py`
+is the source of truth). This change is on branch
+`fix/reports-rs-f1f7-parity` as an open PR; it is NOT merged, tagged,
+or deployed, and production still runs the pre-port Rust binary.
+
+What landed in the PR:
+
+- `backend-rs/src/routes/reports.rs`: the coverage waterfall no
+  longer zero-clamps or "blocks" — negative income flows through
+  (`income_after_tax`, `shortfall`, `income_earmarked` can be
+  negative, exactly as Python); a savings target with a capital gap
+  now gates items below it with a `gated_by_savings_gap` marker
+  while their own income-basis verdicts still run (F2); savings
+  reservations are balance-basis facts clamped at >= 0 regardless
+  of uncovered expenses above (F1/F6); one status vocabulary
+  (funded/partial/uncovered) applies at every numeric balance,
+  across the zero boundary (F5); the coverage result discloses its
+  balance basis as `account_balance` (F4). No Rust caller supplies
+  settled payments, so the F3 "paid" branch has no input on this
+  route; the payment-adjusted basis is the raw balance.
+- Projected income for the list-expenses route is now the
+  realized-profit run-rate from closed-position history
+  (`total_profit / 30 * period_days`), never balance x growth rate,
+  and the annual return is derived from the same history relative
+  to the AVERAGE snapshot balance over the lookback, never a point
+  balance or the old compound annualization (F4).
+- The coverage function takes an optional balance: the
+  list-expenses route passes its numeric balance; the goal-snapshot
+  backfill passes none, keeping the income-fallback path the Python
+  snapshot services use.
+- `parity/route_ledger.json` regenerated with the suite's own
+  `--write-ledger` mechanism: 416 routes (was 415), adding
+  `GET /api/system/maintenance-window` (Python-only, `rust: false`,
+  from PR #94). Not hand-edited.
+- Gates on the PR branch: `parity/test_reports.py` and
+  `parity/test_ledger.py` green; cargo fmt, clippy (`-D warnings`),
+  and cargo test green; `scripts/select_tests.py --run` green.
+
+What remains in the ship chain (unchanged from the rust-0.9.92
+section below and `docs/planning/QUEUE.md` item 2):
+
+1. Merge this PR, then cut the NEXT rust tag from the fixed main —
+   never activate the rust-0.9.92 binaries (they embody the old
+   math). Rebuild via `deployment/rust/ship-rust.sh` gates 1–3, 5–6.
+2. Re-run gate 4 (full parity suite, route (b): serial run in a
+   test-user-owned checkout with a free `/tmp`) on the tagged SHA;
+   require 0 failures.
+3. Deploy the Python side of v5.0.20 first (zgctl), because the
+   activation script requires the Rust and Python `/api/health`
+   versions to match; then upload and activate the new Rust release
+   with `deployment/rust/activate-rust-release.sh`.
+4. Run `bench_routes.py` on the production host for the new tag and
+   commit `docs/rust_perf/<tag>.json` plus the regenerated
+   `docs/RUST_PERF.md` (the PR #70 bench-branch pattern).
 ## Update 2026-12-19 (code-quality wave 2: step 6 + step 7 in flight; this PR = step 7, Frontend L4)
 
 Louis approved the FINDINGS.md fix order (blanket go, Dec 19).
