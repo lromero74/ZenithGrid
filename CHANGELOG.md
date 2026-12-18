@@ -7,16 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-- The app now recognizes a Coinbase maintenance window and says so. When the product catalog shows an exchange-wide outage (most markets offline at once), a calm banner under the header reads "Coinbase Maintenance - Trading is temporarily paused, positions are unaffected" for the whole window, and a one-time notice explains the pause when each window begins; acknowledging it dismisses it for that window only, and the next window shows it again. While a window is in effect, deal actions that place or change exchange orders (close at market, close at limit, add funds, cancel position, edit or cancel a limit close) are disabled with the reason on their tooltip instead of failing with a confusing error; details, decision history, refresh, notes and deal settings stay available.
-
 ### Fixed
-- Open positions no longer claim "No longer tradable" during a Coinbase maintenance window. A position whose market is merely offline or restricted (for example while Coinbase is under maintenance) now shows a calm "Trading paused" badge explaining that the market is temporarily paused and the position is unaffected, with no suggestion to cancel it; the amber "No longer tradable" warning and its cancel guidance are kept for products Coinbase has actually retired. The order actions on a paused market are disabled with the reason shown, the same as during a maintenance window.
 - Expense coverage no longer loses a savings target's reserved amount when the account balance is below zero: a reservation can never be negative, and items below a savings target that is short of its goal are now shown as gated by that target with their own income-based verdict, instead of every item below it being stamped blocked at 0% over a gap as small as one cent. A savings target that is a cent short no longer displays 100.0% coverage either; it shows its true percentage and the gap.
 - Paying a covered bill no longer makes neighbouring bills look uncovered in the next report. When a payment is known to be settled and already reflected in the account balance, the coverage check counts it back for that bill only, so the bill shows as paid and everyone else's coverage stays where it was.
 - Projected income and the account's annual return are no longer derived from the current account balance. They now come from the trading history itself (realized profit over the lookback, measured against the average balance over the same period), so adding money to the account can no longer make projected income go down, paying a bill can no longer make it go up, and the return figure can no longer explode to absurd percentages after an ordinary withdrawal.
 - A savings target below an expense that income cannot cover no longer loses its reservation: if the account balance covers the target, the money is still shown as reserved and the target as funded, with a note that it is gated by the uncovered expense above it.
 - An existing trade whose deployed amount exceeds its pair budget (for example after grace safety orders) no longer computes a negative available budget; the available amount now floors at zero.
+
+## [v5.0.20] - 2026-12-19
+
+### Added
+- The app now recognizes a Coinbase maintenance window and says so. When the product catalog shows an exchange-wide outage (most markets offline at once), a calm banner under the header reads "Coinbase Maintenance - Trading is temporarily paused, positions are unaffected" for the whole window, and a one-time notice explains the pause when each window begins; acknowledging it dismisses it for that window only, and the next window shows it again. While a window is in effect, deal actions that place or change exchange orders (close at market, close at limit, add funds, cancel position, edit or cancel a limit close) are disabled with the reason on their tooltip instead of failing with a confusing error; details, decision history, refresh, notes and deal settings stay available.
+
+### Fixed
+- Open positions no longer claim "No longer tradable" during a Coinbase maintenance window. A position whose market is merely offline or restricted (for example while Coinbase is under maintenance) now shows a calm "Trading paused" badge explaining that the market is temporarily paused and the position is unaffected, with no suggestion to cancel it; the amber "No longer tradable" warning and its cancel guidance are kept for products Coinbase has actually retired. The order actions on a paused market are disabled with the reason shown, the same as during a maintenance window.
 
 ## [v5.0.19] - 2026-12-19
 
