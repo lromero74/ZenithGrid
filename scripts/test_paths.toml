@@ -90,6 +90,12 @@ suites = {}
 globs = ["deployment/**"]
 suites = { backend = ["tests/deployment"] }
 
+# Toolchain pin files: read by deployment/bootstrap-host.sh, whose tests
+# assert their contents (tests/deployment/test_bootstrap_host.py).
+[[rule]]
+globs = ["rust-toolchain.toml", "frontend/.nvmrc"]
+suites = { backend = ["tests/deployment/test_bootstrap_host.py"] }
+
 [[rule]]
 globs = ["scripts/select_tests.py", "scripts/test_paths.toml"]
 suites = { backend = ["tests/test_select_tests.py"] }
