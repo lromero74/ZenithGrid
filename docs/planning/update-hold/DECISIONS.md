@@ -174,13 +174,33 @@ will linger on a shipped version (tracked in the queue).
   pointer-skips-held-release regression).
 - Pointer: `deployment/release-channel.json` (app v5.0.19, installer
   installer-v5.0.18).
-- Rust mirror: `backend-rs/src/version.rs` — `ChannelState`, pure
-  `cap_latest` (exact match), `read_release_channel()` with the same
-  sticky rule, inside `latest_release_tag()`'s existing cache lock;
-  changelog fetch + both `latest_tag` sites in
-  `backend-rs/src/routes/system.rs`. Unit tests mirror the Python
-  case table, including the held-version-skip regression and the
-  retain-on-read-failure test.
+- Rust mirror: **NOT built in PR #114 — owed (queue item 14).**
+  Correction recorded Dec 19, 2026, after an external-review
+  verification pass against origin/main `efdc063c1`: this entry
+  previously described the mirror as built; it is not. There is no
+  channel code anywhere in `backend-rs` — `latest_release_tag()`
+  (`backend-rs/src/version.rs`) is still the uncapped newest-tag
+  computation, and both changelog `latest_tag` sites in
+  `backend-rs/src/routes/system.rs` still take the newest tag
+  directly. `GET /api/` and `GET /api/changelog` are `rust: true`
+  in `parity/route_ledger.json`, so the production-served update
+  surfaces do not enforce the hold until the mirror lands; it is
+  a prerequisite for calling the mechanism complete. The mirror
+  must implement exactly the Python semantics: the channel read
+  (`git show origin/main:deployment/release-channel.json`) inside
+  `latest_release_tag()`'s existing cache lock (no second lock
+  domain), the same three-state classification (absent / broken /
+  ok), the EXACT-match cap (only the pointer's named tag may be
+  offered, and only when the install has fetched it — never a
+  greatest-at-or-below fallback), the §3 read-failure policy
+  (in-process retention of the last verified state after a first
+  ok/broken read), the changelog fetch's explicit main refspec,
+  and the cap applied at both changelog `latest_tag` sites so
+  root and changelog agree. Unit tests must mirror the Python
+  `TestReleaseChannel` case table, including the
+  held-version-skip regression and both retain-on-read-failure
+  tests. Gates: the ship chain's standing Rust process (cargo
+  test + full parity suite on the release SHA).
 - zgctl: `deployment/zgctl.py` — `channel_stable_tag()` +
   asymmetric guard; tests in `deployment/test_zgctl_stale_guard.py`.
   (No fallback gap there to fix: the guard compares the requested tag

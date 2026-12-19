@@ -1,5 +1,66 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (update hold: external-review verification — points 1 and 3 confirmed landed in PR #114; Rust mirror tracked as queue item 14)
+
+The three late adversarial points from the external (GPT) review of
+the update-hold build were verified against origin/main
+`efdc063c1`. Point 1 (cap fallback: a pointer promoting v5.0.21
+past HELD v5.0.20 must never let an install be offered v5.0.20):
+FIXED in PR #114 — `effective_latest_tag` offers only the exact
+promoted tag (`backend/app/routers/system_router.py`), with the
+regression test
+`test_channel_skipping_a_held_version_never_offers_it`; the flawed
+at-or-below expectation GPT cited at `ac6044a2a`
+(`test_system_router.py:1063-1067` on that build) does not stand
+on main, and the channel/tag test classes are green (18 passed).
+Point 2 (the same gap on the other surfaces): the installer is
+FIXED in PR #114 — exact-match cap plus prerelease/draft exclusion
+in `installer/engine.py`,
+`test_update_check_pointer_skipping_held_release_offers_nothing`,
+49 installer tests green. The Rust mirror is NOT on main:
+`docs/planning/update-hold/DECISIONS.md` §5 recorded it as built,
+which was wrong; this PR corrects that entry, and the requirement
+is now tracked as queue item 14 with the full semantics the
+mirror must inherit. Point 3 (read-failure policy): DECIDED and
+recorded in DECISIONS.md §3 — after a first verified channel
+read, a later git-level failure retains the verified state
+instead of reverting to newest-tag behavior — and implemented in
+Python with both retain-on-read-failure tests green. Process
+note: PR #117's docs commit dropped PR #114's HANDOFF section
+and queue item 13; both are restored by this PR (item 13 with the
+"both backends" wording corrected). Docs-only change; no code,
+no deploy, no release-state change.
+
+## Update 2026-12-19 (update hold: stable-channel pointer — Python/installer/zgctl landed, Rust mirror follows)
+
+A tagged-but-uncleared release is no longer the update offer.
+`deployment/release-channel.json` on main names the newest PROMOTED
+release (`{"app": "v5.0.19", "installer": "installer-v5.0.18",
+"updated_at": "2026-12-19"}`); v5.0.20 is deliberately NOT promoted
+(its Rust half failed the parity gate). Landed here: the Python
+check offers ONLY the pointer's exact promoted tag, and only when
+fetched (`read_release_channel` / `effective_latest_tag` in
+`backend/app/routers/system_router.py`; three-state read — absent →
+legacy newest tag, broken pointer → offer nothing, and after a first
+verified read a later git-level failure retains the verified state),
+the desktop
+installer excludes prerelease/draft releases and caps at the
+pointer's installer version, and zgctl's stale guard is asymmetric
+(refuses only tags BELOW the channel; deploying an unpromoted
+candidate for verification warns but proceeds). The Rust mirror
+(`backend-rs/src/version.rs` cap + changelog sites) lands in the
+immediately following PR. Full record:
+`docs/planning/update-hold/DECISIONS.md`; queue item 13. No
+production deploy — the mechanism rides the next release train, and
+promoting that train (one commit advancing the pointer) is what
+closes the v5.0.20 window fleet-wide. Interim: a prerelease Release
+object (id 489493880) on the v5.0.20 tag carries a DO NOT INSTALL
+notice — delete or retitle it when v5.0.20 is promoted or superseded.
+
+(Restored verbatim by the verification PR above after PR #117's
+docs commit dropped this section; the "immediately following PR"
+for the Rust mirror did not land — it is queue item 14 now.)
+
 ## Update 2026-12-19 (code-quality wave 2: FE L1 — USD display routes through formatUsd)
 
 Plain 2-decimal USD rendering now goes through the shared
