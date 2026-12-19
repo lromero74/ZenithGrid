@@ -187,12 +187,21 @@ series ready, gap 0 — warmup is progressing on its own.
   `docs/rust_perf/<tag>.json` + regenerated `docs/RUST_PERF.md` on a
   bench branch (the PR #70 pattern).
 
-## 6. Code-quality review — fix order awaiting approval
+## 6. Code-quality review — fix order approved Dec 19, in progress
 
 Findings delivered Dec 19, 2026: **39 findings (4 critical, 9 high,
 15 medium, 11 low)** in `code-quality-review-2026-12-19/` (FINDINGS.md
-+ three member memos). NO fix work starts until the maintainer
-approves the proposed 7-step fix order in FINDINGS.md. The top
++ three member memos). The maintainer approved the proposed 7-step
+fix order on Dec 19, 2026. Step 5's fail-open reporting surfaces
+(Python High #9/#10, Frontend Medium #17) are fixed in the
+cq-fail-open-reporting batch: bot stats mark a failed budget
+calculation unknown instead of healthy, the aggregate-portfolio
+response names failed sub-calls in `errors`/`partial`, and
+PropGuardStatus renders "limit not loaded" instead of invented
+drawdown limits. FOLLOW-UP: the Rust aggregate route
+(`backend-rs/src/routes/accounts.rs`) deliberately mirrors the
+Python `_safe_call` behaviour and needs the same `partial`/`errors`
+markers ported in the ship chain (no Rust change in that batch). The top
 finding (Rust coverage parity) is the same work as item 1's parity
 gate. **Update Dec 19: Louis approved the fix order; step 3
 (frontend cross-account guards, High #4/#7/#8 — Reports selection

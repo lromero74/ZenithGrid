@@ -1066,10 +1066,13 @@ async def get_bot_stats(
         )
     except Exception as e:
         logger.error(f"Error calculating budget for bot {bot_id}: {e}")
-        # Don't fail the whole request if budget calc fails
+        # Don't fail the whole request if budget calc fails, but mark the
+        # budget UNKNOWN (None + budget_data_available=False) — never report
+        # a broken budget as healthy (insufficient_funds=False / 0.0%).
         budget = {
-            "insufficient_funds": False,
-            "budget_utilization_percentage": 0.0,
+            "insufficient_funds": None,
+            "budget_utilization_percentage": None,
+            "budget_data_available": False,
         }
 
     return BotStats(
@@ -1083,4 +1086,5 @@ async def get_bot_stats(
         win_rate=win_rate,
         insufficient_funds=budget["insufficient_funds"],
         budget_utilization_percentage=budget["budget_utilization_percentage"],
+        budget_data_available=budget.get("budget_data_available", True),
     )

@@ -1485,6 +1485,33 @@ class TestGetBotStats:
         client.calculate_market_budget.assert_awaited_once_with("USDC")
         calculate.assert_called_once_with(bot, [], {}, {"USDC": 48.0})
         assert result.insufficient_funds is False
+        assert result.budget_data_available is True
+
+    @pytest.mark.asyncio
+    async def test_get_stats_budget_failure_marks_budget_unknown(self, db_session):
+        """Failure (H3): a budget-calculation exception must NOT be reported
+        as a healthy unused budget (insufficient_funds=False / 0.0%). The
+        budget fields become unknown (None) with budget_data_available=False."""
+        from app.bot_routers.bot_crud_router import get_bot_stats
+
+        user = _make_user(db_session)
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user)
+        bot.account_id = 123
+        await db_session.flush()
+
+        client = AsyncMock()
+        client.calculate_market_budget = AsyncMock(side_effect=RuntimeError("exchange down"))
+        with patch(
+            "app.bot_routers.bot_crud_router.get_exchange_client_for_account",
+            new=AsyncMock(return_value=client),
+        ):
+            result = await get_bot_stats(bot_id=bot.id, db=db_session, current_user=user)
+
+        assert result.budget_data_available is False
+        assert result.insufficient_funds is None
+        assert result.budget_utilization_percentage is None
 
 
 # =============================================================================

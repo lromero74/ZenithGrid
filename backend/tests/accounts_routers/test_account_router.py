@@ -380,6 +380,8 @@ class TestGetAggregateValue:
         mock_get_client.return_value = mock_client
 
         result = await get_aggregate_value(account_id=None, db=db_session, current_user=user)
+        assert result["partial"] is False
+        assert result["errors"] == {}
         assert result["aggregate_btc_value"] == 1.5
         assert result["aggregate_usd_value"] == 90000.0
         assert result["market_btc_value"] == 0.25
@@ -439,6 +441,38 @@ class TestGetAggregateValue:
         mock_get_client.assert_awaited_once_with(db_session, live.id)
         assert result["aggregate_usd_value"] == 50.0
         assert result["market_usd_value"] == 50.0
+
+    @pytest.mark.asyncio
+    @patch("app.accounts_routers.account_router.get_exchange_client_for_account")
+    async def test_partial_failure_marks_failed_subcalls(self, mock_get_client, db_session, user_with_paper_account):
+        """Failure (H4): failing sub-calls keep the 0.0 fallback for
+        compatibility but are named in errors/partial so 'zero' is
+        distinguishable from 'unknown'."""
+        from app.accounts_routers.account_router import get_aggregate_value
+
+        user, _ = user_with_paper_account
+
+        async def _budget(quote):
+            if quote == "USD":
+                raise ValueError("unscoped client")
+            return 10.0
+
+        mock_client = MagicMock()
+        mock_client.calculate_aggregate_btc_value = AsyncMock(side_effect=RuntimeError("btc down"))
+        mock_client.calculate_aggregate_usd_value = AsyncMock(return_value=50.0)
+        mock_client.calculate_market_budget = AsyncMock(side_effect=_budget)
+        mock_client.list_products = AsyncMock(return_value=[])
+        mock_client.get_btc_usd_price = AsyncMock(return_value=60000.0)
+        mock_client.get_eth_usd_price = AsyncMock(return_value=3000.0)
+        mock_get_client.return_value = mock_client
+
+        result = await get_aggregate_value(account_id=None, db=db_session, current_user=user)
+        assert result["partial"] is True
+        assert set(result["errors"]) == {"aggregate_btc_value", "market_values.USD"}
+        assert result["aggregate_btc_value"] == 0.0  # fallback value kept
+        assert result["market_usd_value"] == 0.0
+        assert result["aggregate_usd_value"] == 50.0
+        assert result["market_btc_value"] == 10.0
 
     @pytest.mark.asyncio
     @patch("app.accounts_routers.account_router.get_exchange_client_for_account")

@@ -7,7 +7,7 @@
  * - Daily/total drawdown progress bars
  */
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import {
   Shield,
   ShieldAlert,
@@ -60,9 +60,16 @@ export function PropGuardStatus({ account }: PropGuardStatusProps) {
   const [error, setError] = useState<string | null>(null)
   const [actionLoading, setActionLoading] = useState(false)
 
+  // Generation guard: only the latest poll may write state, so overlapping
+  // 30s-poll responses cannot land out of order.
+  const fetchGen = useRef(0)
+
   const fetchStatus = useCallback(async () => {
+    const gen = ++fetchGen.current
+    const isCurrent = () => gen === fetchGen.current
     try {
       const response = await authFetch(`/api/propguard/${account.id}/status`)
+      if (!isCurrent()) return
       if (response.status === 404) {
         // PropGuard not initialized yet — show as not_initialized, not error
         setState(null)
@@ -74,12 +81,13 @@ export function PropGuardStatus({ account }: PropGuardStatusProps) {
         throw new Error(err.detail || 'Failed to fetch PropGuard status')
       }
       const data = await response.json()
+      if (!isCurrent()) return
       setState(data)
       setError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to fetch status')
+      if (isCurrent()) setError(err instanceof Error ? err.message : 'Failed to fetch status')
     } finally {
-      setLoading(false)
+      if (isCurrent()) setLoading(false)
     }
   }, [account.id])
 
@@ -193,9 +201,12 @@ export function PropGuardStatus({ account }: PropGuardStatusProps) {
 
   const isKilled = state.is_killed
   const dailyPct = state.daily_drawdown_pct || 0
-  const dailyLimit = state.daily_drawdown_limit || 4.5
+  // Never invent a limit: null means the backend did not supply one, and the
+  // widget renders an explicit "limit not loaded" state instead of a
+  // fabricated number scaled into the drawdown bar.
+  const dailyLimit = state.daily_drawdown_limit ?? null
   const totalPct = state.total_drawdown_pct || 0
-  const totalLimit = state.total_drawdown_limit || 9.0
+  const totalLimit = state.total_drawdown_limit ?? null
 
   // Color coding: green < 50% of limit, yellow 50-80%, red > 80%
   const getDrawdownColor = (pct: number, limit: number) => {
@@ -205,8 +216,9 @@ export function PropGuardStatus({ account }: PropGuardStatusProps) {
     return { bar: 'bg-green-500', text: 'text-green-400' }
   }
 
-  const dailyColor = getDrawdownColor(dailyPct, dailyLimit)
-  const totalColor = getDrawdownColor(totalPct, totalLimit)
+  const neutralColor = { bar: 'bg-slate-500', text: 'text-slate-400' }
+  const dailyColor = dailyLimit != null ? getDrawdownColor(dailyPct, dailyLimit) : neutralColor
+  const totalColor = totalLimit != null ? getDrawdownColor(totalPct, totalLimit) : neutralColor
 
   const formatCurrency = (value: number | undefined) => {
     if (value == null) return '--'
@@ -312,15 +324,17 @@ export function PropGuardStatus({ account }: PropGuardStatusProps) {
               <span className="text-xs text-slate-400">Daily Drawdown</span>
             </div>
             <span className={`text-sm font-mono font-bold ${dailyColor.text}`}>
-              {dailyPct.toFixed(2)}% / {dailyLimit}%
+              {dailyLimit != null ? `${dailyPct.toFixed(2)}% / ${dailyLimit}%` : 'limit not loaded'}
             </span>
           </div>
-          <div className="w-full bg-slate-700 rounded-full h-2">
-            <div
-              className={`${dailyColor.bar} h-2 rounded-full transition-all duration-500`}
-              style={{ width: `${Math.min((dailyPct / dailyLimit) * 100, 100)}%` }}
-            />
-          </div>
+          {dailyLimit != null && (
+            <div className="w-full bg-slate-700 rounded-full h-2">
+              <div
+                className={`${dailyColor.bar} h-2 rounded-full transition-all duration-500`}
+                style={{ width: `${Math.min((dailyPct / dailyLimit) * 100, 100)}%` }}
+              />
+            </div>
+          )}
           <div className="flex justify-between mt-1">
             <span className="text-[10px] text-slate-500">
               Daily P&L: {formatPnl(state.daily_pnl)}
@@ -339,15 +353,17 @@ export function PropGuardStatus({ account }: PropGuardStatusProps) {
               <span className="text-xs text-slate-400">Total Drawdown</span>
             </div>
             <span className={`text-sm font-mono font-bold ${totalColor.text}`}>
-              {totalPct.toFixed(2)}% / {totalLimit}%
+              {totalLimit != null ? `${totalPct.toFixed(2)}% / ${totalLimit}%` : 'limit not loaded'}
             </span>
           </div>
-          <div className="w-full bg-slate-700 rounded-full h-2">
-            <div
-              className={`${totalColor.bar} h-2 rounded-full transition-all duration-500`}
-              style={{ width: `${Math.min((totalPct / totalLimit) * 100, 100)}%` }}
-            />
-          </div>
+          {totalLimit != null && (
+            <div className="w-full bg-slate-700 rounded-full h-2">
+              <div
+                className={`${totalColor.bar} h-2 rounded-full transition-all duration-500`}
+                style={{ width: `${Math.min((totalPct / totalLimit) * 100, 100)}%` }}
+              />
+            </div>
+          )}
           <div className="flex justify-between mt-1">
             <span className="text-[10px] text-slate-500">
               Total P&L: {formatPnl(state.total_pnl)}
