@@ -971,10 +971,10 @@ class TestComputeExpenseCoverageWithAccountBalance:
         assert st["income_earmarked"] == 0.0
 
     def test_savings_target_capital_gap_blocks_items_below(self):
-        """When cap_gap > 0 and account_balance > 0, items below are blocked.
-
-        If the account balance is insufficient to cover capital_required,
-        blocked=True is set and all subsequent items get status='blocked'.
+        """UPDATED (F2, FINAL-SYNTHESIS section 3): when cap_gap > 0, items
+        below are GATED, not zeroed — each keeps its own income-basis verdict
+        and carries gated_by_savings_gap naming the target, instead of the
+        old hard cascade that stamped every item below 'blocked' at 0%.
         """
         from datetime import date, timedelta
         from app.services.expense_service import compute_expense_coverage
@@ -1004,11 +1004,15 @@ class TestComputeExpenseCoverageWithAccountBalance:
 
         st = result["savings_targets"][0]
         assert st["capital_gap"] > 0
-        # Both expenses below the underfunded savings target must be blocked
+        # Both expenses below the underfunded savings target are gated, not
+        # blocked: own income-basis verdict plus the gate marker (F2).
         for item in result["items"]:
-            assert item["status"] == "blocked", (
-                f"Expected '{item['name']}' to be blocked but got '{item['status']}'"
+            assert item["status"] != "blocked", (
+                f"Expected '{item['name']}' to be gated, not blocked; got '{item['status']}'"
             )
+            assert item["status"] in ("covered", "partial", "uncovered")
+            assert item.get("gated_by_savings_gap") == "House DP"
+        assert result["first_blocked_after_savings_name"] == "Netflix"
 
     def test_savings_target_cap_gap_zero_does_not_block(self):
         """When cap_gap = 0, the savings target is funded and items below are NOT blocked."""
@@ -1264,10 +1268,12 @@ class TestCustomSortSavingsTargetPlacement:
         assert expense_entry["status"] == "covered"
 
     def test_savings_target_before_expense_blocks_items_below_when_underfunded(self):
-        """With custom sort, savings at sort_order=0 BEFORE expense at sort_order=1
-        blocks the expense when the savings target is underfunded.
+        """UPDATED (F2): with custom sort, savings at sort_order=0 BEFORE
+        expense at sort_order=1 GATES the expense when underfunded — the
+        expense keeps its own income-basis verdict plus the gate marker,
+        instead of the old 'blocked' stamp.
 
-        This is the mirror of the previous test — position determines blocking.
+        This is the mirror of the previous test — position determines gating.
         """
         from datetime import date, timedelta
         from app.services.expense_service import compute_expense_coverage
@@ -1296,7 +1302,9 @@ class TestCustomSortSavingsTargetPlacement:
         assert st["capital_gap"] > 0
 
         expense_entry = result["items"][0]
-        assert expense_entry["status"] == "blocked"
+        assert expense_entry["status"] != "blocked"
+        assert expense_entry["status"] in ("covered", "partial", "uncovered")
+        assert expense_entry.get("gated_by_savings_gap") == "House DP"
 
     def test_savings_target_after_multiple_expenses_does_not_block_any_of_them(self):
         """Multiple expenses placed before the savings target are all unaffected."""
@@ -1338,19 +1346,19 @@ class TestCustomSortSavingsTargetPlacement:
 # ---------------------------------------------------------------------------
 
 class TestSavingsTargetBlockedByUncoveredExpenses:
-    """Savings targets must not reserve capital when higher-priority expenses
-    cannot be fully covered by income.
-
-    Rule: if any expense ranked above the savings target in sort order is
-    'partial' or 'uncovered', the savings target gets status='blocked' and
-    dynamic_reserved=0 — income has been exhausted by items with higher claim.
+    """UPDATED (F6, FINAL-SYNTHESIS section 3): the priority veto is gone.
+    A savings target's reservation is a balance-basis fact: an uncovered or
+    partial expense above it marks the target gated
+    (gated_by_uncovered_expense_above) but does NOT zero its reservation
+    or erase its funded status when the balance plainly covers it.
     """
 
     def test_savings_target_blocked_when_expense_above_is_uncovered(self):
-        """A savings target after an uncovered expense must be blocked.
+        """A savings target after an uncovered expense still reserves (F6).
 
         Income: $0. Expense: $500 (uncovered — no income at all). Savings: after.
-        The savings target should NOT reserve capital — income is exhausted.
+        The balance ($50,000) plainly covers the target, so it reserves and
+        reports funded, carrying the gate marker.
         """
         from datetime import date, timedelta
         from app.services.expense_service import compute_expense_coverage
@@ -1379,18 +1387,19 @@ class TestSavingsTargetBlockedByUncoveredExpenses:
         assert expense_entry["status"] == "uncovered"
 
         st = result["savings_targets"][0]
-        assert st["status"] == "blocked", (
-            f"Savings target after uncovered expense must be 'blocked', got '{st['status']}'"
+        assert st["status"] == "funded", (
+            f"F6: savings target after uncovered expense reserves and reports "
+            f"funded (gated), got '{st['status']}'"
         )
-        assert st["dynamic_reserved"] == 0.0, (
-            "Savings target must not reserve capital when expenses above are uncovered"
-        )
+        assert st["dynamic_reserved"] > 0.0
+        assert st["dynamic_reserved"] == pytest.approx(st["capital_required"], rel=1e-5)
+        assert st.get("gated_by_uncovered_expense_above") is True
 
     def test_savings_target_blocked_when_expense_above_is_partial(self):
-        """A savings target after a partially-covered expense must be blocked.
+        """A savings target after a partially-covered expense still reserves (F6).
 
         Income: $200. Expense: $500 (partial — income runs out). Savings: after.
-        After the partial expense current_income=0, savings must not reserve.
+        The reservation is a balance-basis fact and is reported as one.
         """
         from datetime import date, timedelta
         from app.services.expense_service import compute_expense_coverage
@@ -1419,10 +1428,12 @@ class TestSavingsTargetBlockedByUncoveredExpenses:
         assert expense_entry["status"] == "partial"
 
         st = result["savings_targets"][0]
-        assert st["status"] == "blocked", (
-            f"Savings target after partial expense must be 'blocked', got '{st['status']}'"
+        assert st["status"] == "funded", (
+            f"F6: savings target after partial expense reserves and reports "
+            f"funded (gated), got '{st['status']}'"
         )
-        assert st["dynamic_reserved"] == 0.0
+        assert st["dynamic_reserved"] == pytest.approx(st["capital_required"], rel=1e-5)
+        assert st.get("gated_by_uncovered_expense_above") is True
 
     def test_savings_target_not_blocked_when_all_expenses_above_covered(self):
         """Savings target is NOT blocked when all higher-priority expenses are fully covered.
@@ -1464,10 +1475,10 @@ class TestSavingsTargetBlockedByUncoveredExpenses:
         assert st["dynamic_reserved"] > 0.0
 
     def test_multiple_uncovered_expenses_all_block_savings_target(self):
-        """Multiple uncovered expenses above all block the savings target.
+        """UPDATED (F6): multiple uncovered expenses above mark the savings
+        target gated but do not zero its balance-basis reservation.
 
         Mirrors the user's real scenario: many uncovered expenses, then a savings target.
-        None of the unspent income (zero) should roll forward to fund savings.
         """
         from datetime import date, timedelta
         from app.services.expense_service import compute_expense_coverage
@@ -1500,12 +1511,13 @@ class TestSavingsTargetBlockedByUncoveredExpenses:
         assert result["items"][2]["status"] == "uncovered"  # Student Loan
 
         st = result["savings_targets"][0]
-        assert st["status"] == "blocked"
-        assert st["dynamic_reserved"] == 0.0
+        assert st["status"] == "funded"
+        assert st["dynamic_reserved"] == pytest.approx(st["capital_required"], rel=1e-5)
+        assert st.get("gated_by_uncovered_expense_above") is True
 
     def test_savings_target_blocked_propagates_to_savings_targets_below(self):
-        """When a savings target is blocked by uncovered expenses, subsequent
-        savings targets are also blocked (income still exhausted).
+        """UPDATED (F6): when expenses above are uncovered, subsequent savings
+        targets are likewise gated — but each still reserves from the balance.
         """
         from datetime import date, timedelta
         from app.services.expense_service import compute_expense_coverage
@@ -1534,10 +1546,12 @@ class TestSavingsTargetBlockedByUncoveredExpenses:
 
         assert result["items"][0]["status"] == "partial"  # only partial from $100 income
         for st in result["savings_targets"]:
-            assert st["status"] == "blocked", (
-                f"'{st['name']}' must be blocked when expenses above are uncovered"
+            assert st["status"] == "funded", (
+                f"F6: '{st['name']}' reserves from the balance and reports "
+                f"funded (gated) when expenses above are uncovered"
             )
-            assert st["dynamic_reserved"] == 0.0
+            assert st["dynamic_reserved"] == pytest.approx(st["capital_required"], rel=1e-5)
+            assert st.get("gated_by_uncovered_expense_above") is True
 
 
 class TestDynamicReservedPVNotFullBalance:

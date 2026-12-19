@@ -256,6 +256,23 @@ async def test_existing_deal_sizing_ignores_sibling_deployment(db_session):
 
 
 @pytest.mark.asyncio
+async def test_existing_deal_without_cap_over_deployed_floors_at_zero(db_session):
+    """F7 (FINAL-SYNTHESIS section 3): the existing-deal branch with no
+    per-deal cap (max_quote_allowed unset) must floor at 0 when deployment
+    exceeds the pair budget — never a negative available budget."""
+    _user, account, bot = await _seed_bot(db_session, email="existing-f7@example.com")
+    position = await _open_position(
+        db_session, account, bot, quote_spent=114.938, max_quote_allowed=None,
+    )
+
+    quote_balance, _aggregate = await _calculate_budget(
+        _ctx(db_session, bot, _exchange()), position, "USD", None, effective_max_deals=1,
+    )
+
+    assert quote_balance == 0.0   # not -14.938
+
+
+@pytest.mark.asyncio
 async def test_existing_short_deal_uses_its_sold_quote(db_session):
     """Short deals deploy quote into short_total_sold_quote; the remainder must
     use that (direction-aware), not the always-zero long field."""

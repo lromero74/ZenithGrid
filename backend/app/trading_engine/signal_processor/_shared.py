@@ -392,8 +392,10 @@ async def _calculate_budget(
         total_in_positions = float(sum_result.scalar() or 0.0)
         if position is not None:
             # Existing deal without its own per-deal cap: pair budget minus what
-            # is already deployed on the pair.
-            quote_balance = per_position_budget - total_in_positions
+            # is already deployed on the pair. F7: floored at 0 — deployment can
+            # exceed the budget (grace-SO over-allocation) and a negative
+            # available budget is never a real budget.
+            quote_balance = max(0.0, per_position_budget - total_in_positions)
         elif bot.split_budget_across_pairs:
             # SPLIT mode: per_position_budget is THIS deal's own share
             # (reserved_balance / max_deals). Sibling deals on the pair each

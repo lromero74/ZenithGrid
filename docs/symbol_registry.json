@@ -5681,9 +5681,12 @@
   "backend/app/services/reports/report_data_service.py": {
     "classes": {},
     "functions": [
+      "annual_return_from_history",
       "compute_monthly_growth_rate",
       "get_annual_return_pct",
-      "get_user_trading_metrics"
+      "get_realized_profit_run_rate",
+      "get_user_trading_metrics",
+      "realized_profit_run_rate"
     ]
   },
   "backend/app/services/reports/report_figure_validation.py": {
@@ -5848,6 +5851,7 @@
   "backend/app/services/reports/report_goal_progress.py": {
     "classes": {},
     "functions": [
+      "_average_snapshot_balance",
       "_compute_expenses_goal_progress",
       "_compute_income_goal_progress",
       "_compute_pace_catchup_deposit",
