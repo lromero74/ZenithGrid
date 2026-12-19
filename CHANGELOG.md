@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Backend dependencies are now pinned to exact versions across the board (previously about a third floated on minimum-version ranges, so two installs a week apart could run different code). Dependabot now opens weekly update pull requests for the Python, npm, and GitHub Actions dependencies, and CI runs vulnerability audits of both dependency sets on every change in report-only mode: findings print in the job log for review without blocking a release.
+
 ### Fixed
 - Expense coverage no longer loses a savings target's reserved amount when the account balance is below zero: a reservation can never be negative, and items below a savings target that is short of its goal are now shown as gated by that target with their own income-based verdict, instead of every item below it being stamped blocked at 0% over a gap as small as one cent. A savings target that is a cent short no longer displays 100.0% coverage either; it shows its true percentage and the gap.
 - Paying a covered bill no longer makes neighbouring bills look uncovered in the next report. When a payment is known to be settled and already reflected in the account balance, the coverage check counts it back for that bill only, so the bill shows as paid and everyone else's coverage stays where it was.
