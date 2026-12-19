@@ -270,7 +270,8 @@ async def test_pass_moves_idle_share_to_full_bot(db_session, _clean_adaptive_sta
     """Lender 50/target idle + borrower 50/target full at 9/9.
 
     One deal = 100 quote_min * 2.0 multiplier = 200 = 2% of 10000
-    aggregate -> lender 48, borrower 52.
+    aggregate -> computed allocations lender 48, borrower 52 (moved count 2),
+    but the pass persists nothing: both live budgets stay at 50.
     """
     user = await _make_user(db_session, "adaptive1@example.com")
     account = await _make_account(db_session, user)
@@ -285,20 +286,61 @@ async def test_pass_moves_idle_share_to_full_bot(db_session, _clean_adaptive_sta
         {lender.id: 0.0, borrower.id: 95.0},
     )
     with p1, p2, p3:
-        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+        moved = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
 
-    assert rewritten == 2
+    assert moved == 2
     await db_session.refresh(lender)
     await db_session.refresh(borrower)
-    assert lender.budget_percentage == pytest.approx(48.0)
-    assert borrower.budget_percentage == pytest.approx(52.0)
+    assert lender.budget_percentage == pytest.approx(50.0)
+    assert borrower.budget_percentage == pytest.approx(50.0)
+
+
+@pytest.mark.asyncio
+async def test_adaptive_pass_leaves_bot_config_byte_identical(db_session, _clean_adaptive_state):
+    """Regression: a pass that WOULD move allocations writes no bot config.
+
+    Borrower at cap + lender with spare, with live budgets deliberately set
+    away from the targets so any write would be visible. After the pass,
+    every participant's budget_percentage, bot_rebalancer_target_pct and
+    strategy_config are exactly (==) their pre-pass values.
+    """
+    import copy
+
+    user = await _make_user(db_session, "adaptive-invariant@example.com")
+    account = await _make_account(db_session, user)
+    await _make_group(db_session, account)
+    lender = await _make_bot(db_session, user, account, "Lender", 50.0, budget=37.5)
+    borrower = await _make_bot(db_session, user, account, "Borrower", 50.0, budget=62.5)
+    await db_session.commit()
+
+    before = {
+        bot.id: (bot.budget_percentage, bot.bot_rebalancer_target_pct, copy.deepcopy(bot.strategy_config))
+        for bot in (lender, borrower)
+    }
+
+    exchange = _make_exchange()
+    p1, p2, p3 = _patch_position_deps(
+        {lender.id: [], borrower.id: [object()] * 9},
+        {lender.id: 0.0, borrower.id: 95.0},
+    )
+    with p1, p2, p3:
+        moved = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+
+    assert moved == 2  # the pass really did compute moved allocations
+    for bot in (lender, borrower):
+        await db_session.refresh(bot)
+        budget, target, config = before[bot.id]
+        assert bot.budget_percentage == budget
+        assert bot.bot_rebalancer_target_pct == target
+        assert bot.strategy_config == config
 
 
 @pytest.mark.asyncio
 async def test_pass_applies_group_intensity(db_session, _clean_adaptive_state):
-    """A heavy group moves two deals: lender 50 -> 46, borrower 50 -> 54.
+    """A heavy group computes a two-deal move: lender 50 -> 46, borrower 50 -> 54.
 
     One deal = 100 quote_min * 2.0 multiplier = 200 = 2% of 10000 aggregate.
+    The computed move is reported (count 2) but never persisted.
     """
     user = await _make_user(db_session, "adaptive-heavy@example.com")
     account = await _make_account(db_session, user)
@@ -313,13 +355,13 @@ async def test_pass_applies_group_intensity(db_session, _clean_adaptive_state):
         {lender.id: 0.0, borrower.id: 95.0},
     )
     with p1, p2, p3:
-        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+        moved = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
 
-    assert rewritten == 2
+    assert moved == 2
     await db_session.refresh(lender)
     await db_session.refresh(borrower)
-    assert lender.budget_percentage == pytest.approx(46.0)
-    assert borrower.budget_percentage == pytest.approx(54.0)
+    assert lender.budget_percentage == pytest.approx(50.0)
+    assert borrower.budget_percentage == pytest.approx(50.0)
 
 
 @pytest.mark.asyncio
@@ -341,9 +383,9 @@ async def test_pass_leaves_second_account_untouched(db_session, _clean_adaptive_
         {lender.id: 0.0, borrower.id: 95.0, other.id: 95.0},
     )
     with p1, p2, p3:
-        rewritten = await run_adaptive_budget_pass(db_session, exchange, account1.id, "USDC")
+        moved = await run_adaptive_budget_pass(db_session, exchange, account1.id, "USDC")
 
-    assert rewritten == 2
+    assert moved == 2
     await db_session.refresh(other)
     assert other.budget_percentage == pytest.approx(50.0)
 
@@ -363,9 +405,9 @@ async def test_pass_is_off_by_default(db_session, _clean_adaptive_state):
         {lender.id: 0.0, borrower.id: 95.0},
     )
     with p1, p2, p3:
-        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+        moved = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
 
-    assert rewritten == 0
+    assert moved == 0
     await db_session.refresh(borrower)
     assert borrower.budget_percentage == pytest.approx(50.0)
 
@@ -424,10 +466,10 @@ async def test_maybe_run_is_throttled_and_never_raises(db_session, _clean_adapti
 
 @pytest.mark.asyncio
 async def test_due_runner_adapts_every_due_group_without_bot_cycle(db_session, _clean_adaptive_state):
-    """Two adaptive groups on different accounts both move, with no bot cycle.
+    """Two adaptive groups on different accounts both compute moves, no bot cycle.
 
     One deal = 100 quote_min * 2.0 multiplier = 200 = 2% of 10000
-    aggregate -> lenders 48, borrowers 52.
+    aggregate -> computed lenders 48, borrowers 52; live budgets stay 50.
     """
     from app.services.rebalance.adaptive_budgets import run_due_adaptive_passes
 
@@ -463,12 +505,9 @@ async def test_due_runner_adapts_every_due_group_without_bot_cycle(db_session, _
 
     assert groups_moved == 2
     assert sorted(calls) == [account_a.id, account_b.id]
-    for bot, expected in (
-        (lender_a, 48.0), (borrower_a, 52.0),
-        (lender_b, 48.0), (borrower_b, 52.0),
-    ):
+    for bot in (lender_a, borrower_a, lender_b, borrower_b):
         await db_session.refresh(bot)
-        assert bot.budget_percentage == pytest.approx(expected)
+        assert bot.budget_percentage == pytest.approx(50.0)
 
 
 @pytest.mark.asyncio
@@ -523,7 +562,7 @@ async def test_pass_resets_session_after_perbot_query_death(db_session, _clean_a
     """One bot's query dying mid-pass must reset the shared session before
     the next bot (prod: the first death cascaded 'invalid transaction' onto
     every sibling and the whole pass no-op'd). The dead bot is skipped and
-    the siblings still move."""
+    the siblings still compute a move (persisted nowhere)."""
     from sqlalchemy import event
 
     from app.services.rebalance.adaptive_budgets import run_adaptive_budget_pass
@@ -570,14 +609,14 @@ async def test_pass_resets_session_after_perbot_query_death(db_session, _clean_a
         p2,
         p3,
     ):
-        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+        moved = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
 
     assert rollback_calls, "a dead per-bot query must reset the shared session"
-    assert rewritten == 2
+    assert moved == 2
     await db_session.refresh(lender)
     await db_session.refresh(borrower)
-    assert lender.budget_percentage == pytest.approx(48.0)
-    assert borrower.budget_percentage == pytest.approx(52.0)
+    assert lender.budget_percentage == pytest.approx(50.0)
+    assert borrower.budget_percentage == pytest.approx(50.0)
 
 
 @pytest.mark.asyncio
@@ -631,11 +670,18 @@ async def _make_soft_ceiling_bot(db_session, user, account, name, target, budget
 
 
 @pytest.mark.asyncio
-async def test_pass_prices_a_deal_like_the_soft_ceiling(db_session, _clean_adaptive_state):
+async def test_pass_prices_a_deal_like_the_soft_ceiling(db_session, _clean_adaptive_state, caplog):
     """The soft ceiling prices one deal off the first pair per quote currency
     (ETH-USDC: 100 -> 200 with the 2.0 multiplier = 2% of 10000). The adaptive
     pass must use that same cost, not the priciest minimum across every pair
-    (prod: one $5 pair among 399 inflated the deal 5x and over-moved budget)."""
+    (prod: one $5 pair among 399 inflated the deal 5x and over-moved budget).
+
+    The pass persists nothing, so the computed allocations are observed in
+    its info log: lender 48, borrower 52 (a 5x-priced deal would compute
+    lender 40, borrower 60 instead).
+    """
+    import logging
+
     user = await _make_user(db_session, "adaptive-cost@example.com")
     account = await _make_account(db_session, user)
     await _make_group(db_session, account)
@@ -651,13 +697,16 @@ async def test_pass_prices_a_deal_like_the_soft_ceiling(db_session, _clean_adapt
         {lender_id: [], borrower_id: [object()] * 9},
         {lender_id: 0.0, borrower_id: 95.0},
     )
-    with p1, p2, _patch_minimums_by_pid({"ETH-USDC": 100.0, "API3-USDC": 500.0}):
-        await run_adaptive_budget_pass(db_session, _make_exchange(), account.id, "USDC")
+    with caplog.at_level(logging.INFO, logger="app.services.rebalance.adaptive_budgets"):
+        with p1, p2, _patch_minimums_by_pid({"ETH-USDC": 100.0, "API3-USDC": 500.0}):
+            moved = await run_adaptive_budget_pass(db_session, _make_exchange(), account.id, "USDC")
 
+    assert moved == 2
+    assert f"{{{lender_id}: 48.0, {borrower_id}: 52.0}}" in caplog.text
     await db_session.refresh(lender)
     await db_session.refresh(borrower)
-    assert borrower.budget_percentage == pytest.approx(52.0)
-    assert lender.budget_percentage == pytest.approx(48.0)
+    assert borrower.budget_percentage == pytest.approx(50.0)
+    assert lender.budget_percentage == pytest.approx(50.0)
 
 
 @pytest.mark.asyncio
@@ -681,8 +730,11 @@ async def test_bumped_soft_ceiling_borrower_keeps_its_loan(db_session, _clean_ad
         {lender_id: 0.0, borrower_id: 90.0},
     )
     with p1, p2, p3:
-        await run_adaptive_budget_pass(db_session, _make_exchange(), account.id, "USDC")
+        moved = await run_adaptive_budget_pass(db_session, _make_exchange(), account.id, "USDC")
 
+    # Computed allocations equal the live values (lender 48, borrower 52),
+    # so the computed-moved count is 0 and the live values stand untouched.
+    assert moved == 0
     await db_session.refresh(lender)
     await db_session.refresh(borrower)
     assert borrower.budget_percentage == pytest.approx(52.0)
@@ -769,10 +821,10 @@ async def test_borrower_at_dynamic_cap_borrows_despite_soft_headroom(db_session,
         {lender_id: 0.0, borrower_id: 95.0},
     )
     with p1, p2, p3:
-        rewritten = await run_adaptive_budget_pass(db_session, _make_exchange(), account.id, "USDC")
+        moved = await run_adaptive_budget_pass(db_session, _make_exchange(), account.id, "USDC")
 
-    assert rewritten == 2
+    assert moved == 2
     await db_session.refresh(lender)
     await db_session.refresh(borrower)
-    assert borrower.budget_percentage == pytest.approx(52.0)
-    assert lender.budget_percentage == pytest.approx(48.0)
+    assert borrower.budget_percentage == pytest.approx(50.0)
+    assert lender.budget_percentage == pytest.approx(50.0)

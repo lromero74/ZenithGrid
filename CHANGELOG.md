@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A savings target below an expense that income cannot cover no longer loses its reservation: if the account balance covers the target, the money is still shown as reserved and the target as funded, with a note that it is gated by the uncovered expense above it.
 - An existing trade whose deployed amount exceeds its pair budget (for example after grace safety orders) no longer computes a negative available budget; the available amount now floors at zero.
 - Paper account holdings that Coinbase's bulk price list does not carry were valued at $0, understating the account total. Those holdings are now priced from the exchange's per-coin price feed instead, and the Portfolio page marks such prices "via exchange feed" so a figure built on a fallback price says so. Holdings the exchange feed cannot price either still show $0.
+- The bot budget rebalancer no longer overwrites the budget percentage set on a bot. Saving rebalancer settings or running an adaptive rebalancing pass used to replace each participating bot's budget percentage with the rebalancer's value; the percentage a user sets on a bot now stays exactly as they set it.
 
 ## [v5.0.20] - 2026-12-19
 

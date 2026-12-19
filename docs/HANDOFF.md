@@ -1,5 +1,66 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (deal-exchange rebalancing BUILD STARTED — Step 0 in this PR: rebalancer no longer writes Bot.budget_percentage)
+
+Louis gave the build its start signal Dec 19 (blanket go, voice
+call). The build proceeds in slices under
+`docs/planning/deal-exchange-rebalancing/` (DECISIONS.md governs
+where it differs from SYNTHESIS.md). This PR is **Step 0**: stop the
+adaptive rebalancer's writes into `Bot.budget_percentage`, the
+config-mutation defect the committee archaeology proved.
+
+What changed:
+- Python adaptive pass (`backend/app/services/rebalance/adaptive_budgets.py`):
+  the persistence loop is gone. The pass still computes allocations
+  and stamps dynamic-max status on the group row, but persists
+  nothing to any bot row; its return value is now the count of bots
+  whose computed allocation moved (logged as "computed … (not
+  persisted)").
+- Rebalancer save (`backend/app/bot_routers/bot_rebalancer_router.py`):
+  the write-through is gone. A save writes group settings plus each
+  bot's `bot_rebalancer_enabled` / `bot_rebalancer_target_pct` only.
+- Rust mirror (`backend-rs/src/routes/bots.rs` save_rebalancer): the
+  enabled-slot UPDATE no longer sets `budget_percentage`.
+- User-initiated writers are untouched by design: bot create/edit
+  (Python + Rust), and link/sync copies.
+- Tests flipped to the new contract (the pass tests and dynamic-max
+  tests now observe computed allocations via the pass log and assert
+  stored config unchanged), plus a new regression test,
+  `test_adaptive_pass_leaves_bot_config_byte_identical`, proving a
+  pass leaves `budget_percentage`, `bot_rebalancer_target_pct`, and
+  `strategy_config` byte-identical for every participant. CHANGELOG
+  entry under [Unreleased].
+
+Gate evidence: targeted suites green (`tests/services/rebalance/`
+234 passed; the two named test files 48 passed; flake8 clean;
+symbol registry current). Critical-path selector
+(`scripts/select_tests.py --run`): backend 4120 passed, 2 failed —
+both failures reproduce identically on pristine origin/main
+(`test_public_request_caller_counts` leader-label test and the
+`test_public_market_data_pool` secondary-loop shutdown test) and
+are pre-existing environmental failures, not regressions. The
+selector's Rust leg could not run on the build VM (no cargo
+installed there); the one-line Rust SQL change is verified by this
+PR's CI instead.
+
+Behavior note: with the writes stopped, everything that read the
+adaptive-written value (sizing via `Bot.get_reserved_balance`, the
+overweight gates, utilization) now reads the user's configured
+`budget_percentage`, which no longer moves between user edits. The
+overweight-gate allowance remedy for borrowed slots (design item
+B2) lands in Step 1 with the exchange itself.
+
+Next in this build (queue item 12): Step 1 in slices — (1a) ledger
+migration + models + pure exchange engine + derivation, flag off;
+(1b) the exchange pass on the existing group tick; (1c) the
+effective-max counting resolver at every cap site + overweight-gate
+remedy; (1d) Rust mirror + parity; (1e) the slot-first tick UI +
+audit panel. Then Step 2: the Q3 force-compliance mechanism
+(set bots to what the new setting would be), built and tested as a
+mechanism only — running it against production data is a separate
+owner-directed act, not part of the build. Nothing in this PR is
+deployed; deploys stay with the ship chain.
+
 ## Update 2026-12-19 (code-quality wave 2: R-6 catalog guard + drift fix)
 
 `bot_strategy_data.json` and `template_strategy_defaults.json`
