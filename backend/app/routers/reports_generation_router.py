@@ -135,6 +135,18 @@ async def _get_user_trading_metrics(
     return await get_user_trading_metrics(db, user_id, is_btc=is_btc, account_id=account_id)
 
 
+async def _get_user_trading_metrics_vintage(
+    db: AsyncSession, user_id: int, is_btc: bool = False, account_id: int = None
+) -> tuple:
+    """Delegate to report_data_service.get_user_trading_metrics_vintage.
+
+    Returns (annual_return_pct, account_balance, balance_as_of) so coverage
+    callers can carry the balance vintage into compute_expense_coverage.
+    """
+    from app.services.reports.report_data_service import get_user_trading_metrics_vintage
+    return await get_user_trading_metrics_vintage(db, user_id, is_btc=is_btc, account_id=account_id)
+
+
 async def _get_user_annual_return_pct(db: AsyncSession, user_id: int, is_btc: bool = False) -> float:
     """Delegate to report_data_service.get_annual_return_pct."""
     from app.services.reports.report_data_service import get_annual_return_pct
@@ -337,7 +349,7 @@ async def list_expense_items(
     is_btc = goal.target_currency == "BTC"
     tax_pct = goal.tax_withholding_pct or 0.0
 
-    annual_return_pct, account_balance = await _get_user_trading_metrics(
+    annual_return_pct, account_balance, balance_as_of = await _get_user_trading_metrics_vintage(
         db, goal.user_id, is_btc=is_btc, account_id=goal.account_id or None
     )
 
@@ -355,6 +367,7 @@ async def list_expense_items(
         sort_mode="custom",
         account_annual_return_pct=annual_return_pct,
         account_balance=account_balance,
+        balance_as_of=balance_as_of,
     )
 
     # Build a lookup of item_id → waterfall dynamic fields

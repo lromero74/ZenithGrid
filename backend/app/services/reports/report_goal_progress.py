@@ -21,6 +21,7 @@ async def compute_goal_progress(
     period_start: Optional[datetime] = None,
     period_end: Optional[datetime] = None,
     account_id: Optional[int] = None,
+    balance_as_of: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """
     Compute progress towards a goal.
@@ -28,6 +29,10 @@ async def compute_goal_progress(
     For income goals, queries closed positions to calculate income rate.
     The lookback window comes from the schedule's period bounds
     (period_start/period_end), not from goal.lookback_days.
+
+    balance_as_of is the balance vintage (snapshot capture time) the
+    current_usd/current_btc values came from; expenses goals forward it
+    to the coverage waterfall, which echoes it in its result.
     """
     if goal.target_type == "income":
         return await _compute_income_goal_progress(
@@ -39,6 +44,7 @@ async def compute_goal_progress(
         return await _compute_expenses_goal_progress(
             db, goal, current_usd, current_btc,
             period_start, period_end, account_id,
+            balance_as_of=balance_as_of,
         )
 
     is_btc = goal.target_currency == "BTC"
@@ -299,6 +305,7 @@ async def _compute_expenses_goal_progress(
     period_start: Optional[datetime] = None,
     period_end: Optional[datetime] = None,
     account_id: Optional[int] = None,
+    balance_as_of: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """
     Compute expenses goal progress by analyzing income vs expense items.
@@ -362,6 +369,7 @@ async def _compute_expenses_goal_progress(
         sort_mode="custom",
         account_annual_return_pct=account_annual_return_pct,
         account_balance=account_value,
+        balance_as_of=balance_as_of,
     )
 
     # Compound projection already computed above

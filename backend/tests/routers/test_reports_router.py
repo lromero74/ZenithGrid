@@ -605,11 +605,15 @@ class TestGetUserTradingMetricsAccountScoping:
         calls = []
 
         class FakeScalar:
-            def __init__(self, val):
+            def __init__(self, val, row=None):
                 self._val = val
+                self._row = row
 
             def scalar(self):
                 return self._val
+
+            def one(self):
+                return self._row
 
         async def fake_execute(stmt):
             # Capture the compiled SQL text to verify account_id filtering
@@ -617,9 +621,12 @@ class TestGetUserTradingMetricsAccountScoping:
             calls.append(compiled)
             # First call = profit SUM → return 100.0
             # Second call = max(snapshot_date) → return a date
-            # Third call = sum(value) → return 1000.0
+            # Third call = (sum(value), max(created_at)) over the latest
+            # vintage per account → return a row of (1000.0, capture time)
             if "profit_usd" in compiled or "profit_quote" in compiled:
                 return FakeScalar(100.0)
+            elif "created_at" in compiled and "sum" in compiled.lower():
+                return FakeScalar(None, row=(1000.0, dt(2026, 3, 25, 6, 5, 0)))
             elif "MAX" in compiled.upper():
                 return FakeScalar(dt(2026, 3, 25, 0, 0, 0))
             else:
@@ -650,17 +657,23 @@ class TestGetUserTradingMetricsAccountScoping:
         calls = []
 
         class FakeScalar:
-            def __init__(self, val):
+            def __init__(self, val, row=None):
                 self._val = val
+                self._row = row
 
             def scalar(self):
                 return self._val
+
+            def one(self):
+                return self._row
 
         async def fake_execute(stmt):
             compiled = str(stmt.compile(compile_kwargs={"literal_binds": True}))
             calls.append(compiled)
             if "profit_usd" in compiled or "profit_quote" in compiled:
                 return FakeScalar(50.0)
+            elif "created_at" in compiled and "sum" in compiled.lower():
+                return FakeScalar(None, row=(5000.0, dt(2026, 3, 25, 6, 5, 0)))
             elif "MAX" in compiled.upper():
                 return FakeScalar(dt(2026, 3, 25, 0, 0, 0))
             else:

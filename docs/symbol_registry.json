@@ -4025,6 +4025,7 @@
       "_expense_item_to_dict",
       "_get_user_annual_return_pct",
       "_get_user_trading_metrics",
+      "_get_user_trading_metrics_vintage",
       "create_expense_item",
       "delete_expense_item",
       "generate_report",
@@ -5683,7 +5684,8 @@
     "functions": [
       "compute_monthly_growth_rate",
       "get_annual_return_pct",
-      "get_user_trading_metrics"
+      "get_user_trading_metrics",
+      "get_user_trading_metrics_vintage"
     ]
   },
   "backend/app/services/reports/report_figure_validation.py": {

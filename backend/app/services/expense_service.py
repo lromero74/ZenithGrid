@@ -375,6 +375,7 @@ def compute_expense_coverage(
     sort_mode: str = "amount_asc",
     account_annual_return_pct: float = 0.0,
     account_balance: float = 0.0,
+    balance_as_of=None,
 ) -> Dict[str, Any]:
     """
     Compute a unified coverage waterfall for expense items and savings targets.
@@ -422,7 +423,12 @@ def compute_expense_coverage(
         else:
             _apply_expense_entry(raw, state)
 
-    return _summarize_coverage(state, income_after_tax, account_annual_return_pct)
+    result = _summarize_coverage(state, income_after_tax, account_annual_return_pct)
+    # Balance vintage (Phase 0): echo the snapshot capture time the caller's
+    # account_balance came from, so a coverage verdict can be audited against
+    # the exact balance vintage it was computed on. None when not supplied.
+    result["balance_as_of"] = balance_as_of
+    return result
 
 
 @dataclass

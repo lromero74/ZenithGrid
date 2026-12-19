@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Account value snapshots are now kept as an append-only history: when a day's value is captured more than once, every capture is preserved and reports read the latest one, instead of the day's earlier capture being silently overwritten.
+
 ## [v5.0.19] - 2026-12-19
 
 ### Fixed
