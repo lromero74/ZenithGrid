@@ -10,23 +10,15 @@
  * See PRPs/high-risk-doubling-preset.md §Task D3.
  */
 
-import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { AlertTriangle, Flame } from 'lucide-react'
-import { speculativeBucketApi, positionsApi } from '../../services/api'
+import { speculativeBucketApi } from '../../services/api'
 
 interface Props {
   accountId: number | null
 }
 
 const SPECULATIVE_BUCKET_STALE_MS = 30_000
-
-const isSpeculativePosition = (p: { strategy_config_snapshot?: Record<string, unknown> | null }) => {
-  // Speculative preset stringifies the flag for PG/JSON-path compatibility —
-  // tolerate boolean too in case any paper-trade path stored it differently.
-  const flag = p.strategy_config_snapshot?.is_speculative
-  return flag === true || flag === 'true'
-}
 
 export function SpeculativeBucketCard({ accountId }: Props) {
   const { data: bucket } = useQuery({
@@ -40,26 +32,12 @@ export function SpeculativeBucketCard({ accountId }: Props) {
     refetchOnWindowFocus: false,
   })
 
-  const { data: closedPositions = [] } = useQuery({
-    queryKey: ['closed-positions-speculative', accountId],
-    queryFn: () => positionsApi.getAll('closed', 1000, accountId ?? undefined),
-    enabled: accountId != null && !!bucket && bucket.bucket_pct > 0,
-    staleTime: SPECULATIVE_BUCKET_STALE_MS,
-    refetchOnWindowFocus: false,
-  })
-
-  const speculativePnl = useMemo(() => {
-    let total = 0
-    for (const p of closedPositions) {
-      if (isSpeculativePosition(p)) {
-        total += p.profit_usd || 0
-      }
-    }
-    return total
-  }, [closedPositions])
-
   // Bucket either not fetched yet or not configured — do not render the card.
   if (!bucket || bucket.bucket_pct <= 0) return null
+
+  // Backend-owned aggregate: realized P&L of the account's closed
+  // speculative positions (bucket endpoint), not a client-side sum.
+  const speculativePnl = bucket.realized_pnl_usd ?? 0
 
   const deployedPct = bucket.bucket_usd > 0
     ? Math.min(100, Math.round((bucket.deployed_cost_basis_usd / bucket.bucket_usd) * 100))

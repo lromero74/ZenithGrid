@@ -12,22 +12,18 @@ import { useSoftBlock } from './useSoftBlock'
 import { SoftBlockControls, SoftBlockHandle } from './SoftBlockOverlay'
 import { HouseIndex } from './HouseIndex'
 import { pairDomain, pairTicks } from './pairDomain'
+import {
+  computeRangeStatsFromSummary,
+  statsFromRangeStats,
+  type MostProfitableBot,
+  type PairPnL,
+  type PnLDataPoint,
+  type RangeStats,
+} from './PnLChart.stats'
 
 // Linear thresholds for the symmetric log scale (BTC PnL is orders of magnitude smaller than USD)
 const USD_LOG_C = 1
 const BTC_LOG_C = 0.000001
-
-interface PnLDataPoint {
-  timestamp: string
-  date: string
-  cumulative_pnl_usd: number
-  cumulative_pnl_btc: number
-  profit_usd: number
-  profit_btc: number
-  product_id?: string
-  bot_id?: number
-  bot_name?: string
-}
 
 interface DailyPnL {
   date: string
@@ -37,25 +33,16 @@ interface DailyPnL {
   cumulative_pnl_btc: number
 }
 
-interface PairPnL {
-  pair: string
-  total_pnl_usd: number
-  total_pnl_btc: number
-}
-
-interface MostProfitableBot {
-  bot_id: number
-  bot_name: string
-  total_pnl_usd: number
-  total_pnl_btc: number
-}
-
 interface PnLTimeSeriesData {
   summary: PnLDataPoint[]
   by_day: DailyPnL[]
   by_pair: PairPnL[]
   active_trades: number
   most_profitable_bot: MostProfitableBot | null
+  // Backend-owned range aggregates (FE M3). Optional: the Rust route
+  // serves this endpoint in production and has not ported them yet —
+  // calculateStats falls back to the client computation without them.
+  range_stats?: RangeStats
 }
 
 export type TimeRange = '7d' | '14d' | '30d' | '3m' | '6m' | '1y' | 'all'
@@ -142,14 +129,15 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
     }
   }, [timeRange, onTimeRangeChange])
 
-  // Fetch P&L data (filtered by account)
+  // Fetch P&L data (filtered by account; range scopes the backend's
+  // range_stats aggregates, so it is part of the query key and request)
   const { data, isLoading } = useQuery<PnLTimeSeriesData>({
-    queryKey: ['pnl-timeseries', accountId],
+    queryKey: ['pnl-timeseries', accountId, timeRange],
     queryFn: async () => {
-      const url = accountId
-        ? `/api/positions/pnl-timeseries?account_id=${accountId}`
-        : '/api/positions/pnl-timeseries'
-      const response = await authFetch(url)
+      const params = new URLSearchParams()
+      if (accountId) params.set('account_id', String(accountId))
+      params.set('range_key', timeRange)
+      const response = await authFetch(`/api/positions/pnl-timeseries?${params.toString()}`)
       if (!response.ok) throw new Error('Failed to fetch P&L data')
       return response.json()
     },
@@ -363,85 +351,16 @@ export function PnLChart({ accountId, onTimeRangeChange }: PnLChartProps) {
       }
     }
 
-    // Calculate cutoff date based on time range
-    const now = new Date()
-    const cutoffDate = new Date()
-    switch (timeRange) {
-      case '7d':
-        cutoffDate.setDate(now.getDate() - 7)
-        break
-      case '14d':
-        cutoffDate.setDate(now.getDate() - 14)
-        break
-      case '30d':
-        cutoffDate.setDate(now.getDate() - 30)
-        break
-      case '3m':
-        cutoffDate.setMonth(now.getMonth() - 3)
-        break
-      case '6m':
-        cutoffDate.setMonth(now.getMonth() - 6)
-        break
-      case 'all':
-        cutoffDate.setTime(0) // Include all
-        break
+    // Backend-owned range aggregates (FE M3): when the endpoint served
+    // range_stats for the requested range, they are authoritative. The
+    // summary-based computation remains only as the fallback for
+    // responses without range_stats (the Rust route serves this path in
+    // production and has not ported them yet).
+    if (data.range_stats) {
+      return statsFromRangeStats(data.range_stats)
     }
 
-    // Always use summary data for stats (one entry per position, not per day/pair)
-    // This ensures stats are consistent regardless of which tab is active
-    const filteredSummary = data.summary.filter((item) => new Date(item.date) >= cutoffDate)
-
-    // Sum up profits for positions within the selected time range (not cumulative_pnl which is all-time running total)
-    const totalPnLUSD = filteredSummary.reduce((sum, item) => sum + item.profit_usd, 0)
-    const totalPnLBTC = filteredSummary.reduce((sum, item) => sum + item.profit_btc, 0)
-    const closedTrades = filteredSummary.length
-
-    // Calculate by_pair from filtered summary data (respects time range)
-    const pairPnLMap = new Map<string, { usd: number; btc: number }>()
-    filteredSummary.forEach((item) => {
-      if (item.product_id) {
-        const current = pairPnLMap.get(item.product_id) || { usd: 0, btc: 0 }
-        current.usd += item.profit_usd
-        current.btc += item.profit_btc
-        pairPnLMap.set(item.product_id, current)
-      }
-    })
-    const filteredByPair: PairPnL[] = Array.from(pairPnLMap.entries())
-      .map(([pair, pnl]) => ({
-        pair,
-        total_pnl_usd: Math.round(pnl.usd * 100) / 100,
-        total_pnl_btc: Math.round(pnl.btc * 100000000) / 100000000
-      }))
-      .sort((a, b) => b.total_pnl_usd - a.total_pnl_usd)
-
-    const bestPair = filteredByPair.length > 0 ? filteredByPair[0] : null
-    const worstPair = filteredByPair.length > 0 ? filteredByPair[filteredByPair.length - 1] : null
-
-    // Calculate most profitable bot from filtered summary (respects time range)
-    const botPnLMap = new Map<number, { total_pnl_usd: number; total_pnl_btc: number; bot_name: string }>()
-    filteredSummary.forEach((item) => {
-      if (item.bot_id) {
-        const current = botPnLMap.get(item.bot_id) || {
-          total_pnl_usd: 0,
-          total_pnl_btc: 0,
-          bot_name: item.bot_name || 'Unknown'
-        }
-        current.total_pnl_usd += item.profit_usd
-        current.total_pnl_btc += item.profit_btc
-        botPnLMap.set(item.bot_id, current)
-      }
-    })
-    const sortedBots = Array.from(botPnLMap.entries())
-      .map(([bot_id, { total_pnl_usd, total_pnl_btc, bot_name }]) => ({
-        bot_id,
-        bot_name,
-        total_pnl_usd: Math.round(total_pnl_usd * 100) / 100,
-        total_pnl_btc: Math.round(total_pnl_btc * 100000000) / 100000000
-      }))
-      .sort((a, b) => b.total_pnl_usd - a.total_pnl_usd)
-    const filteredMostProfitableBot = sortedBots.length > 0 ? sortedBots[0] : null
-
-    return { totalPnLUSD, totalPnLBTC, closedTrades, bestPair, worstPair, filteredByPair, filteredMostProfitableBot }
+    return computeRangeStatsFromSummary(data.summary, timeRange)
   }
 
   // Initialize chart - recreate when switching to summary tab or currency display changes

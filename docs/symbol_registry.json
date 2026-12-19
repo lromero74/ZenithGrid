@@ -5423,10 +5423,13 @@
   "backend/app/services/pnl_service.py": {
     "classes": {},
     "functions": [
+      "build_range_stats",
       "calculate_profit",
       "calculate_realized_short_profit",
       "calculate_realized_spot_profit",
+      "empty_range_stats",
       "fee_adjusted_tp_floor",
+      "pnl_range_cutoff",
       "position_exit_fee_rate",
       "resolve_btc_usd_price",
       "resolve_take_profit_mode",
@@ -6075,6 +6078,7 @@
       "_open_positions_for_bots",
       "_parse_components",
       "_position_cost_basis_usd",
+      "_realized_speculative_pnl_usd",
       "_speculative_bot_filter",
       "_speculative_bots_for_account",
       "analyze_speculative_calibration",

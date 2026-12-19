@@ -1,7 +1,12 @@
 """PnL calculation service — extracted from Position model."""
 
 import logging
-from typing import Optional
+from datetime import datetime, timedelta
+from typing import Dict, List, Optional
+
+from dateutil.relativedelta import relativedelta
+
+from app.utils.timeutil import utcnow
 
 from app.constants import FALLBACK_BTC_USD_PRICE
 
@@ -179,3 +184,80 @@ def calculate_profit(position, current_price: float) -> dict:
         "profit_pct": profit_pct,
         "unrealized_value": unrealized_value,
     }
+
+
+def pnl_range_cutoff(range_key: Optional[str], now: datetime) -> Optional[datetime]:
+    """Cutoff datetime for a PnL range key; None means all time.
+
+    Mirrors the range keys the PnL chart offers (7d/14d/30d/3m/6m/1y/all);
+    an unknown key falls back to all time rather than failing. (The chart's
+    old client-side filter had no 1y case and silently showed an empty
+    range; the backend key set is the complete one.)
+    """
+    if not range_key or range_key == "all":
+        return None
+    if range_key in ("7d", "14d", "30d"):
+        return now - timedelta(days=int(range_key[:-1]))
+    if range_key in ("3m", "6m"):
+        return now - relativedelta(months=int(range_key[:-1]))
+    if range_key == "1y":
+        return now - relativedelta(years=1)
+    return None
+
+
+def empty_range_stats(range_key: Optional[str]) -> dict:
+    return {
+        "range": range_key or "all",
+        "total_pnl_usd": 0.0,
+        "total_pnl_btc": 0.0,
+        "closed_trades": 0,
+        "by_pair": [],
+        "most_profitable_bot": None,
+    }
+
+
+def build_range_stats(summary_data: List[dict], range_key: Optional[str]) -> dict:
+    """Range-scoped PnL aggregates over the summary rows (FE M3).
+
+    Derived from the same per-position rows (and the same per-position
+    profit_btc derivation) as the all-time aggregates, so the range view
+    can never disagree with the series it summarizes. A summary row's
+    date is its close date; the row counts when that date's UTC midnight
+    is at or after the cutoff.
+    """
+    cutoff = pnl_range_cutoff(range_key, utcnow())
+    stats = empty_range_stats(range_key)
+    pair_totals: Dict[str, dict] = {}
+    bot_totals: Dict[int, dict] = {}
+    for item in summary_data:
+        if cutoff is not None and datetime.fromisoformat(item["date"]) < cutoff:
+            continue
+        stats["closed_trades"] += 1
+        stats["total_pnl_usd"] += item["profit_usd"]
+        stats["total_pnl_btc"] += item["profit_btc"]
+        if item["product_id"]:
+            pair = pair_totals.setdefault(item["product_id"], {
+                "pair": item["product_id"], "total_pnl_usd": 0.0, "total_pnl_btc": 0.0,
+            })
+            pair["total_pnl_usd"] += item["profit_usd"]
+            pair["total_pnl_btc"] += item["profit_btc"]
+        if item["bot_id"]:
+            bot = bot_totals.setdefault(item["bot_id"], {
+                "bot_id": item["bot_id"], "bot_name": item["bot_name"],
+                "total_pnl_usd": 0.0, "total_pnl_btc": 0.0,
+            })
+            bot["total_pnl_usd"] += item["profit_usd"]
+            bot["total_pnl_btc"] += item["profit_btc"]
+    stats["total_pnl_usd"] = round(stats["total_pnl_usd"], 2)
+    stats["total_pnl_btc"] = round(stats["total_pnl_btc"], 8)
+    by_pair = sorted(pair_totals.values(), key=lambda p: p["total_pnl_usd"], reverse=True)
+    for pair in by_pair:
+        pair["total_pnl_usd"] = round(pair["total_pnl_usd"], 2)
+        pair["total_pnl_btc"] = round(pair["total_pnl_btc"], 8)
+    stats["by_pair"] = by_pair
+    if bot_totals:
+        top = sorted(bot_totals.values(), key=lambda b: b["total_pnl_usd"], reverse=True)[0]
+        top["total_pnl_usd"] = round(top["total_pnl_usd"], 2)
+        top["total_pnl_btc"] = round(top["total_pnl_btc"], 8)
+        stats["most_profitable_bot"] = top
+    return stats

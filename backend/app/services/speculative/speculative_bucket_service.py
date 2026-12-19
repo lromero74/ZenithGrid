@@ -22,7 +22,7 @@ Design §1 for design rationale.
 import logging
 from typing import Optional, Union
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.currency_utils import get_quote_currency as _shared_get_quote_currency
@@ -191,6 +191,29 @@ async def _speculative_bots_for_account(
     return list(result.scalars().all())
 
 
+async def _realized_speculative_pnl_usd(
+    db: AsyncSession, account_id: int,
+) -> float:
+    """Realized P&L of the account's closed speculative positions.
+
+    A position counts when its own strategy_config_snapshot flags it
+    speculative — the snapshot is the position's record of the bot config
+    at open time (the Dashboard card used to sum this client-side over a
+    capped 1,000-row fetch; the aggregate lives here now). The flag is the
+    JSON string "true" per the storage convention documented on
+    _speculative_bot_filter; the ->> idiom matches it on PostgreSQL and
+    SQLite alike.
+    """
+    result = await db.execute(
+        select(func.coalesce(func.sum(Position.profit_usd), 0.0)).where(
+            Position.account_id == account_id,
+            Position.status == "closed",
+            Position.strategy_config_snapshot.op("->>")("is_speculative") == "true",
+        )
+    )
+    return round(float(result.scalar_one()), 2)
+
+
 async def _open_positions_for_bots(
     db: AsyncSession, bot_ids: list[int],
 ) -> list[Position]:
@@ -314,6 +337,7 @@ async def get_speculative_bucket_info(
         "open_position_count": len(positions),
         "max_concurrent_slots": max_concurrent_slots,
         "per_slot_budget_usd": round(per_slot_budget_usd, 2),
+        "realized_pnl_usd": await _realized_speculative_pnl_usd(db, account_id),
         "warnings": warnings,
     }
 

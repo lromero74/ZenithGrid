@@ -201,11 +201,18 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   Python H3/H4 + FE M4), PR #102 (goal/coverage account scoping,
   Python H1/H2 + bulk-delete scoping), PR #103 (fail-closed buy
   path, Python C2/C1).
-- **Step 6 (backend-owned aggregates, FE M1/M2/M3): IN FLIGHT**
-  (wave 2): backend totals for dashboard P&L/win rate,
-  speculative realized P&L on the bucket endpoint, and
-  range-parameterized PnL by_pair/most_profitable_bot; capped
-  client sums deleted.
+- **Step 6 (backend-owned aggregates, FE M1/M2/M3): DONE**
+  (wave 2): Dashboard profit/win rate read the existing
+  `/positions/completed/stats` SQL aggregate; the speculative
+  bucket endpoint returns `realized_pnl_usd` (SQL sum over the
+  account's snapshot-flagged closed positions); pnl-timeseries
+  gained `range_key` + a `range_stats` block (range totals,
+  by_pair, most_profitable_bot). Capped client sums deleted.
+  **Follow-up for the Rust-owning stream:** production serves
+  pnl-timeseries from Rust, which does not emit `range_stats`
+  yet; PnLChart falls back to its client computation (now in
+  `PnLChart.stats.ts`) until the Rust port lands — port
+  `range_stats` there and the fallback can go.
 - **Step 7 hygiene: IN FLIGHT** (wave 2), small PRs in findings
   order: R-6 catalog guard **DONE** (generator
   `scripts/gen_bot_strategy_data.py` + freshness test, the PR #93
@@ -295,7 +302,7 @@ evidence.
 - **S3 off-site backups: ON HOLD** (maintainer, cost). Do not
   re-propose as urgent.
 
-## 12. Deal-exchange rebalancing — BUILD IN PROGRESS (Step 0 in PR; Steps 1–2 queued in slices)
+## 12. Deal-exchange rebalancing — design FINAL, awaiting Louis's build start signal
 
 Commissioned by Louis Dec 19, 2026 (voice call): replace
 percent-first bot-group rebalancing with a deal-slot exchange
@@ -314,31 +321,12 @@ preserved going forward, and any percentage change follows the
 planes-in-flight principle — open deals are planes in flight, new
 deals go by the new hard numbers). Separately, the Q3 equal-share
 reset of Louis's own bots is an immediate action Louis directed on
-the call; it is directed-and-in-flight outside this build.
-**Build status (Dec 19): Louis gave the start signal (blanket go,
-voice call) and the build is IN PROGRESS.** Step 0 — stopping the
-adaptive pass's writes into `Bot.budget_percentage` plus the
-rebalancer save's write-through of the same column, in both the
-Python and Rust save paths, with the byte-identical-config
-regression test — is the first PR of the build (see the top
-HANDOFF.md entry for its gate evidence). Remaining slices, in
-order: Step 1a ledger migration + models + pure exchange engine +
-derivation (flag `deal_exchange_enabled` off); 1b the exchange pass
-on the existing group tick (borrow at cap-reach per Q4, best-fit
-cover per Q1, give-backs as exact ledger reversals); 1c the
-effective-max counting resolver at every cap site on the
-adversarial-on-c Attack 2 list + the overweight-gate remedy at both
-gate sites; 1d Rust mirror + parity tests (the GET rebalancer route
-is Rust-served, so response fields land in both stacks together);
-1e the slot-first tick UI + ledger audit panel. Step 2: the Q3
-force-compliance mechanism, built and tested only — running it
-against production data is a separate owner-directed act. The
-member-c §3.3 enablement prerequisites are now satisfied on main:
-the code-quality stream's C1 (degraded-budget cache) and C2
-(reserved-balance fallback) fixes landed in PR #103, so once that
-train deploys, the exchange never prices an event off a degraded
-aggregate or the fail-open fallback; the pass itself also fails
-closed on a missing/non-positive aggregate.
+the call; it is directed-and-in-flight outside this build. **No
+build is commissioned** — it starts on Louis's explicit
+start signal. When it starts, its step 0 is stopping the adaptive
+pass's writes into `Bot.budget_percentage` (the config-mutation
+defect the archaeology proved) — that fix stands on its own even if
+the exchange design changes.
 
 ## Closed (so nobody re-opens them)
 
