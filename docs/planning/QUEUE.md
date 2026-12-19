@@ -242,6 +242,10 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   Python L1 (MT5 stale-equity marker) **DONE** (the float contract
   stays, but failures log at ERROR and the new equity_staleness()
   accessor exposes {is_stale, last_fresh_at, age_seconds});
+  FE M5 + FE L2 (DCA dedup + zero-budget null) **DONE** (one
+  multiplier implementation; unknown-type case aligned to the
+  backend authority; auto-calc no longer writes fabricated sizes
+  into zero-budget configs);
   FE M6/M7/M8/L1; Python L2
   (news_sources.py split).
 - **Deferred, deliberately:** Python M1's second site
