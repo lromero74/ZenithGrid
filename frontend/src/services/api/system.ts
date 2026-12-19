@@ -273,3 +273,14 @@ export const adminApi = {
       `/admin/bans/${encodeURIComponent(ip)}/details`
     ).then(r => r.data),
 };
+
+export interface MaintenanceWindowStatus {
+  active: boolean;
+  // ISO timestamp identifying the current episode; null while inactive.
+  started_at: string | null;
+}
+
+export const systemApi = {
+  getMaintenanceWindow: () =>
+    api.get<MaintenanceWindowStatus>('/system/maintenance-window').then((res) => res.data),
+};
