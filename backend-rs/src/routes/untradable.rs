@@ -401,6 +401,18 @@ where
     verified_dead
 }
 
+/// One flagged-position entry. `kind` is "dead" only for a proven-dead
+/// product; a catalog-listed bad status is "paused" (the market may resume,
+/// e.g. after a maintenance window). Mirrors the Python response model.
+fn flag_entry(position_id: i32, product_id: &str, reason: &str, kind: &str) -> Value {
+    let mut obj = Map::new();
+    obj.insert("position_id".to_string(), json!(position_id));
+    obj.insert("product_id".to_string(), json!(product_id));
+    obj.insert("reason".to_string(), json!(reason));
+    obj.insert("kind".to_string(), json!(kind));
+    Value::Object(obj)
+}
+
 /// One position+account row: (id, product_id, account_type, exchange).
 type PositionRow = (i32, Option<String>, Option<String>, Option<String>);
 
@@ -491,20 +503,12 @@ async fn get_untradable_positions(
         match listed.get(&pid.to_uppercase()) {
             None => {
                 if let Some(reason) = verified_dead.get(&pid.to_uppercase()) {
-                    let mut obj = Map::new();
-                    obj.insert("position_id".to_string(), json!(id));
-                    obj.insert("product_id".to_string(), json!(pid));
-                    obj.insert("reason".to_string(), json!(reason));
-                    result.push(Value::Object(obj));
+                    result.push(flag_entry(id, pid, reason, "dead"));
                 }
             }
             Some(product) => {
                 if let Some(reason) = reason_for_listed(product) {
-                    let mut obj = Map::new();
-                    obj.insert("position_id".to_string(), json!(id));
-                    obj.insert("product_id".to_string(), json!(pid));
-                    obj.insert("reason".to_string(), json!(reason));
-                    result.push(Value::Object(obj));
+                    result.push(flag_entry(id, pid, &reason, "paused"));
                 }
             }
         }
@@ -579,6 +583,17 @@ mod tests {
             reason_for_listed(&json!({"status": "online", "view_only": false})),
             None
         );
+    }
+
+    #[test]
+    fn flag_entry_carries_kind() {
+        let dead = flag_entry(7, "GRT-BTC", "gone", "dead");
+        assert_eq!(dead["position_id"], json!(7));
+        assert_eq!(dead["product_id"], json!("GRT-BTC"));
+        assert_eq!(dead["reason"], json!("gone"));
+        assert_eq!(dead["kind"], json!("dead"));
+        let paused = flag_entry(8, "BTC-USDC", "offline", "paused");
+        assert_eq!(paused["kind"], json!("paused"));
     }
 
     #[test]
