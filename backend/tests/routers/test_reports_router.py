@@ -859,16 +859,21 @@ class TestGetUserAnnualReturnPct:
 
     @pytest.mark.asyncio
     async def test_annual_return_with_profit_data(self, db_session, metrics_user_with_data):
-        """With 30-day profit and account value, returns compound-annualized %."""
+        """With 30-day profit and account value, returns the history-based %.
+
+        UPDATED (F4, FINAL-SYNTHESIS section 3): the return is realized
+        profit over the lookback relative to the average snapshot balance
+        over the same lookback — not the compound (1 + daily/balance)^365
+        annualization from a point balance.
+        """
         from app.routers.reports_generation_router import _get_user_annual_return_pct
 
         user, account = metrics_user_with_data
         result = await _get_user_annual_return_pct(db_session, user.id)
 
-        # $300 profit over 30 days, $10000 account value
-        # daily_rate = (300/30) / 10000 = 0.001
-        # annual = ((1 + 0.001)^365 - 1) * 100 ≈ 44.025%
-        expected = round((math.pow(1 + 0.001, 365) - 1) * 100, 4)
+        # $300 profit over 30 days, average snapshot balance $10000
+        # annual = (300/30) / 10000 * 365 * 100 = 36.5%
+        expected = round((300.0 / 30) / 10000.0 * 365 * 100, 4)
         assert result == expected
 
     @pytest.mark.asyncio

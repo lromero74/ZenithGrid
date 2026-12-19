@@ -263,6 +263,7 @@ async def _get_expense_snapshot_values(
     coverage = compute_expense_coverage(
         expense_items, expense_period, projected_income, tax_pct,
         sort_mode="custom",
+        account_balance=None,  # F5: goal snapshots have no balance context (income fallback)
     )
 
     return (coverage["income_after_tax"], coverage["total_expenses"])
@@ -584,6 +585,7 @@ async def _backfill_expense_goal_snapshots(
         coverage = compute_expense_coverage(
             expense_items, expense_period, projected_income, tax_pct,
             sort_mode="custom",
+            account_balance=None,  # F5: goal snapshots have no balance context (income fallback)
         )
 
         income_after_tax = coverage["income_after_tax"]

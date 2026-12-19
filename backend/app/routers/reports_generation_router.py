@@ -341,13 +341,15 @@ async def list_expense_items(
         db, goal.user_id, is_btc=is_btc, account_id=goal.account_id or None
     )
 
-    # Compute projected monthly income from account balance and growth rate
-    from app.services.reports.report_data_service import compute_monthly_growth_rate
-    monthly_rate = compute_monthly_growth_rate(annual_return_pct)
-    if account_balance > 0 and monthly_rate > 0:
-        projected_monthly = account_balance * monthly_rate
-    else:
-        projected_monthly = 0.0
+    # F4: projected income is the realized-profit run-rate from the income
+    # flow's own history — never account_balance x growth rate, which made
+    # income proportional to the balance vintage (S7 Grid B inversion).
+    from app.services.reports.report_data_service import get_realized_profit_run_rate
+    period_days_map = {"weekly": 7, "monthly": 30, "quarterly": 91, "yearly": 365}
+    projected_monthly = await get_realized_profit_run_rate(
+        db, goal.user_id, is_btc=is_btc, account_id=goal.account_id or None,
+        period_days=period_days_map.get(goal.expense_period or "monthly", 30),
+    )
 
     # Run unified waterfall to get dynamic reservation fields per item
     coverage = compute_expense_coverage(
