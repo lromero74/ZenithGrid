@@ -61,6 +61,99 @@ mechanism only — running it against production data is a separate
 owner-directed act, not part of the build. Nothing in this PR is
 deployed; deploys stay with the ship chain.
 
+## Update 2026-12-19 (code-quality fix step 4: goal/coverage callers account-scoped — Python H1 + H2, bulk-delete server scoping)
+
+Fix-order step 4 from `docs/planning/code-quality-review-2026-12-19/FINDINGS.md` (High #5, #6, and the server half of Frontend High #4), under the product call: an account-less goal must never silently receive blended cross-account totals — "unknown" beats a wrong blended number.
+
+- **H1 (`backend/app/services/goal_snapshot_service.py`):** `capture_goal_snapshots` no longer builds cross-account totals or a pooled (account_id=None) profit entry. Account-less balance/profit/both goals get NO snapshot row (left unassigned) instead of the summed real+paper total; a scoped goal whose account has no snapshot today reads its own 0.0, never the total. `backfill_goal_snapshots` applies the same rule (account-less non-expense goals return 0). Expenses goals are exempt in capture: their values derive from the goal's own expense items, not account totals.
+- **H2 (`backend/app/services/reports/report_data_service.py`, `backend/app/routers/reports_generation_router.py`):** `get_user_trading_metrics` with no account_id now returns `(0.0, None)` instead of the user_id-only blended balance; `get_annual_return_pct` gained an `account_id` parameter (threaded through the router delegate `_get_user_annual_return_pct`) and returns 0.0 when unscoped. The live expenses endpoint (`list_expense_items`) therefore feeds `account_balance=None` ("no balance context") and 0.0 projected income into `compute_expense_coverage` for account-less goals, and the goal account's own balance/run-rate when scoped.
+- **Bulk-delete server scoping (`backend/app/reports_routers/history_router.py`):** `bulk_delete_reports` was already user-scoped; it now also accepts an optional `account_id` and, when carried, restricts the delete to that account. IDs belonging to another user or account are not deletable (regression tests in `test_reports_crud_router.py::TestBulkDeleteAccountScoping`, calling the real endpoint).
+- **Tests that encoded the pooling defect were updated and say so in their docstrings:** `test_paper_only_user_global_goal_includes_paper_values` (now asserts no snapshot), `test_metrics_without_account_id_uses_all_accounts` (rewritten as `test_metrics_without_account_id_returns_no_blended_balance`), `test_trading_metrics_no_data`, and the unscoped calls in `test_trading_metrics_returns_tuple` / negative-profit / annual-return tests (now pass account_id). New real-unit tests (no mocking of the units under test, per M3) cover account-less capture/backfill, scoped annual return excluding a second account, the real coverage path for scoped vs account-less goals, and cross-account/cross-user bulk delete.
+- Not in this batch: Rust `reports.rs` parity for these Python semantics, M3's broader test un-masking. (The frontend selection-clearing half of Frontend H1 landed separately in PR #100.)
+## Update 2026-12-19 (code-quality fix order step 3: frontend cross-account guards H1/H2/H3 — DONE, frontend only)
+
+Fix-order step 3 of `docs/planning/code-quality-review-2026-12-19/FINDINGS.md`
+(High #4, #7, #8; reviewer memo `member-frontend.md` H1–H3) is fixed on the
+frontend side:
+
+- **H1 (Reports bulk delete):** `frontend/src/pages/Reports.tsx` — the
+  report multi-selection (`selectedReportIds`) was cleared only on history
+  page change, so it survived an account switch and the bulk bar stayed
+  live over the new account's history while `bulkDeleteReports` sent the
+  previous account's raw IDs. The clear effect is now keyed on
+  `selectedAccount?.id` as well as `historyPage`. NOTE for the backend
+  sibling: `bulkDeleteReports` still posts the raw ID list to the reports
+  bulk-delete endpoint unscoped — server-side account scoping of that
+  endpoint is the Python half of this finding, not done here.
+- **H2 (bots/portfolio placeholder leak):** `useBotsData.ts` (bots query)
+  and `useAccountPortfolio.ts` (non-live flavor) used
+  `placeholderData: keepPreviousData` unguarded, rendering account A's
+  bots/portfolio under account B's name after a switch. Both now use a
+  placeholder function that keeps previous data only when the previous
+  query key's account matches the current one (same-account timeframe
+  changes in `useBotsData` still keep previous data) — the
+  `useAccountValueSummary.ts` guard pattern, applied at the query level
+  because the portfolio payload carries no `account_id`.
+- **H3 (DepthChart stale book):** `frontend/src/components/trading/DepthChart.tsx`
+  (inside `LimitCloseModal`) — book state is now cleared on `productId`
+  change, a cleanup-flipped generation/cancelled guard drops out-of-order
+  responses, and an in-flight flag prevents overlapping 3s polls.
+
+Tests (all new tests failed before the fix, pass after): new
+`Reports.accountSelection.test.tsx` and `DepthChart.test.tsx`; new cases in
+`useBotsData.test.ts` (account switch drops previous bots; timeframe change
+keeps them) and `useAccountPortfolio.test.tsx` (account switch exposes no
+previous portfolio). Gate evidence: targeted vitest files for every touched
+file plus consumers (`useChartsData`, `limitCloseModalMobile`,
+`useAccountValueSummary`, `fileSizes` — Reports.tsx stays at its 1456-line
+ratchet) all green, `tsc --noEmit` clean. The full frontend suite was NOT
+run locally (shared box under load from parallel suites); GitHub CI on the
+PR is the full-suite gate. No backend files, no deploy.
+## Update 2026-12-19 (code-quality fix step 5: fail-open reporting surfaces — Python H3/H4 + Frontend M4)
+
+Louis approved the Dec 19 code-quality review fix order; this batch is
+step 5 ("unknown" must never be presented as a healthy concrete number):
+
+- **H3 (High #9)** — `GET /bots/{id}/stats`
+  (`backend/app/bot_routers/bot_crud_router.py`): a budget-calculation
+  exception no longer substitutes `insufficient_funds=False` /
+  `budget_utilization_percentage=0.0`. `BotStats`
+  (`backend/app/bot_routers/schemas.py`) now carries
+  `budget_data_available` (mirroring the existing `BotResponse` field):
+  on failure the two budget fields are `null` and
+  `budget_data_available=False`. Frontend consumers are null-safe
+  (`BotListItem` hides the utilisation chip for null and only shows the
+  insufficient-funds badge when the flag is true).
+- **H4 (High #10)** — aggregate portfolio
+  (`backend/app/accounts_routers/account_router.py`): `_safe_call`
+  keeps its 0.0 fallback values for compatibility, but every failure is
+  now recorded per field; the response adds `partial: bool` and
+  `errors: {field: message}` (fields: `market_values.<QUOTE>`,
+  `aggregate_btc_value`, `aggregate_usd_value`, `btc_usd_price`,
+  `eth_usd_price`, `quote_discovery`). The no-client empty response is
+  marked `partial` with a `client` error. **RUST FOLLOW-UP (not in
+  this batch, no Rust files touched): the Rust aggregate route
+  `backend-rs/src/routes/accounts.rs` deliberately mirrors the Python
+  `_safe_call` behaviour — port the same `partial`/`errors` markers
+  there in the ship chain.**
+- **M4 (Medium #17)** — `frontend/src/components/shared/PropGuardStatus.tsx`:
+  the fabricated default drawdown limits (4.5% / 9.0%) are gone. When
+  the backend omits a limit the widget renders "limit not loaded" with
+  a neutral colour and no scaled bar. The 30s poll also gained a
+  minimal generation guard so out-of-order responses cannot overwrite
+  newer state.
+
+Tests (TDD, failing first): new backend tests in
+`backend/tests/routers/test_bot_crud_router.py` (forced budget
+exception → unknown markers) and
+`backend/tests/accounts_routers/test_account_router.py` (partial
+failure names failed sub-calls; clean run has `partial=False`,
+`errors={}`), plus a PropGuardStatus vitest case for omitted limits.
+Targeted backend classes and the PropGuard vitest file pass;
+`tsc --noEmit` clean. Full suites were deferred while the shared VM
+was under load from parallel batches; CI on the PR is the full-suite
+gate.
+
 ## Update 2026-12-19 (deal-exchange rebalancing: Louis ruled on all five questions — design FINAL, build awaits his start signal)
 
 Louis ruled on the deal-exchange rebalancing committee's five open
