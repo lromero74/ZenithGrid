@@ -192,7 +192,10 @@ series ready, gap 0 — warmup is progressing on its own.
 Findings delivered Dec 19, 2026: **39 findings (4 critical, 9 high,
 15 medium, 11 low)** in `code-quality-review-2026-12-19/` (FINDINGS.md
 + three member memos). The maintainer approved the proposed 7-step
-fix order in FINDINGS.md on Dec 19. Step 4 (account-scope the
+fix order in FINDINGS.md on Dec 19. **Step 2 (Python C2 then
+C1 — fail-closed on the live buy path) is DONE** (see the top
+section of `docs/HANDOFF.md` for the change and gate evidence).
+Step 4 (account-scope the
 goal/coverage callers — Python H1 + H2, plus the server half of
 Frontend H1's bulk-delete scoping) is done in the Dec 19 batch
 recorded at the top of `docs/HANDOFF.md`: account-less goals no
@@ -318,12 +321,13 @@ gate sites; 1d Rust mirror + parity tests (the GET rebalancer route
 is Rust-served, so response fields land in both stacks together);
 1e the slot-first tick UI + ledger audit panel. Step 2: the Q3
 force-compliance mechanism, built and tested only — running it
-against production data is a separate owner-directed act. One
-enablement prerequisite carried from the design record (member-c
-§3.3): no group may be flagged on until the code-quality stream's
-C1 fix (degraded-budget cache) lands, because the exchange must
-never price an event off a degraded aggregate; the pass itself
-fails closed on a missing/non-positive aggregate.
+against production data is a separate owner-directed act. The
+member-c §3.3 enablement prerequisites are now satisfied on main:
+the code-quality stream's C1 (degraded-budget cache) and C2
+(reserved-balance fallback) fixes landed in PR #103, so once that
+train deploys, the exchange never prices an event off a degraded
+aggregate or the fail-open fallback; the pass itself also fails
+closed on a missing/non-positive aggregate.
 
 ## Closed (so nobody re-opens them)
 

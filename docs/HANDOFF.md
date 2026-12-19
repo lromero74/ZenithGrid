@@ -61,6 +61,55 @@ mechanism only — running it against production data is a separate
 owner-directed act, not part of the build. Nothing in this PR is
 deployed; deploys stay with the ship chain.
 
+## Update 2026-12-19 (code-quality fix order step 2: Python C2 + C1 — fail-closed on the live buy path)
+
+Louis approved the code-quality review fix order Dec 19. Step 2
+(Python Critical C2, then C1 in
+`docs/planning/code-quality-review-2026-12-19/FINDINGS.md`) is done
+in this PR:
+
+- **C2 — reserved-balance fallback removed**
+  (`backend/app/trading_engine/signal_processor/_shared.py`,
+  `_calculate_budget`): when `bot.get_reserved_balance(...)` returns
+  ≤ 0 the buy path previously fell back to
+  `trading_client.get_quote_balance(product_id)` — the bot's ENTIRE
+  portfolio quote balance — as its budget. Now reserved ≤ 0 fails
+  closed: `quote_balance = 0.0`, `ctx.budget_note` names the cause
+  ("no reserved balance … deal blocked"), and a `BUDGET BLOCKER`
+  warning is logged (same idiom as the pair-pool-exhausted blocker).
+  The now-unused `trading_client` unpack in that function was
+  removed (flake8 F841).
+- **C1 — degraded budget never cached**
+  (`backend/app/coinbase_api/account_balance_api.py`,
+  `calculate_market_budget`): a positions-query failure still
+  returns the balance-only value for that call, but it is now
+  flagged PARTIAL, logged as such, and NOT written to the
+  per-account aggregate cache — the next call retries the full
+  computation instead of serving the understated total for the
+  full TTL.
+
+Tests (TDD, written failing first): 2 new C2 tests in
+`backend/tests/trading_engine/test_same_pair_budget.py` (legacy
+zero-reserved bot and zero-aggregate percentage bot both get 0.0
+and `get_quote_balance` is never called) and 2 new C1 tests in
+`backend/tests/coinbase_api/test_account_balance_api.py`
+(positions failure → nothing cached under the aggregate key; next
+call recomputes balance + positions and caches the complete
+result).
+
+Gate evidence: targeted files 92 passed. `scripts/select_tests.py
+--run` on the final SHA: parity selection 4 passed; backend
+selection 4530 passed, 3 failed — all 3 proven environmental, none
+in touched files: `test_public_market_data_pool` and
+`test_public_request_caller_counts` fail on httpx parsing the
+sandbox's bracketed-IPv6 `NO_PROXY` (InvalidURL) and pass with the
+proxy env vars unset; `test_multi_bot_monitor` timeout test is
+timing-sensitive under box load and passes in isolation. All 3
+pass together with proxy vars unset. The 1 warning in the run is
+the urllib3 SOCKS DependencyWarning from the sandbox proxy env.
+Full-suite local gate was NOT re-run separately (the selector run
+above is the gate; box load was high with parallel suites).
+No deploy: code fix only, ships with the next tagged release.
 ## Update 2026-12-19 (code-quality fix step 4: goal/coverage callers account-scoped — Python H1 + H2, bulk-delete server scoping)
 
 Fix-order step 4 from `docs/planning/code-quality-review-2026-12-19/FINDINGS.md` (High #5, #6, and the server half of Frontend High #4), under the product call: an account-less goal must never silently receive blended cross-account totals — "unknown" beats a wrong blended number.

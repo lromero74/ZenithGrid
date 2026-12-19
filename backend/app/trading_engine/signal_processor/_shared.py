@@ -341,7 +341,7 @@ async def _calculate_budget(
         effective_max_deals: Pre-computed soft-ceiling-clamped max deals.
             If None, falls back to raw max_concurrent_deals from strategy config.
     """
-    db, exchange, trading_client = ctx.db, ctx.exchange, ctx.trading_client
+    db, exchange = ctx.db, ctx.exchange
     bot, product_id = ctx.bot, ctx.product_id
     logger.debug(f"Bot budget_percentage: {bot.budget_percentage}%, quote_currency: {quote_currency}")
     if bot.budget_percentage > 0:
@@ -504,9 +504,21 @@ async def _calculate_budget(
                 f" Available{available_label}: {quote_balance}"
             )
     else:
-        # No reserved balance - use total portfolio balance (backward compatibility)
-        quote_balance = await trading_client.get_quote_balance(product_id)
-        logger.info(f"  💰 Using total portfolio balance: {quote_balance}")
+        # Fail closed (C2): reserved <= 0 means the bot has no budget —
+        # never fall back to the total portfolio quote balance, which would
+        # silently re-scope an unconfigured/zero-budget bot to 100% of the
+        # account. Block the deal with quote_balance 0 and name the cause.
+        quote_balance = 0.0
+        ctx.budget_note = (
+            f"no reserved balance for bot on {product_id}"
+            f" (reserved balance {reserved_balance} {quote_currency});"
+            f" deal blocked — configure a bot budget to trade"
+        )
+        logger.warning(
+            f"  💰 BUDGET BLOCKER: bot has no reserved balance"
+            f" ({reserved_balance} {quote_currency}) for {product_id}"
+            f" — deal blocked, no fallback to total portfolio balance"
+        )
 
     return quote_balance, aggregate_value
 

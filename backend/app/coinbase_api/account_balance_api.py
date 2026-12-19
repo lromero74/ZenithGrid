@@ -699,6 +699,7 @@ async def calculate_market_budget(
     total_value = raw_balance
 
     # 2. Add current value of open positions in this quote currency's pairs
+    positions_failed = False
     try:
         from app.database import get_sync_engine
 
@@ -801,12 +802,24 @@ async def calculate_market_budget(
             )
 
     except Exception as e:
+        positions_failed = True
         logger.error(
             f"Failed to get positions for {quote_currency} aggregate: {e}"
         )
-        logger.debug(
-            f"  ⚠️  Continuing with {quote_currency} balance only"
+        logger.warning(
+            f"  ⚠️  Continuing with {quote_currency} balance only — result is"
+            f" PARTIAL (positions missing) and will NOT be cached"
         )
+
+    # C1: a degraded balance-only result must never be cached as the
+    # complete budget — caching it would poison every budget decision for
+    # the full TTL. Return it uncached so the next call retries in full.
+    if positions_failed:
+        logger.info(
+            f"✅ Aggregate {quote_currency} value (budget, PARTIAL —"
+            f" positions unavailable): {total_value} (not cached)"
+        )
+        return total_value
 
     await api_cache.set(
         cache_key, total_value, ttl_seconds=AGGREGATE_VALUE_CACHE_TTL
