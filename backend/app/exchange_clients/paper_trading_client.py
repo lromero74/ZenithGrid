@@ -41,6 +41,7 @@ from app.exchange_clients.paper_balance_locking import (
 
 from app.coinbase_api.public_request_health import CALLER_PAPER, with_caller
 from app.exchange_clients.base import ExchangeClient
+from app.exchange_clients.bulk_pricing import bulk_price_total
 from app.exchange_clients.order_identity import validate_client_order_id
 from app.models import Account
 from app.trading_engine.book_depth_guard import (
@@ -698,60 +699,6 @@ class PaperTradingClient(ExchangeClient):
             and not self._is_known_unresolvable(currency)
         }
 
-    @with_caller(CALLER_PAPER)
-    async def _bulk_price_total(
-        self,
-        priceable: Dict[str, float],
-        primary_quote: str,
-        fallback_quote: str,
-        fallback_rate: float,
-        fallback_multiply: bool,
-    ) -> float:
-        """Value ``priceable`` balances against ``primary_quote``, two-hop
-        falling back through ``fallback_quote`` for anything the primary bulk
-        fetch doesn't cover.
-
-        Exactly two bulk price fetches total, regardless of how many
-        currencies are being priced — never one network call per currency.
-        Coins missing from BOTH bulk fetches (e.g. genuinely delisted dust)
-        are valued at 0 rather than falling back to a serial per-coin fetch,
-        which is what made this scale badly in the first place.
-        """
-        if not priceable:
-            return 0.0
-
-        from app.coinbase_api.public_endpoints import bulk_prices_for_products
-
-        total = 0.0
-        primary_map = await bulk_prices_for_products(
-            [f"{currency}-{primary_quote}" for currency in priceable]
-        )
-
-        missing = [
-            currency for currency in priceable
-            if f"{currency}-{primary_quote}" not in primary_map
-        ]
-        fallback_map: Dict[str, float] = {}
-        if missing and fallback_rate and fallback_rate > 0:
-            fallback_map = await bulk_prices_for_products(
-                [f"{currency}-{fallback_quote}" for currency in missing]
-            )
-
-        for currency, balance in priceable.items():
-            primary_price = primary_map.get(f"{currency}-{primary_quote}")
-            if primary_price:
-                total += balance * primary_price
-                continue
-            fallback_price = fallback_map.get(f"{currency}-{fallback_quote}")
-            if fallback_price and fallback_rate and fallback_rate > 0:
-                total += (
-                    balance * fallback_price * fallback_rate
-                    if fallback_multiply
-                    else balance * fallback_price / fallback_rate
-                )
-
-        return total
-
     async def calculate_aggregate_btc_value(self, bypass_cache: bool = False) -> float:
         """
         Calculate total portfolio value in BTC.
@@ -788,7 +735,7 @@ class PaperTradingClient(ExchangeClient):
             total_btc += usd_balance / btc_usd
 
         priceable = self._priceable_balances(exclude={"BTC"})
-        total_btc += await self._bulk_price_total(
+        total_btc += await bulk_price_total(
             priceable, primary_quote="BTC", fallback_quote="USD",
             fallback_rate=btc_usd, fallback_multiply=False,
         )
@@ -829,7 +776,7 @@ class PaperTradingClient(ExchangeClient):
             logger.warning(f"Failed to get BTC-USD price for aggregate calculation: {e}")
 
         priceable = self._priceable_balances(exclude=set())
-        total_usd += await self._bulk_price_total(
+        total_usd += await bulk_price_total(
             priceable, primary_quote="USD", fallback_quote="BTC",
             fallback_rate=btc_usd, fallback_multiply=True,
         )
