@@ -564,3 +564,82 @@ def test_dependency_plan_database_and_env_status_follow_files(tmp_path):
     assert _status_of("envfile") == "missing"
     (tmp_path / "backend" / ".env").write_text("x")
     assert _status_of("envfile") == "ready"
+
+
+# ---- update check: prerelease filter + stable-channel cap -------------------
+
+def _opener_with_channel(releases, channel):
+    """Opener routing by URL: the channel pointer (contents API) vs releases.
+
+    channel=None simulates an unreachable/invalid pointer fetch.
+    """
+    import base64 as _b64
+
+    def _open(req):
+        url = getattr(req, "full_url", str(req))
+        if "contents/" in url:
+            if channel is None:
+                raise OSError("channel unavailable")
+            payload = {"content": _b64.b64encode(json.dumps(channel).encode()).decode()}
+            return io.BytesIO(json.dumps(payload).encode())
+        return io.BytesIO(json.dumps(releases).encode())
+
+    return _open
+
+
+def _rel(tag, published, prerelease=False):
+    return {"tag_name": tag, "published_at": published,
+            "html_url": f"https://example.invalid/{tag}", "prerelease": prerelease}
+
+
+def test_update_check_never_offers_prerelease():
+    releases = [_rel("installer-v1.2.0", "2026-03-01T00:00:00Z", prerelease=True),
+                _rel("installer-v1.1.0", "2026-02-01T00:00:00Z")]
+    got = engine.check_for_update("installer-v1.0.0", opener=_opener_with(releases))
+    assert got == {"version": "installer-v1.1.0",
+                   "url": "https://example.invalid/installer-v1.1.0"}
+
+
+def test_update_check_none_when_only_prerelease_is_newer():
+    releases = [_rel("installer-v1.2.0", "2026-03-01T00:00:00Z", prerelease=True),
+                _rel("installer-v1.1.0", "2026-02-01T00:00:00Z")]
+    assert engine.check_for_update("installer-v1.1.0",
+                                   opener=_opener_with(releases)) is None
+
+
+def test_update_check_capped_by_stable_channel():
+    releases = [_rel("installer-v1.2.0", "2026-03-01T00:00:00Z"),
+                _rel("installer-v1.1.0", "2026-02-01T00:00:00Z")]
+    opener = _opener_with_channel(releases, {"installer": "installer-v1.1.0"})
+    got = engine.check_for_update("installer-v1.0.0", opener=opener)
+    assert got == {"version": "installer-v1.1.0",
+                   "url": "https://example.invalid/installer-v1.1.0"}
+
+
+def test_update_check_dev_branch_capped_by_stable_channel():
+    releases = [_rel("installer-v1.2.0", "2026-03-01T00:00:00Z"),
+                _rel("installer-v1.1.0", "2026-02-01T00:00:00Z")]
+    opener = _opener_with_channel(releases, {"installer": "installer-v1.1.0"})
+    got = engine.check_for_update("dev", opener=opener)
+    assert got == {"version": "installer-v1.1.0",
+                   "url": "https://example.invalid/installer-v1.1.0"}
+
+
+def test_update_check_pointer_skipping_held_release_offers_nothing():
+    # Regression (external review, Dec 19): the pointer promotes 1.3.0,
+    # jumping over HELD 1.2.0 (published, never promoted). Only the
+    # exact promoted release is offerable; while it is absent, nothing
+    # is offered — an at-or-below cap offered the held 1.2.0.
+    releases = [_rel("installer-v1.2.0", "2026-03-01T00:00:00Z"),
+                _rel("installer-v1.1.0", "2026-02-01T00:00:00Z")]
+    opener = _opener_with_channel(releases, {"installer": "installer-v1.3.0"})
+    assert engine.check_for_update("installer-v1.0.0", opener=opener) is None
+
+
+def test_update_check_channel_unavailable_falls_back_uncapped():
+    releases = [_rel("installer-v1.2.0", "2026-03-01T00:00:00Z"),
+                _rel("installer-v1.1.0", "2026-02-01T00:00:00Z")]
+    opener = _opener_with_channel(releases, None)
+    got = engine.check_for_update("installer-v1.0.0", opener=opener)
+    assert got == {"version": "installer-v1.2.0",
+                   "url": "https://example.invalid/installer-v1.2.0"}
