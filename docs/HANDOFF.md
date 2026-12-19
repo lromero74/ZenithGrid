@@ -23,6 +23,33 @@ Next steps for a fresh agent (repo resources only):
 2. Cut the next rust tag from the fixed main (the 0.9.92 binaries embody the old math; do not activate them). Rebuild via `deployment/rust/ship-rust.sh` gates 1–3, 5–6.
 3. Re-run gate 4 route (b) in a test-user-owned checkout with a free `/tmp`; require 0 failures.
 4. Deploy Python v5.0.20 (zgctl) if not already live, then upload + activate the new Rust release with `deployment/rust/activate-rust-release.sh`, run `bench_routes.py` on the host for the new tag, and commit `docs/rust_perf/<tag>.json` + regenerated `docs/RUST_PERF.md` on a bench branch (PR #70 pattern).
+## Update 2026-12-19 (deal-exchange rebalancing design complete; awaiting Louis's rulings, no build authorized)
+
+Louis commissioned a redesign of bot-group rebalancing (voice call,
+Dec 19): percent-first targeting is replaced in the design by a
+**deal-slot exchange** — a maxed bot borrows deal slots from group
+members, effective % is derived from deals gained/given and never
+written back, configured % and max deals are read-only to the
+rebalancer, and the exchange contributes nothing to sizing (per-deal
+size keeps floating with account value). The committee (3 members +
+consumer trace + adversarial cross-review) is DONE; the design of
+record is `docs/planning/deal-exchange-rebalancing/SYNTHESIS.md`
+(memos and adversarial record alongside it), and the queue carries
+it as item 12. **No build is authorized** — next step is Louis
+ruling on the synthesis's five open questions, each with a committee
+recommendation (cover rule / lender selection; unequal per-deal
+sizes; legacy `budget_percentage` audit; demand evidence and
+pacing; lend-strength retirement).
+
+Two findings from the archaeology stand independent of the design's
+fate: (1) today's adaptive pass **writes its computed % into
+`Bot.budget_percentage`**, a user-edited config column — a
+config-mutation defect (write sites and surviving forms in
+`member-a.md`'s addendum); stopping those writes is step 0 of any
+build here. (2) Production bots may already carry adaptive-written
+values in that column and the users' originals are unrecoverable —
+the synthesis escalates an audit-and-disclose path rather than any
+guessed restoration.
 
 ## Update 2026-12-19 (planning corpus in-repo; v5.0.20 frontend live, Python train held)
 
