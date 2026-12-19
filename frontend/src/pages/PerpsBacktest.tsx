@@ -9,6 +9,7 @@
 import { useMemo, useState } from 'react'
 import { useHasPermission } from '../hooks/usePermission'
 import { backtestingApi, type BacktestResult } from '../services/api'
+import { formatUsd } from '../utils/numberFormat'
 import {
   buildBullFlagPerpsRequest,
   DEFAULT_PERPS_BACKTEST_FORM,
@@ -145,7 +146,7 @@ export default function PerpsBacktest() {
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             <Metric label="Total return" value={`${result.total_return_pct.toFixed(2)}%`}
               tone={result.total_return_pct >= 0 ? 'pos' : 'neg'} />
-            <Metric label="Net P&L" value={`$${result.total_profit_quote.toFixed(2)}`}
+            <Metric label="Net P&L" value={formatUsd(result.total_profit_quote)}
               tone={result.total_profit_quote >= 0 ? 'pos' : 'neg'} />
             <Metric label="Deals" value={`${result.num_trades}`} />
             <Metric label="Win rate" value={`${result.win_rate.toFixed(1)}%`} />
@@ -175,7 +176,7 @@ export default function PerpsBacktest() {
                       <td className="py-1 pr-4">{p.entry_price?.toLocaleString() ?? '—'}</td>
                       <td className="py-1 pr-4">{p.exit_price?.toLocaleString() ?? '—'}</td>
                       <td className={`py-1 pr-4 ${(p.profit_quote ?? 0) >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                        {p.profit_quote != null ? `$${p.profit_quote.toFixed(2)}` : '—'}
+                        {p.profit_quote != null ? formatUsd(p.profit_quote) : '—'}
                       </td>
                       <td className={`py-1 pr-4 ${p.profit_pct >= 0 ? 'text-green-400' : 'text-red-400'}`}>
                         {p.profit_pct.toFixed(1)}%

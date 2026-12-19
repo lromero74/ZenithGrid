@@ -252,7 +252,10 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   FE M7 + M8 **DONE** (pctOfMax zero-ceiling guards in the
   rebalancer display; ≥40px tap targets + aria-labels on the
   Reports mobile actions, PropGuard refresh, USDebtCard history);
-  FE L1; Python L2
+  FE L1 **DONE** (plain 2dp USD display routed through formatUsd
+  across 10 files; compact-axis, sub-cent-tier, 0-decimal-target,
+  and sign-prefix sites deliberately kept and documented on the
+  PR); Python L2
   (news_sources.py split).
 - **Deferred, deliberately:** Python M1's second site
   (`services/rebalance/rebalancer_gates.py`) - the rebalance
@@ -355,31 +358,6 @@ start signal. When it starts, its step 0 is stopping the adaptive
 pass's writes into `Bot.budget_percentage` (the config-mutation
 defect the archaeology proved) — that fix stands on its own even if
 the exchange design changes.
-
-## 13. Update hold (release promotion) — mechanism BUILT, rides the next train
-
-Design + decision of record: `update-hold/DECISIONS.md` in this
-directory (committee + adversarial round, Dec 19, 2026). Problem: a
-tagged-but-uncleared release (live case v5.0.20, whose Rust half
-failed its parity gate) is surfaced as "update available" to every
-self-hosted install, because the update check reads the newest tag.
-Decision: a stable-channel pointer, `deployment/release-channel.json`
-on main, naming the newest PROMOTED release; both backends, the
-installer, and zgctl cap their offers at it (asymmetric zgctl guard:
-deploying an unpromoted candidate for verification stays allowed).
-The pointer currently promotes app **v5.0.19** / installer
-**installer-v5.0.18** — v5.0.20 is not promoted. Built Dec 19, 2026;
-**no production deploy** — it rides the next routine release train,
-and promotion of that train is what closes the v5.0.20 window
-fleet-wide (field installs on pre-pointer code still see v5.0.20 via
-tags; that is not fixable from origin and must not be claimed
-otherwise). Standing process rule from the same decision: no tag is
-pushed until off-host gates pass, and installer Releases are staged
-as pre-created drafts. **Follow-up owed at v5.0.20's promotion or
-supersession: delete or retitle the interim prerelease Release
-object on the v5.0.20 tag (id 489493880, a DO NOT INSTALL notice), so
-the notice does not linger on a shipped version.** Promotion itself
-is one reviewed commit advancing the pointer file.
 
 ## Closed (so nobody re-opens them)
 

@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 import { api } from '../../../services/api'
+import { formatUsd } from '../../../utils/numberFormat'
 import type { BotFormData, ValidationWarning, ValidationError } from '../../../components/bots'
 
 // Minimal portfolio shape this hook reads for aggregate-value validation.
@@ -101,7 +102,7 @@ export function useValidation({
           if (calculatedUsd < USD_MINIMUM) {
             errors.push({
               field: 'base_order_value',
-              message: `Base Order Value (${baseOrderPct}%) calculates to $${calculatedUsd.toFixed(2)}, which is below the exchange minimum of $${USD_MINIMUM}`,
+              message: `Base Order Value (${baseOrderPct}%) calculates to ${formatUsd(calculatedUsd)}, which is below the exchange minimum of ${formatUsd(USD_MINIMUM)}`,
               calculated_value: calculatedUsd,
               minimum_required: USD_MINIMUM
             })
@@ -128,7 +129,7 @@ export function useValidation({
           if (calculatedUsd < USD_MINIMUM) {
             errors.push({
               field: 'dca_order_value',
-              message: `DCA Order Value (${dcaOrderPct}%) calculates to $${calculatedUsd.toFixed(2)}, which is below the exchange minimum of $${USD_MINIMUM}`,
+              message: `DCA Order Value (${dcaOrderPct}%) calculates to ${formatUsd(calculatedUsd)}, which is below the exchange minimum of ${formatUsd(USD_MINIMUM)}`,
               calculated_value: calculatedUsd,
               minimum_required: USD_MINIMUM
             })
