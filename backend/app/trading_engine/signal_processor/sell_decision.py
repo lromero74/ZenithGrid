@@ -423,9 +423,26 @@ async def _resolve_sell_decision(
         signal_data["exit_trigger_reason"] = sell_reason
         logger.info("  📡 Force sell (webhook/external): %s", sell_reason)
     else:
-        should_sell, sell_reason = await strategy.should_sell(
-            signal_data, position, current_price, market_context,
+        # M2 fail-fast: a timeframe whose indicator calculation faulted is
+        # marked invalid in the context; never evaluate sell conditions on
+        # fabricated inputs — skip this cycle. Force sells (above) are
+        # exempt: they do not wait on indicators.
+        invalid_timeframes = sorted(
+            key[: -len("_indicators_valid")]
+            for key, value in market_context.items()
+            if key.endswith("_indicators_valid") and value is False
         )
+        if invalid_timeframes:
+            should_sell = False
+            sell_reason = (
+                "Indicator calculation failed for "
+                f"{', '.join(invalid_timeframes)} — sell evaluation skipped this cycle"
+            )
+            logger.warning("  ⚠️ %s", sell_reason)
+        else:
+            should_sell, sell_reason = await strategy.should_sell(
+                signal_data, position, current_price, market_context,
+            )
     return should_sell, sell_reason, force_webhook
 
 
