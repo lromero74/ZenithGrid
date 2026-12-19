@@ -1,5 +1,19 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (code-quality wave 2: Python L1 — MT5 stale equity is visible)
+
+The MT5 bridge client's equity reads
+(`calculate_aggregate_usd_value`, `get_equity`) returned the last
+known equity on any bridge failure with no marker, so stale was
+indistinguishable from live (finding L1). The float contract
+stays (callers budget and guard against it), but failures now
+log at ERROR and the client tracks freshness: every live read is
+stamped, and the new `equity_staleness()` accessor returns
+`{is_stale, last_fresh_at, age_seconds}`. A never-read client
+reports stale. Local test note: files that construct real httpx
+clients need the sandbox proxy variables unset, including
+`no_proxy`/`NO_PROXY` (httpx parses the bracketed IPv6 entry).
+
 ## Update 2026-12-19 (code-quality wave 2: Python M2 — indicator failure fails fast)
 
 `_calculate_market_context_with_indicators`
