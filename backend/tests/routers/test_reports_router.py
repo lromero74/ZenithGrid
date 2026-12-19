@@ -660,7 +660,12 @@ class TestGetUserTradingMetricsAccountScoping:
 class TestListExpenseItemsResponseShape:
     """Guard against regression where list_expense_items returned a bare list
     instead of {items, coverage_summary} envelope, causing FastAPI to reject the
-    response with a validation error (list_type, 'Input should be a valid list')."""
+    response with a validation error (list_type, 'Input should be a valid list').
+
+    This is the ONE envelope test M3 keeps: it stubs the waterfall/metrics
+    helpers because its subject is the envelope shape only. Behaviour and
+    numbers are covered unmocked by TestListExpenseItemsRealCoverageScoping
+    and TestListExpenseItemsRealCoverageNumbers below."""
 
     @pytest.mark.asyncio
     async def test_response_is_dict_not_list(self, db_session, expense_goal):
@@ -717,66 +722,6 @@ class TestListExpenseItemsResponseShape:
         assert "coverage_summary" in result, "Response dict must contain 'coverage_summary' key"
         assert isinstance(result["items"], list), "'items' must be a list"
         assert isinstance(result["coverage_summary"], dict), "'coverage_summary' must be a dict"
-
-    @pytest.mark.asyncio
-    async def test_items_key_contains_expense_items(self, db_session, expense_goal):
-        """Edge case: when goal has expense items, they appear under 'items' key."""
-        from unittest.mock import AsyncMock, MagicMock, patch
-        from app.models import ExpenseItem as ExpenseItemModel
-        from app.routers.reports_generation_router import list_expense_items
-
-        user, goal = expense_goal
-
-        # Add a real expense item
-        item = ExpenseItemModel(
-            goal_id=goal.id,
-            user_id=user.id,
-            category="Housing",
-            name="Rent",
-            amount=1200.0,
-            frequency="monthly",
-        )
-        db_session.add(item)
-        await db_session.flush()
-
-        mock_current_user = MagicMock()
-        mock_current_user.id = user.id
-
-        with (
-            patch(
-                "app.routers.reports_generation_router._get_user_trading_metrics",
-                new=AsyncMock(return_value=(0.0, 0.0)),
-            ),
-            patch("app.services.expense_service.compute_expense_coverage") as mock_cov,
-        ):
-            mock_cov.return_value = {
-                "items": [{"id": item.id, "name": "Rent", "status": "uncovered"}],
-                "savings_targets": [],
-                "shortfall": 1200.0,
-                "coverage_pct": 0.0,
-                "income_after_tax": 0.0,
-                "total_expenses": 1200.0,
-                "total_claims": 1200.0,
-                "covered_count": 0,
-                "total_count": 1,
-                "first_gap_savings_name": None,
-                "first_gap_savings_cap_gap": None,
-                "first_gap_savings_capital_required": None,
-                "first_blocked_after_savings_name": None,
-                "first_blocked_after_savings_amount": None,
-                "partial_item_name": "Rent",
-                "partial_item_shortfall": 1200.0,
-                "next_uncovered_name": None,
-                "next_uncovered_amount": None,
-            }
-            result = await list_expense_items(
-                goal_id=goal.id,
-                db=db_session,
-                current_user=mock_current_user,
-            )
-
-        assert isinstance(result, dict)
-        assert len(result["items"]) >= 1
 
 
 # ---------------------------------------------------------------------------
@@ -1175,3 +1120,110 @@ class TestListExpenseItemsRealCoverageScoping:
         mock_user, goal = await self._setup(db_session, with_account=False)
         result = await list_expense_items(goal_id=goal.id, db=db_session, current_user=mock_user)
         assert result["coverage_summary"]["account_balance"] is None
+
+
+class TestListExpenseItemsRealCoverageNumbers:
+    """M3 un-masking: the REAL waterfall + metrics + run-rate run against
+    seeded data and the endpoint's numbers are asserted — the assertions
+    below fail if the waterfall math, the metrics scoping, or the balance
+    passed to coverage are wrong (the old masked tests could not)."""
+
+    async def _goal_with_rent(self, db_session, *, user, account_id, amount):
+        from unittest.mock import MagicMock
+        from app.models import ExpenseItem as ExpenseItemModel
+
+        now = utcnow()
+        goal = ReportGoal(
+            user_id=user.id, account_id=account_id, name="Numbers",
+            target_type="expenses", target_currency="USD", target_value=5000.0,
+            expense_period="monthly", time_horizon_months=12, start_date=now,
+            target_date=now + timedelta(days=365),
+        )
+        db_session.add(goal)
+        await db_session.flush()
+        db_session.add(ExpenseItemModel(
+            goal_id=goal.id, user_id=user.id, category="Housing",
+            name="Rent", amount=amount, frequency="monthly",
+        ))
+        await db_session.flush()
+        mock_user = MagicMock()
+        mock_user.id = user.id
+        return mock_user, goal
+
+    @pytest.mark.asyncio
+    async def test_accountless_goal_with_no_income_leaves_item_uncovered(self, db_session):
+        """Failure case: no account, no income — the real waterfall must
+        report the rent fully uncovered with the full shortfall."""
+        from app.routers.reports_generation_router import list_expense_items
+
+        user = User(email="numbers_none@example.com", hashed_password="<redacted>")
+        db_session.add(user)
+        await db_session.flush()
+        mock_user, goal = await self._goal_with_rent(
+            db_session, user=user, account_id=None, amount=1200.0,
+        )
+
+        result = await list_expense_items(goal_id=goal.id, db=db_session, current_user=mock_user)
+
+        summary = result["coverage_summary"]
+        assert summary["total_expenses"] == 1200.0
+        assert summary["income_after_tax"] == 0.0
+        assert summary["shortfall"] == 1200.0
+        assert summary["account_balance"] is None
+        (item,) = result["items"]
+        assert item["waterfall_status"] == "uncovered"
+        assert item["waterfall_coverage_pct"] == 0.0
+
+    @pytest.mark.asyncio
+    async def test_scoped_run_rate_partially_covers_rent(self, db_session):
+        """Happy path with scoping teeth: the goal's account realized
+        $300 over the last 30 days (3 x $100), so projected monthly
+        income is $300 and a $600 rent is exactly half covered. The
+        same user's paper account realized $900 — if the run-rate or
+        the metrics leaked across accounts, income would read $1,200
+        and every number below would move."""
+        from app.routers.reports_generation_router import list_expense_items
+
+        user = User(email="numbers_scoped@example.com", hashed_password="<redacted>")
+        db_session.add(user)
+        await db_session.flush()
+        live = Account(user_id=user.id, name="Live", type="cex", is_default=True)
+        paper = Account(user_id=user.id, name="Paper", type="cex", is_default=False)
+        db_session.add_all([live, paper])
+        await db_session.flush()
+        now = utcnow()
+        db_session.add(AccountValueSnapshot(
+            account_id=live.id, user_id=user.id,
+            snapshot_date=now - timedelta(hours=6),
+            total_value_usd=10000.0, total_value_btc=0.0,
+        ))
+        for i in range(3):
+            db_session.add(Position(
+                user_id=user.id, account_id=live.id, product_id=f"ETH-USD-{i}",
+                status="closed", closed_at=now - timedelta(days=i + 1),
+                profit_usd=100.0, profit_quote=0.0,
+            ))
+            db_session.add(Position(
+                user_id=user.id, account_id=paper.id, product_id=f"SOL-USD-{i}",
+                status="closed", closed_at=now - timedelta(days=i + 1),
+                profit_usd=300.0, profit_quote=0.0,
+            ))
+        await db_session.flush()
+        mock_user, goal = await self._goal_with_rent(
+            db_session, user=user, account_id=live.id, amount=600.0,
+        )
+
+        result = await list_expense_items(goal_id=goal.id, db=db_session, current_user=mock_user)
+
+        summary = result["coverage_summary"]
+        assert summary["income_after_tax"] == 300.0
+        assert summary["total_expenses"] == 600.0
+        assert summary["shortfall"] == 300.0
+        assert summary["partial_item_name"] == "Rent"
+        assert summary["partial_item_shortfall"] == 300.0
+        assert summary["account_balance"] == pytest.approx(10000.0)
+        # (300/30) / 10000 * 365 * 100 — the F4 history-based return.
+        assert summary["annual_return_pct"] == pytest.approx(36.5)
+        (item,) = result["items"]
+        assert item["waterfall_status"] == "partial"
+        assert item["waterfall_coverage_pct"] == 50.0
