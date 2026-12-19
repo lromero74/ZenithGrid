@@ -45,6 +45,7 @@ from app.schemas import (
     SignalResponse,
     TradeResponse,
 )
+from app.services import maintenance_window
 from app.services.account.account_access import accessible_account_ids as _acc_ids
 from app.services.shutdown_manager import shutdown_manager
 from app.utils.resource_paths import get_repo_root
@@ -211,6 +212,17 @@ def is_update_available(current_version: str, latest_version: str) -> bool:
 
     # Fallback for non-git environments: preserve the old string comparison.
     return latest_version != current_version
+
+
+@router.get("/api/system/maintenance-window")
+async def get_maintenance_window(current_user: User = Depends(get_current_user)):
+    """Whether Coinbase is in an exchange-wide maintenance window.
+
+    Derived from the public product catalog (see
+    app.services.maintenance_window); fails open to inactive when the
+    catalog is unavailable.
+    """
+    return await maintenance_window.maintenance_status()
 
 
 @router.get("/api/health")
