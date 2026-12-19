@@ -61,6 +61,29 @@ mechanism only — running it against production data is a separate
 owner-directed act, not part of the build. Nothing in this PR is
 deployed; deploys stay with the ship chain.
 
+## Update 2026-12-19 (code-quality wave 2: step 6 + step 7 in flight; this PR = step 7, Frontend L4)
+
+Louis approved the FINDINGS.md fix order (blanket go, Dec 19).
+Wave 1 (steps 2-5) merged as PRs #100-#103. Wave 2 covers step 6
+(backend-owned aggregates) and the step 7 hygiene batch as a
+series of small gated PRs; no deploys in either wave.
+
+This PR (step 7, Frontend L4 - dead code): deleted the dead
+duplicate blacklist-liquidation hook module
+(`frontend/src/hooks/useBlacklistLiquidationSettings.ts`; the live
+implementation of that setting is the manual one in
+`usePortfolioManagement.ts`, untouched), the unused
+`frontend/src/components/shared/coinIdMap.ts` table, and the two
+unreferenced helpers `convertLegacyConditions` /
+`flattenExpression` in `advancedConditionHelpers.ts`. Zero
+references verified by exhaustive grep (symbols, module paths,
+dynamic imports) before deletion. Local gates: `tsc --noEmit`
+clean, eslint clean on the edited file, targeted vitest green
+(DCASafetyOrderRows, DCABudgetConfigForm.helpers, fileSizes).
+Full local suites deferred for box load (CI is the gate), as in
+wave 1. Remaining wave-2 items and deliberate deferrals are
+tracked in docs/planning/QUEUE.md item 6.
+
 ## Update 2026-12-19 (code-quality fix order step 2: Python C2 + C1 — fail-closed on the live buy path)
 
 Louis approved the code-quality review fix order Dec 19. Step 2
