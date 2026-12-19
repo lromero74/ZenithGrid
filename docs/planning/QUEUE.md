@@ -192,16 +192,22 @@ series ready, gap 0 — warmup is progressing on its own.
 Findings delivered Dec 19, 2026: **39 findings (4 critical, 9 high,
 15 medium, 11 low)** in `code-quality-review-2026-12-19/` (FINDINGS.md
 + three member memos). The maintainer approved the proposed 7-step
-fix order on Dec 19, 2026. Step 5's fail-open reporting surfaces
-(Python High #9/#10, Frontend Medium #17) are fixed in the
-cq-fail-open-reporting batch: bot stats mark a failed budget
-calculation unknown instead of healthy, the aggregate-portfolio
-response names failed sub-calls in `errors`/`partial`, and
-PropGuardStatus renders "limit not loaded" instead of invented
-drawdown limits. FOLLOW-UP: the Rust aggregate route
-(`backend-rs/src/routes/accounts.rs`) deliberately mirrors the
-Python `_safe_call` behaviour and needs the same `partial`/`errors`
-markers ported in the ship chain (no Rust change in that batch). The top
+fix order in FINDINGS.md on Dec 19. Step 4 (account-scope the
+goal/coverage callers — Python H1 + H2, plus the server half of
+Frontend H1's bulk-delete scoping) is done in the Dec 19 batch
+recorded at the top of `docs/HANDOFF.md`: account-less goals no
+longer receive blended cross-account totals (no snapshot, balance
+None, return 0.0 — "unknown" beats a wrong blended number). Step 5's
+fail-open reporting surfaces (Python High #9/#10, Frontend Medium
+#17) are fixed in the cq-fail-open-reporting batch: bot stats mark
+a failed budget calculation unknown instead of healthy, the
+aggregate-portfolio response names failed sub-calls in
+`errors`/`partial`, and PropGuardStatus renders "limit not loaded"
+instead of invented drawdown limits. FOLLOW-UP: the Rust aggregate
+route (`backend-rs/src/routes/accounts.rs`) deliberately mirrors
+the Python `_safe_call` behaviour and needs the same
+`partial`/`errors` markers ported in the ship chain (no Rust change
+in that batch). The top
 finding (Rust coverage parity) is the same work as item 1's parity
 gate. **Update Dec 19: Louis approved the fix order; step 3
 (frontend cross-account guards, High #4/#7/#8 — Reports selection
