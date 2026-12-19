@@ -590,9 +590,12 @@ class TestAggregateValues:
     """Tests for aggregate BTC/USD value calculations.
 
     These are priced via TWO batched bulk_prices_for_products() calls (primary
-    quote, then a fallback quote for anything missing) — never a per-currency
-    get_current_price() call. See TestCalculateMarketBudgetPricing for the
-    sibling budget-calculation fix this mirrors.
+    quote, then a fallback quote for anything missing). Decision 29: a symbol
+    STILL missing after both bulk hops is priced from the per-product exchange
+    feed (get_current_price), concurrently and bounded to bulk-missing symbols
+    only — never a serial per-currency fetch for bulk-covered symbols. See
+    TestCalculateMarketBudgetPricing for the sibling budget-calculation fix
+    this mirrors.
     """
 
     @pytest.mark.asyncio
@@ -711,8 +714,9 @@ class TestAggregateValues:
 
     @pytest.mark.asyncio
     async def test_aggregate_usd_value_altcoin_price_failure_skipped(self):
-        """Failure case: a coin missing from BOTH bulk fetches (e.g. genuinely
-        delisted) contributes 0 rather than breaking the aggregate calc."""
+        """Failure case: a coin missing from BOTH bulk fetches whose exchange
+        fallback fetch also fails (e.g. genuinely delisted) contributes 0
+        rather than breaking the aggregate calc."""
         balances = {
             "USD": 1000.0, "USDC": 0.0, "USDT": 0.0,
             "BTC": 0.0, "ETH": 0.0,
@@ -723,10 +727,108 @@ class TestAggregateValues:
         real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
         client = PaperTradingClient(account, real_client=real_client)
 
-        with _patch_bulk_prices([{}, {}]):
+        with _patch_bulk_prices([{}, {}]), patch(
+            "app.coinbase_api.public_endpoints.get_current_price",
+            AsyncMock(side_effect=ValueError("HBAR-USD not found (negative cached)")),
+        ):
             result = await client.calculate_aggregate_usd_value()
-        # HBAR priced 0 on both hops, but USD balance is still counted
+        # HBAR priced 0 on both bulk hops and the exchange fallback, but the
+        # USD balance is still counted
         assert result == pytest.approx(1000.0)
+
+    @pytest.mark.asyncio
+    async def test_aggregate_usd_value_bulk_missing_symbol_priced_from_exchange(self):
+        """Decision 29 (a): a symbol missing from BOTH bulk fetches with a
+        nonzero balance is valued at the mocked exchange-feed price in the
+        aggregate USD total instead of silently counting as $0."""
+        balances = {
+            "USD": 1000.0, "USDC": 0.0, "USDT": 0.0,
+            "BTC": 0.0, "ETH": 0.0,
+            "XYZCOIN": 10.0,
+        }
+        account = _make_mock_account(paper_balances=balances)
+        real_client = AsyncMock()
+        real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
+        client = PaperTradingClient(account, real_client=real_client)
+
+        with _patch_bulk_prices([{}, {}]), patch(
+            "app.coinbase_api.public_endpoints.get_current_price",
+            AsyncMock(return_value=2.5),
+        ) as mock_exchange:
+            result = await client.calculate_aggregate_usd_value()
+        # 1000 USD + 10 XYZCOIN * $2.50 exchange price = 1025
+        assert result == pytest.approx(1025.0)
+        mock_exchange.assert_awaited_once_with("XYZCOIN-USD")
+
+    @pytest.mark.asyncio
+    async def test_aggregate_usd_value_exchange_failure_contributes_zero(self):
+        """Decision 29 (b): when the exchange fetch for a bulk-missing symbol
+        fails, that symbol contributes 0 and the rest of the total is
+        unchanged."""
+        balances = {
+            "USD": 1000.0, "USDC": 0.0, "USDT": 0.0,
+            "BTC": 0.0, "ETH": 10.0,
+            "RONIN": 10.0,
+        }
+        account = _make_mock_account(paper_balances=balances)
+        real_client = AsyncMock()
+        real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
+        client = PaperTradingClient(account, real_client=real_client)
+
+        with _patch_bulk_prices([{"ETH-USD": 3000.0}, {}]), patch(
+            "app.coinbase_api.public_endpoints.get_current_price",
+            AsyncMock(side_effect=ValueError("RONIN-USD not found (negative cached)")),
+        ) as mock_exchange:
+            result = await client.calculate_aggregate_usd_value()
+        # 1000 USD + 10 ETH * 3000 bulk price + RONIN at 0 = 31000
+        assert result == pytest.approx(31000.0)
+        mock_exchange.assert_awaited_once_with("RONIN-USD")
+
+    @pytest.mark.asyncio
+    async def test_aggregate_usd_value_all_bulk_present_never_calls_exchange(self):
+        """Decision 29 (c): when every symbol is covered by the bulk price
+        list, the per-product exchange feed is never called."""
+        balances = {
+            "USD": 800.0, "USDC": 0.0, "USDT": 0.0,
+            "BTC": 0.0, "ETH": 0.0,
+            "HBAR": 500.0, "DOT": 10.0,
+        }
+        account = _make_mock_account(paper_balances=balances)
+        real_client = AsyncMock()
+        real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
+        client = PaperTradingClient(account, real_client=real_client)
+
+        with _patch_bulk_prices({"HBAR-USD": 0.10, "DOT-USD": 5.0}), patch(
+            "app.coinbase_api.public_endpoints.get_current_price",
+            AsyncMock(return_value=9999.0),
+        ) as mock_exchange:
+            result = await client.calculate_aggregate_usd_value()
+        # 800 USD + 500*0.10 HBAR + 10*5.0 DOT = 900
+        assert result == pytest.approx(900.0)
+        mock_exchange.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_aggregate_btc_value_bulk_missing_symbol_priced_from_exchange(self):
+        """Decision 29: the BTC aggregate converts a bulk-missing symbol's
+        USD exchange price into BTC at the BTC-USD rate."""
+        balances = {
+            "BTC": 1.0, "ETH": 0.0,
+            "USD": 0.0, "USDC": 0.0, "USDT": 0.0,
+            "XYZCOIN": 10.0,
+        }
+        account = _make_mock_account(paper_balances=balances)
+        real_client = AsyncMock()
+        real_client.get_btc_usd_price = AsyncMock(return_value=80000.0)
+        client = PaperTradingClient(account, real_client=real_client)
+
+        with _patch_bulk_prices([{}, {}]), patch(
+            "app.coinbase_api.public_endpoints.get_current_price",
+            AsyncMock(return_value=800.0),
+        ) as mock_exchange:
+            result = await client.calculate_aggregate_btc_value()
+        # 1.0 BTC + 10 * $800 / 80000 USD/BTC = 1.0 + 0.1 = 1.1
+        assert result == pytest.approx(1.1)
+        mock_exchange.assert_awaited_once_with("XYZCOIN-USD")
 
     @pytest.mark.asyncio
     async def test_aggregate_usd_value_skips_dust(self):

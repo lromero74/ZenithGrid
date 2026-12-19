@@ -22,6 +22,7 @@ interface Holding {
   in_positions?: number
   hold: number
   current_price_usd: number
+  price_source?: string
   usd_value: number
   btc_value: number
   percentage: number
@@ -42,6 +43,7 @@ interface PortfolioData {
   btc_usd_price: number
   holdings: Holding[]
   holdings_count: number
+  fallback_priced_symbols?: string[]
   balance_breakdown?: {
     btc?: BalanceBreakdown
     usd?: BalanceBreakdown
@@ -569,6 +571,11 @@ function Portfolio() {
                       {holding.current_price_usd > 0
                         ? formatCurrency(holding.current_price_usd)
                         : '-'}
+                      {portfolio.fallback_priced_symbols?.includes(holding.asset) && (
+                        <span className="block text-[10px] font-sans text-slate-400">
+                          via exchange feed
+                        </span>
+                      )}
                     </td>
                     <td className="px-3 py-3 text-right text-white font-semibold text-sm">
                       {formatCurrency(holding.usd_value)}

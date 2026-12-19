@@ -244,6 +244,11 @@ class TestBuildLivePaperAccountValueSummary:
         ), patch(
             "app.services.paper_valuation_service.bulk_prices_for_products",
             new=AsyncMock(return_value={}),
+        ), patch(
+            # Decision-29 fallback feed (imported into this namespace):
+            # finds nothing, so the unsupported symbol still resolves to $0.
+            "app.services.paper_valuation_service.get_current_price",
+            new=AsyncMock(return_value=None),
         ):
             result = await _build_live_paper_account_value_summary(account)
 
