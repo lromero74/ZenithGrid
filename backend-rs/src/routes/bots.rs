@@ -4812,7 +4812,7 @@ async fn save_rebalancer(
             if slot.enabled {
                 sqlx::query(
                     "UPDATE trading.bots SET bot_rebalancer_enabled = TRUE, \
-                     bot_rebalancer_target_pct = $1, budget_percentage = $1 WHERE id = $2",
+                     bot_rebalancer_target_pct = $1 WHERE id = $2",
                 )
                 .bind(slot.target_pct)
                 .bind(bid)

@@ -187,34 +187,14 @@ series ready, gap 0 — warmup is progressing on its own.
   `docs/rust_perf/<tag>.json` + regenerated `docs/RUST_PERF.md` on a
   bench branch (the PR #70 pattern).
 
-## 6. Code-quality review — fix order approved Dec 19, in progress
+## 6. Code-quality review — fix order awaiting approval
 
 Findings delivered Dec 19, 2026: **39 findings (4 critical, 9 high,
 15 medium, 11 low)** in `code-quality-review-2026-12-19/` (FINDINGS.md
-+ three member memos). The maintainer approved the proposed 7-step
-fix order in FINDINGS.md on Dec 19. Step 4 (account-scope the
-goal/coverage callers — Python H1 + H2, plus the server half of
-Frontend H1's bulk-delete scoping) is done in the Dec 19 batch
-recorded at the top of `docs/HANDOFF.md`: account-less goals no
-longer receive blended cross-account totals (no snapshot, balance
-None, return 0.0 — "unknown" beats a wrong blended number). Step 5's
-fail-open reporting surfaces (Python High #9/#10, Frontend Medium
-#17) are fixed in the cq-fail-open-reporting batch: bot stats mark
-a failed budget calculation unknown instead of healthy, the
-aggregate-portfolio response names failed sub-calls in
-`errors`/`partial`, and PropGuardStatus renders "limit not loaded"
-instead of invented drawdown limits. FOLLOW-UP: the Rust aggregate
-route (`backend-rs/src/routes/accounts.rs`) deliberately mirrors
-the Python `_safe_call` behaviour and needs the same
-`partial`/`errors` markers ported in the ship chain (no Rust change
-in that batch). The top
++ three member memos). NO fix work starts until the maintainer
+approves the proposed 7-step fix order in FINDINGS.md. The top
 finding (Rust coverage parity) is the same work as item 1's parity
-gate. **Update Dec 19: Louis approved the fix order; step 3
-(frontend cross-account guards, High #4/#7/#8 — Reports selection
-clear on account change, useBotsData/useAccountPortfolio placeholder
-guards, DepthChart stale-book guard) is DONE on the frontend side;
-the server-side account scoping of the reports bulk-delete endpoint
-remains with the Python half of step 3.** Two briefed suspicions did not survive verification and are
+gate. Two briefed suspicions did not survive verification and are
 recorded as such in the synthesis (Rust security headers are fine;
 the news catalog is fixed and guarded — but two other
 hand-maintained JSON catalogs carry the same unguarded pattern,
@@ -281,7 +261,7 @@ evidence.
 - **S3 off-site backups: ON HOLD** (maintainer, cost). Do not
   re-propose as urgent.
 
-## 12. Deal-exchange rebalancing — design FINAL, awaiting Louis's build start signal
+## 12. Deal-exchange rebalancing — BUILD IN PROGRESS (Step 0 in PR; Steps 1–2 queued in slices)
 
 Commissioned by Louis Dec 19, 2026 (voice call): replace
 percent-first bot-group rebalancing with a deal-slot exchange
@@ -300,12 +280,30 @@ preserved going forward, and any percentage change follows the
 planes-in-flight principle — open deals are planes in flight, new
 deals go by the new hard numbers). Separately, the Q3 equal-share
 reset of Louis's own bots is an immediate action Louis directed on
-the call; it is directed-and-in-flight outside this build. **No
-build is commissioned** — it starts on Louis's explicit
-start signal. When it starts, its step 0 is stopping the adaptive
-pass's writes into `Bot.budget_percentage` (the config-mutation
-defect the archaeology proved) — that fix stands on its own even if
-the exchange design changes.
+the call; it is directed-and-in-flight outside this build.
+**Build status (Dec 19): Louis gave the start signal (blanket go,
+voice call) and the build is IN PROGRESS.** Step 0 — stopping the
+adaptive pass's writes into `Bot.budget_percentage` plus the
+rebalancer save's write-through of the same column, in both the
+Python and Rust save paths, with the byte-identical-config
+regression test — is the first PR of the build (see the top
+HANDOFF.md entry for its gate evidence). Remaining slices, in
+order: Step 1a ledger migration + models + pure exchange engine +
+derivation (flag `deal_exchange_enabled` off); 1b the exchange pass
+on the existing group tick (borrow at cap-reach per Q4, best-fit
+cover per Q1, give-backs as exact ledger reversals); 1c the
+effective-max counting resolver at every cap site on the
+adversarial-on-c Attack 2 list + the overweight-gate remedy at both
+gate sites; 1d Rust mirror + parity tests (the GET rebalancer route
+is Rust-served, so response fields land in both stacks together);
+1e the slot-first tick UI + ledger audit panel. Step 2: the Q3
+force-compliance mechanism, built and tested only — running it
+against production data is a separate owner-directed act. One
+enablement prerequisite carried from the design record (member-c
+§3.3): no group may be flagged on until the code-quality stream's
+C1 fix (degraded-budget cache) lands, because the exchange must
+never price an event off a degraded aggregate; the pass itself
+fails closed on a missing/non-positive aggregate.
 
 ## Closed (so nobody re-opens them)
 

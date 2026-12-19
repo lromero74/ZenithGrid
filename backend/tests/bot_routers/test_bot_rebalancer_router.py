@@ -3,7 +3,7 @@ Tests for the Bot Budget Rebalancer router.
 
 Covers:
 - GET /api/bots/rebalancer?account_id=... returns bots grouped by quote currency
-- PUT /api/bots/rebalancer saves group settings and writes bot.budget_percentage
+- PUT /api/bots/rebalancer saves group settings and rebalancer fields only (never bot.budget_percentage)
 - Validation: sum > max_total_pct → 400, max_total_pct > 150 → 400
 - Auth: wrong account → 404/403
 - Upsert: saving twice updates existing group, doesn't duplicate
@@ -332,13 +332,15 @@ class TestGetRebalancerState:
 
 class TestSaveRebalancer:
     @pytest.mark.asyncio
-    async def test_save_rebalancer_writes_budget_percentage(self, db_session):
-        """PUT saves group and writes bot.budget_percentage for enabled bots."""
+    async def test_save_rebalancer_does_not_write_budget_percentage(self, db_session):
+        """PUT saves group + rebalancer fields but never bot.budget_percentage."""
         user = await _create_user(db_session)
         account = await _create_account(db_session, user)
         bot = await _create_bot(
             db_session, user, account, name="Bot USDC", product_ids=["ETH-USDC"]
         )
+        bot.budget_percentage = 33.0  # User-set value, different from the target below
+        await db_session.flush()
 
         payload = {
             "account_id": account.id,
@@ -363,7 +365,7 @@ class TestSaveRebalancer:
         await db_session.refresh(bot)
         assert bot.bot_rebalancer_enabled is True
         assert bot.bot_rebalancer_target_pct == 60.0
-        assert bot.budget_percentage == 60.0
+        assert bot.budget_percentage == 33.0
 
     @pytest.mark.asyncio
     async def test_save_rebalancer_toggles_adaptive_without_touching_it_when_omitted(
@@ -612,7 +614,9 @@ class TestSaveRebalancer:
         assert group.max_total_pct == 120.0
 
         await db_session.refresh(bot)
-        assert bot.budget_percentage == 80.0
+        # Save never writes budget_percentage: it stays at its created value
+        # even though the slot targets moved 40.0 -> 80.0 across the two saves.
+        assert bot.budget_percentage == 0.0
 
     @pytest.mark.asyncio
     async def test_save_rebalancer_disabled_bot_not_written(self, db_session):
