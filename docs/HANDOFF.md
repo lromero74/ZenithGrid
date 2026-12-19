@@ -1,5 +1,19 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (code-quality wave 2: FE M5 + L2 — DCA budget dedup, zero-budget null)
+
+`calculateDCABudget` now takes its ladder total from
+`botUtils.getDCAMultiplier` (one implementation; findings M5)
+and returns `null` when the total budget is zero, matching
+`calculateSoftCeiling`'s not-computable contract (finding L2).
+The bot form's auto-calc effect skips its config write on null
+(it previously wrote exchange-minimum order sizes into
+zero-budget configs) and the breakdown panel shows a
+set-a-budget note instead. One latent divergence fixed along the
+way: for an unknown `safety_order_type` the old loop scaled the
+0.5 coefficient; the multiplier (and the backend it mirrors)
+uses `1 + n * 0.5` unscaled — the form now follows the backend.
+
 ## Update 2026-12-19 (code-quality wave 2: Python L1 — MT5 stale equity is visible)
 
 The MT5 bridge client's equity reads
