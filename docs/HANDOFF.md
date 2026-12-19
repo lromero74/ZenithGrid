@@ -1,5 +1,45 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (code-quality fix order step 3: frontend cross-account guards H1/H2/H3 — DONE, frontend only)
+
+Fix-order step 3 of `docs/planning/code-quality-review-2026-12-19/FINDINGS.md`
+(High #4, #7, #8; reviewer memo `member-frontend.md` H1–H3) is fixed on the
+frontend side:
+
+- **H1 (Reports bulk delete):** `frontend/src/pages/Reports.tsx` — the
+  report multi-selection (`selectedReportIds`) was cleared only on history
+  page change, so it survived an account switch and the bulk bar stayed
+  live over the new account's history while `bulkDeleteReports` sent the
+  previous account's raw IDs. The clear effect is now keyed on
+  `selectedAccount?.id` as well as `historyPage`. NOTE for the backend
+  sibling: `bulkDeleteReports` still posts the raw ID list to the reports
+  bulk-delete endpoint unscoped — server-side account scoping of that
+  endpoint is the Python half of this finding, not done here.
+- **H2 (bots/portfolio placeholder leak):** `useBotsData.ts` (bots query)
+  and `useAccountPortfolio.ts` (non-live flavor) used
+  `placeholderData: keepPreviousData` unguarded, rendering account A's
+  bots/portfolio under account B's name after a switch. Both now use a
+  placeholder function that keeps previous data only when the previous
+  query key's account matches the current one (same-account timeframe
+  changes in `useBotsData` still keep previous data) — the
+  `useAccountValueSummary.ts` guard pattern, applied at the query level
+  because the portfolio payload carries no `account_id`.
+- **H3 (DepthChart stale book):** `frontend/src/components/trading/DepthChart.tsx`
+  (inside `LimitCloseModal`) — book state is now cleared on `productId`
+  change, a cleanup-flipped generation/cancelled guard drops out-of-order
+  responses, and an in-flight flag prevents overlapping 3s polls.
+
+Tests (all new tests failed before the fix, pass after): new
+`Reports.accountSelection.test.tsx` and `DepthChart.test.tsx`; new cases in
+`useBotsData.test.ts` (account switch drops previous bots; timeframe change
+keeps them) and `useAccountPortfolio.test.tsx` (account switch exposes no
+previous portfolio). Gate evidence: targeted vitest files for every touched
+file plus consumers (`useChartsData`, `limitCloseModalMobile`,
+`useAccountValueSummary`, `fileSizes` — Reports.tsx stays at its 1456-line
+ratchet) all green, `tsc --noEmit` clean. The full frontend suite was NOT
+run locally (shared box under load from parallel suites); GitHub CI on the
+PR is the full-suite gate. No backend files, no deploy.
+
 ## Update 2026-12-19 (deal-exchange rebalancing: Louis ruled on all five questions — design FINAL, build awaits his start signal)
 
 Louis ruled on the deal-exchange rebalancing committee's five open
