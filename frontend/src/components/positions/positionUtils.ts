@@ -225,6 +225,27 @@ export const beLabelHidden = (
 ): boolean =>
   neighborPositions.some((n) => Math.abs(bePosition - n) < gap)
 
+/** Bar-% from either edge inside which a centered price-bar label can spill
+ * past the card: labels render centered on their tick, so a label up to
+ * ~40% of the bar's width only stays inside while its tick sits at least
+ * this far from the edge. */
+export const LABEL_EDGE_PCT = 20
+
+/**
+ * Transform that keeps a price-bar label inside the bar. Mid-track labels
+ * stay centered on their tick (undefined); within LABEL_EDGE_PCT of an edge
+ * the label shifts by half its own width so it hangs off the tick's inner
+ * side — left edge at the tick near the left edge, right edge at the tick
+ * near the right edge. Only the label moves; the tick stays at the true
+ * price position.
+ */
+export const priceBarLabelShift = (positionPct: number): string | undefined =>
+  positionPct <= LABEL_EDGE_PCT
+    ? 'translateX(50%)'
+    : positionPct >= 100 - LABEL_EDGE_PCT
+      ? 'translateX(-50%)'
+      : undefined
+
 export interface BreakevenInput {
   baseAmount: number
   quoteSpent: number
