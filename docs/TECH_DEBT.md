@@ -13,6 +13,7 @@ fits the base cap.
 
 | File | Seam and split order |
 |---|---|
+| `frontend/src/pages/Settings.tsx` (1193), `frontend/src/components/positions/DealChart.tsx` (1182), `frontend/src/contexts/ArticleReaderContext.tsx` (1173) | Within 27 lines of the 1,200 cap (Frontend L3, Dec 19 code-quality review). Not defects; split along component/context boundaries when next materially edited, before the cap blocks a fix. |
 | `frontend/src/pages/Reports.tsx` (1456 lines, pinned 2026-12-12) | One `Reports()` component with three tab renderers: goals (~597-879), schedules (~880-1033), history (~1034-1456). Split order: shared helpers (`formatDate`, status badges, account labels) into `pages/reports/shared.tsx` first, then extract `GoalsTab`, `SchedulesTab`, `HistoryTab` in that order; delete this row and the `RATCHETED` entry when the file fits the base cap. |
 
 ## Dated deadlines
