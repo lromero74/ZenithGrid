@@ -25,7 +25,7 @@ describe('useUntradablePositions', () => {
 
   test('returns API flags by position id', async () => {
     vi.mocked(positionsApi.getUntradablePositions).mockResolvedValue([
-      { position_id: 7, product_id: 'GRT-BTC', reason: 'Coinbase no longer lists GRT-BTC.' },
+      { position_id: 7, product_id: 'GRT-BTC', reason: 'Coinbase no longer lists GRT-BTC.', kind: 'dead' },
     ])
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
     const { result } = renderHook(
@@ -38,6 +38,7 @@ describe('useUntradablePositions', () => {
       position_id: 7,
       product_id: 'GRT-BTC',
       reason: 'Coinbase no longer lists GRT-BTC.',
+      kind: 'dead',
     })
     expect(positionsApi.getUntradablePositions).toHaveBeenCalledOnce()
   })

@@ -34,10 +34,15 @@ export interface ExitProgress {
   ladder_steps?: LadderStep[];
 }
 
+export type UntradableKind = 'dead' | 'paused';
+
 export interface UntradablePosition {
   position_id: number;
   product_id: string;
   reason: string;
+  // 'dead': Coinbase proved the product retired. 'paused': the product is
+  // still listed but its market is offline/restricted (e.g. maintenance).
+  kind: UntradableKind;
 }
 
 export interface UpdatePositionSettingsRequest {
@@ -63,7 +68,12 @@ export interface PositionSettingsUpdateResult {
 
 export const positionsApi = {
   getUntradablePositions: () =>
-    api.get<UntradablePosition[]>('/untradable-positions').then((res) => res.data),
+    api.get<UntradablePosition[]>('/untradable-positions').then((res) =>
+      // Servers predating the kind field flagged everything the old way;
+      // default a missing kind to 'dead' so their badges keep today's
+      // meaning until the serving backend is updated.
+      res.data.map((item) => ({ ...item, kind: item.kind ?? 'dead' })),
+    ),
   getAll: (status?: string, limit = 500, accountId?: number) =>
     api.get<Position[]>('/positions/', {
       params: { status, limit, ...(accountId != null ? { account_id: accountId } : {}) }

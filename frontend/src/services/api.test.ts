@@ -1810,13 +1810,25 @@ describe('transfersApi', () => {
 })
 
 describe('positionsApi untradable positions', () => {
-  test('fetches the Python-owned untradable-position endpoint', async () => {
-    const rows = [{ position_id: 7, product_id: 'GRT-BTC', reason: 'Coinbase no longer lists GRT-BTC.' }]
+  test('fetches the untradable-position endpoint and passes kinds through', async () => {
+    const rows = [
+      { position_id: 7, product_id: 'GRT-BTC', reason: 'Coinbase no longer lists GRT-BTC.', kind: 'dead' },
+      { position_id: 8, product_id: 'BTC-USDC', reason: 'Coinbase product status is offline.', kind: 'paused' },
+    ]
     vi.mocked(api.get).mockResolvedValue({ data: rows })
 
     const result = await positionsApi.getUntradablePositions()
 
     expect(api.get).toHaveBeenCalledWith('/untradable-positions')
     expect(result).toEqual(rows)
+  })
+
+  test('defaults a missing kind from an older server to dead', async () => {
+    const rows = [{ position_id: 7, product_id: 'GRT-BTC', reason: 'Coinbase no longer lists GRT-BTC.' }]
+    vi.mocked(api.get).mockResolvedValue({ data: rows })
+
+    const result = await positionsApi.getUntradablePositions()
+
+    expect(result).toEqual([{ ...rows[0], kind: 'dead' }])
   })
 })

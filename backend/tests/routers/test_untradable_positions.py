@@ -91,6 +91,40 @@ async def test_untradable_positions_flags_missing_disabled_and_non_online_produc
 
 
 @pytest.mark.asyncio
+async def test_untradable_positions_kind_distinguishes_dead_from_paused(db_session, monkeypatch):
+    owner = await _user(db_session, "untradable_kind@example.com")
+    account = await _account(db_session, owner, "Coinbase")
+    dead = await _position(db_session, owner, account, "GRT-BTC")
+    offline = await _position(db_session, owner, account, "IOTX-USD")
+    disabled = await _position(db_session, owner, account, "COMP-BTC")
+    online = await _position(db_session, owner, account, "BTC-USD")
+    await db_session.commit()
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.restricted_pairs.list_products",
+        AsyncMock(return_value=[
+            {"product_id": "IOTX-USD", "status": "offline"},
+            {"product_id": "COMP-BTC", "status": "online", "trading_disabled": True},
+            {"product_id": "BTC-USD", "status": "online"},
+        ]),
+    )
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.get_product",
+        AsyncMock(side_effect=RuntimeError("product proven retired")),
+    )
+    monkeypatch.setattr(
+        "app.position_routers.untradable_positions_router.public_market_data.is_product_dead",
+        lambda product_id: "not_found" if product_id == "GRT-BTC" else None,
+    )
+
+    result = _rows(await get_untradable_positions(db=db_session, current_user=owner))
+
+    assert result[dead.id]["kind"] == "dead"
+    assert result[offline.id]["kind"] == "paused"
+    assert result[disabled.id]["kind"] == "paused"
+    assert online.id not in result
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("catalog", [[], None])
 async def test_untradable_positions_empty_catalog_fails_open(db_session, monkeypatch, catalog):
     owner = await _user(db_session, f"untradable_empty_{catalog is None}@example.com")

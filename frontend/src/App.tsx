@@ -10,6 +10,7 @@ import { positionsApi } from './services/api'
 import { AccountSwitcher } from './components/account/AccountSwitcher'
 import { PendingInvitationsPopover } from './components/sharing/PendingInvitationsPopover'
 import { ShadowModeBanner } from './components/sharing/ShadowModeBanner'
+import { MaintenanceNotice } from './components/MaintenanceNotice'
 import { PaperTradingToggle } from './components/account/PaperTradingToggle'
 import { AddAccountModal } from './components/account/AddAccountModal'
 import { LoadingSpinner } from './components/shared/LoadingSpinner'
@@ -469,6 +470,9 @@ function AppContent() {
             </div>
           </div>
         )}
+
+        {/* Coinbase Maintenance Indicator (runner + once-per-episode modal) */}
+        <MaintenanceNotice />
 
         {/* Navigation */}
         <nav className="bg-slate-800 border-b border-slate-700 overflow-x-auto">

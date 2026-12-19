@@ -32,6 +32,10 @@ class UntradablePosition(BaseModel):
     position_id: int
     product_id: str
     reason: str
+    # "dead" only when Coinbase proved the product retired; a catalog-listed
+    # bad status or restricted flag is "paused" (the market may resume, e.g.
+    # after a maintenance window). Default keeps older payloads alarm-shaped.
+    kind: str = "dead"
 
 
 @router.get("/api/untradable-positions", response_model=List[UntradablePosition])
@@ -157,6 +161,7 @@ async def get_untradable_positions(
             reason = verified_dead.get(product_id.upper())
             if reason is None:
                 continue
+            kind = "dead"
         else:
             status = str(product.get("status") or "").strip()
             disabled_flags = [
@@ -169,5 +174,9 @@ async def get_untradable_positions(
                 reason = f"Coinbase product is restricted: {', '.join(disabled_flags)}."
             else:
                 continue
-        result.append({"position_id": position.id, "product_id": product_id, "reason": reason})
+            kind = "paused"
+        result.append({
+            "position_id": position.id, "product_id": product_id,
+            "reason": reason, "kind": kind,
+        })
     return result

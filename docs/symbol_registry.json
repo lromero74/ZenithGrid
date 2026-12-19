@@ -4110,6 +4110,7 @@
       "get_git_version",
       "get_git_version_cached",
       "get_latest_git_tag_cached",
+      "get_maintenance_window",
       "get_market_data",
       "get_market_stream_health",
       "get_market_stream_warmup",
@@ -5105,6 +5106,13 @@
       "_subsystem",
       "capture_stack",
       "health_snapshot"
+    ]
+  },
+  "backend/app/services/maintenance_window.py": {
+    "classes": {},
+    "functions": [
+      "catalog_shows_maintenance",
+      "maintenance_status"
     ]
   },
   "backend/app/services/manual_trade_service.py": {
