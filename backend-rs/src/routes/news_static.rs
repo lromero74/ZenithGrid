@@ -2,8 +2,10 @@
 //!
 //! Regenerate with: `backend/venv/bin/python scripts/gen_news_static.py >
 //! backend-rs/src/routes/news_static.rs` (repo root). Covers
-//! `app/news_data/news_sources.py` (NEWS_CATEGORIES, NEWS_SOURCES,
-//! VIDEO_SOURCES), `app/news_routers/news_tts_router.py` (TTS_VOICES and the
+//! `app/news_data/news_categories.py` (NEWS_CATEGORIES),
+//! `app/news_data/news_sources.py` (NEWS_SOURCES),
+//! `app/news_data/video_sources.py` (VIDEO_SOURCES),
+//! `app/news_routers/news_tts_router.py` (TTS_VOICES and the
 //! gender/child sets behind `build_tts_voice_catalog`), and
 //! `app/news_data/debt_ceiling_data.py` (DEBT_CEILING_HISTORY).
 

@@ -385,6 +385,44 @@ notice — delete or retitle it when v5.0.20 is promoted or superseded.
 docs commit dropped this section; the "immediately following PR"
 for the Rust mirror did not land — it is queue item 14 now.)
 
+## Update 2026-12-19 (CI note: Rust golden failures on the L2 PR are the M2 mirror gap)
+
+**CI note on this PR:** the Rust golden tests
+`build_market_context_matches_python` /
+`prepare_market_context_matches_python` fail — a pre-existing
+divergence from PR #111 (Python M2), whose
+`{timeframe}_indicators_valid` markers the Rust mirror does not
+yet emit. This PR is the first since #111 whose selector set
+runs the Rust leg (it regenerates news_static.rs). The L2 diff
+itself is news-data only; its backend selector set passed in
+full (4,516 tests). Unblocking needs the Rust stream to port
+the markers + sell-gate skip (QUEUE item 6 follow-up, next to
+the range_stats port).
+
+**Resolution (Dec 19, ship chain):** the port landed as PR #126
+(indicators_valid guard + protective-exit evaluation in the Rust
+signal engine; `golden_signal_sell` green on main). This PR was
+then rebased onto current main by the ship chain, preserving
+QUEUE items 13/14 and both update-hold HANDOFF sections
+alongside the L2 sections below (the pre-rebase branch had
+dropped them, the PR #117 clobber pattern); a base-to-head
+heading check confirmed no HANDOFF/QUEUE heading disappeared.
+
+## Update 2026-12-19 (code-quality wave 2: Python L2 — news_sources split; wave 2 complete)
+
+The 1,329-line `news_data/news_sources.py` is split by source
+family: `news_categories.py` (NEWS_CATEGORIES), `news_sources.py`
+(NEWS_SOURCES only, 902 lines), `video_sources.py`
+(VIDEO_SOURCES). Data verified identical (12 / 110 / 43, key
+order preserved); consumers import from the owning modules, no
+re-export shims; the file-size exemption for the old module is
+retired. The generated `backend-rs/src/routes/news_static.rs`
+was regenerated via `scripts/gen_news_static.py` — header
+comment only, data blob byte-identical. With this, every
+step-6/step-7 wave-2 finding is merged or explicitly deferred
+in QUEUE item 6 (rebalancer_gates M1 site, M4 function splits,
+Rust-owned R-7/R-9–R-12 + range_stats port, FE L3 watch list).
+
 ## Update 2026-12-19 (code-quality wave 2: FE L1 — USD display routes through formatUsd)
 
 Plain 2-decimal USD rendering now goes through the shared

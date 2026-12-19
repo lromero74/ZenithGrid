@@ -286,8 +286,11 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   across 10 files; compact-axis, sub-cent-tier, 0-decimal-target,
   and sign-prefix sites deliberately kept and documented on the
   PR); Python L2
-  (news_sources.py split) **IN FLIGHT** (PR #119, open as of the
-  Dec 19, 2026 records audit).
+  (news_sources.py split) **DONE** (per-family modules
+  news_categories / news_sources / video_sources, data identical,
+  file-size exemption retired, generated catalog header-only
+  diff). **Wave 2's findings are now all merged or explicitly
+  deferred above.**
 - **M2 follow-up (protective-exit regression) DONE in Python:**
   the M2 skip also blocked the price-based protective exits inside
   `should_sell` (pattern TSL, percentage trailing/fixed stops), so
@@ -301,7 +304,16 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   `backend-rs/src/engine/signal/sell_decision.rs` has no
   `indicators_valid` guard at all — Rust still evaluates fully on a
   faulted cycle; port the guard and the protective-only evaluation
-  together for parity.
+  together for parity. **Resolved (Dec 19, ship chain):** the port
+  landed as PR #126 (merged); `golden_signal_sell` is green on
+  main. The divergence was first surfaced by PR #119's CI
+  (2026-12-19): the Python M2 change (PR #111) emits
+  `{timeframe}_indicators_valid` markers the Rust mirror did not
+  emit, failing the Rust golden tests on any PR whose selector
+  set runs the Rust leg (PR #119 was the first — it touches the
+  generated news_static.rs); PR #119's own diff is news-data
+  only and its backend selector set passed in full (4,516
+  tests). With the port merged, PR #119 is unblocked.
 - **Deferred, deliberately:** Python M1's second site
   (`services/rebalance/rebalancer_gates.py`) - the rebalance
   package is owned by the deal-exchange build (item 12), whose
