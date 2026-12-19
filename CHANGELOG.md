@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Projected income and the account's annual return are no longer derived from the current account balance. They now come from the trading history itself (realized profit over the lookback, measured against the average balance over the same period), so adding money to the account can no longer make projected income go down, paying a bill can no longer make it go up, and the return figure can no longer explode to absurd percentages after an ordinary withdrawal.
 - A savings target below an expense that income cannot cover no longer loses its reservation: if the account balance covers the target, the money is still shown as reserved and the target as funded, with a note that it is gated by the uncovered expense above it.
 - An existing trade whose deployed amount exceeds its pair budget (for example after grace safety orders) no longer computes a negative available budget; the available amount now floors at zero.
+- Paper account holdings that Coinbase's bulk price list does not carry were valued at $0, understating the account total. Those holdings are now priced from the exchange's per-coin price feed instead, and the Portfolio page marks such prices "via exchange feed" so a figure built on a fallback price says so. Holdings the exchange feed cannot price either still show $0.
 
 ## [v5.0.20] - 2026-12-19
 

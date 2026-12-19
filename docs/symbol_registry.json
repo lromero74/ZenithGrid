@@ -848,6 +848,12 @@
     },
     "functions": []
   },
+  "backend/app/exchange_clients/bulk_pricing.py": {
+    "classes": {},
+    "functions": [
+      "bulk_price_total"
+    ]
+  },
   "backend/app/exchange_clients/bybit_adapter.py": {
     "classes": {
       "ByBitAdapter": [
@@ -1217,7 +1223,6 @@
     "classes": {
       "PaperTradingClient": [
         "__init__",
-        "_bulk_price_total",
         "_calculate_vwap_fill_price",
         "_is_known_unresolvable",
         "_lock_target",
