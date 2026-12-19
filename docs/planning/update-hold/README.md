@@ -24,6 +24,8 @@ Decision criteria, in Louis's words (Dec 19, 2026): "whatever makes
 sense, whatever would be industry standard. Whatever is best for our
 clients."
 
-Status: mechanism DECIDED and BUILT (see DECISIONS.md §5). The stable
-channel currently promotes app v5.0.19 / installer installer-v5.0.18;
-v5.0.20 is not promoted.
+Status: mechanism DECIDED; built for the Python backend, the
+installer, and zgctl (PR #114). The Rust mirror is still owed
+(QUEUE.md item 14; see the corrected entry in DECISIONS.md §5). The
+stable channel currently promotes app v5.0.19 / installer
+installer-v5.0.18; v5.0.20 is not promoted.
