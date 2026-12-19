@@ -1,5 +1,23 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (code-quality wave 2: Python M3 — reports-router tests un-masked)
+
+The two expense-coverage tests in
+`backend/tests/routers/test_reports_router.py` patched both units
+under test (`_get_user_trading_metrics` and
+`compute_expense_coverage`) and could only fail on envelope shape
+(finding M3). Now: the dict-envelope test stays as the one
+envelope test (stubbing is its subject), the second masked test
+is deleted, and `TestListExpenseItemsRealCoverageNumbers` runs
+the real waterfall + metrics + realized-profit run-rate against
+seeded data and asserts the numbers — an account-less goal's
+$1,200 rent fully uncovered (0%, full shortfall), and a scoped
+goal whose account realized $300/30d half-covering a $600 rent
+(50%, $300 shortfall, 36.5% F4 annual return), with a same-user
+paper account's $900 seeded so any cross-account leak moves every
+asserted number. (Wave 1's PR had already added the real
+balance-scoping class; this completes the numbers half of M3.)
+
 ## Update 2026-12-19 (code-quality wave 2: Python M1 — bidirectional budget authority)
 
 `indicator_based.py`'s bidirectional sizing derived the bot's

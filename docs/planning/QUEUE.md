@@ -232,7 +232,10 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   trading-behavior decision for the owners, not a quality fix);
   FE M5 + FE L2 (DCA multiplier dedup +
   calculateDCABudget zero guard); Python M3 (un-mask
-  reports-router tests); Python M2 (indicator failure fail-fast);
+  reports-router tests) **DONE** (one envelope test kept; the
+  second masked test deleted; real-number coverage tests added —
+  wave 1 had already added the real balance-scoping class);
+  Python M2 (indicator failure fail-fast);
   Python L1 (MT5 stale-equity marker); FE M6/M7/M8/L1; Python L2
   (news_sources.py split).
 - **Deferred, deliberately:** Python M1's second site
