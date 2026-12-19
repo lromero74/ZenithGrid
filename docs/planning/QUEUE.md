@@ -192,7 +192,10 @@ series ready, gap 0 — warmup is progressing on its own.
 Findings delivered Dec 19, 2026: **39 findings (4 critical, 9 high,
 15 medium, 11 low)** in `code-quality-review-2026-12-19/` (FINDINGS.md
 + three member memos). The maintainer approved the proposed 7-step
-fix order in FINDINGS.md on Dec 19. Step 4 (account-scope the
+fix order in FINDINGS.md on Dec 19. **Step 2 (Python C2 then
+C1 — fail-closed on the live buy path) is DONE** (see the top
+section of `docs/HANDOFF.md` for the change and gate evidence).
+Step 4 (account-scope the
 goal/coverage callers — Python H1 + H2, plus the server half of
 Frontend H1's bulk-delete scoping) is done in the Dec 19 batch
 recorded at the top of `docs/HANDOFF.md`: account-less goals no

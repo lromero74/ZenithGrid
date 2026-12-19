@@ -1131,6 +1131,58 @@ class TestCalculateAggregateQuoteValue:
         # 0 BTC + (10 * 0.05 ETH-BTC bulk) + (5 * 0.02 DELISTED-BTC fallback) = 0.6 BTC
         assert result == pytest.approx(0.6)
 
+    @pytest.mark.asyncio
+    async def test_positions_failure_result_is_not_cached(self):
+        """C1: a positions-query failure must not poison the cache with the
+        understated balance-only total as if it were the complete budget."""
+        mock_request = AsyncMock(return_value={
+            "accounts": [
+                {"currency": "USD", "available_balance": {"value": "5000"}},
+            ],
+            "cursor": "",
+        })
+        failing_engine = MagicMock(side_effect=Exception("positions DB down"))
+
+        with patch("app.database.get_sync_engine", failing_engine):
+            result = await calculate_market_budget(
+                mock_request, "USD", None,
+                bypass_cache=False, account_id=208,
+            )
+
+        assert result == pytest.approx(5000.0)  # degraded value may be returned
+        assert await api_cache.get("aggregate_quote_usd_208") is None
+
+    @pytest.mark.asyncio
+    async def test_call_after_positions_failure_retries_full_computation(self):
+        """C1: the next call after a positions failure recomputes (balance +
+        positions) instead of serving the degraded cached total."""
+        mock_request = AsyncMock(return_value={
+            "accounts": [
+                {"currency": "BTC", "available_balance": {"value": "1.0"}},
+            ],
+            "cursor": "",
+        })
+        mock_price = AsyncMock(return_value=0.05)
+        failing_engine = MagicMock(side_effect=Exception("positions DB down"))
+
+        with patch("app.database.get_sync_engine", failing_engine):
+            degraded = await calculate_market_budget(
+                mock_request, "BTC", mock_price,
+                bypass_cache=False, account_id=209,
+            )
+        assert degraded == pytest.approx(1.0)
+
+        with self._mock_engine([("ETH-BTC", 10.0, 0.04)]):
+            result = await calculate_market_budget(
+                mock_request, "BTC", mock_price,
+                bypass_cache=False, account_id=209,
+            )
+
+        # Full computation retried: 1.0 + 10 * 0.05 = 1.5, not the degraded 1.0
+        assert result == pytest.approx(1.5)
+        # And the COMPLETE result is now the cached one.
+        assert await api_cache.get("aggregate_quote_btc_209") == pytest.approx(1.5)
+
 
 class TestApiTestConnection:
     """Tests for test_connection() (moved from the retired market_data_api)."""
