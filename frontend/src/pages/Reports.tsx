@@ -1182,7 +1182,7 @@ export default function Reports() {
                       {isReportReady(report) && (
                         <button
                           onClick={() => handleViewReport(report.id)}
-                          className="p-1.5 text-slate-400 hover:text-blue-400"
+                          className="p-1.5 min-w-[40px] min-h-[40px] inline-flex items-center justify-center text-slate-400 hover:text-blue-400" aria-label="View report"
                         >
                           <Eye className="w-4 h-4" />
                         </button>
@@ -1190,7 +1190,7 @@ export default function Reports() {
                       {report.has_pdf && (
                         <button
                           onClick={() => handleDownloadPdf(report.id)}
-                          className="p-1.5 text-slate-400 hover:text-emerald-400"
+                          className="p-1.5 min-w-[40px] min-h-[40px] inline-flex items-center justify-center text-slate-400 hover:text-emerald-400" aria-label="Download PDF"
                         >
                           <Download className="w-4 h-4" />
                         </button>
@@ -1198,8 +1198,7 @@ export default function Reports() {
                       {canWriteReports && (
                         <button
                           onClick={() => handleDeleteReport(report.id)}
-                          className="p-1.5 text-slate-400 hover:text-red-400"
-                          title="Delete"
+                          className="p-1.5 min-w-[40px] min-h-[40px] inline-flex items-center justify-center text-slate-400 hover:text-red-400" title="Delete" aria-label="Delete report"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1216,7 +1215,7 @@ export default function Reports() {
                 <button
                   onClick={() => setHistoryPage(p => Math.max(0, p - 1))}
                   disabled={historyPage === 0}
-                  className="p-1.5 text-slate-400 hover:text-white disabled:opacity-30 transition-colors"
+                  className="p-1.5 min-w-[40px] min-h-[40px] inline-flex items-center justify-center text-slate-400 hover:text-white disabled:opacity-30 transition-colors" aria-label="Previous page"
                 >
                   <ChevronLeft className="w-5 h-5" />
                 </button>
@@ -1226,7 +1225,7 @@ export default function Reports() {
                 <button
                   onClick={() => setHistoryPage(p => Math.min(totalPages - 1, p + 1))}
                   disabled={historyPage >= totalPages - 1}
-                  className="p-1.5 text-slate-400 hover:text-white disabled:opacity-30 transition-colors"
+                  className="p-1.5 min-w-[40px] min-h-[40px] inline-flex items-center justify-center text-slate-400 hover:text-white disabled:opacity-30 transition-colors" aria-label="Next page"
                 >
                   <ChevronRight className="w-5 h-5" />
                 </button>

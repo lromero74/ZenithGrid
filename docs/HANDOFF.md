@@ -1,5 +1,15 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (code-quality wave 2: FE M7 + M8 — zero-ceiling guards, tap targets)
+
+`BotBudgetRebalancer` divided by `group.max_total_pct`
+unguarded; a zero-ceiling group now renders its total bar and
+live marker at 0 via a `pctOfMax` helper instead of
+Infinity/NaN (finding M7, with a component test). Phone-width
+icon actions in Reports (mobile cards + pagination), PropGuard
+refresh, and the USDebtCard history button now have ≥40px hit
+areas and `aria-label`s (finding M8).
+
 ## Update 2026-12-19 (code-quality wave 2: FE M6 — one expense-row display)
 
 `ExpenseItemsEditor`'s read-only row re-implemented the expense
