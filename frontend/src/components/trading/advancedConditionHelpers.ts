@@ -44,33 +44,6 @@ export const createEmptyExpression = (): ConditionExpression => ({
   groupLogic: 'and',
 })
 
-// Convert old flat format to new grouped format
-export const convertLegacyConditions = (
-  conditions: Condition[],
-  logic: 'and' | 'or'
-): ConditionExpression => {
-  if (conditions.length === 0) {
-    return createEmptyExpression()
-  }
-  return {
-    groups: [{
-      id: `grp_legacy_${Date.now()}`,
-      conditions: conditions.map(c => ({ ...c, negate: c.negate || false })),
-      logic,
-    }],
-    groupLogic: 'and',
-  }
-}
-
-// Flatten expression back to simple conditions (for backward compatibility)
-export const flattenExpression = (expression: ConditionExpression): { conditions: Condition[], logic: 'and' | 'or' } => {
-  const allConditions = expression.groups.flatMap(g => g.conditions)
-  return {
-    conditions: allConditions,
-    logic: expression.groups[0]?.logic || 'and',
-  }
-}
-
 // Strength presets for increasing/decreasing operators (min % change)
 export const STRENGTH_LEVELS: Record<string, { label: string; value: number }> = {
   any: { label: 'Any', value: 0 },
