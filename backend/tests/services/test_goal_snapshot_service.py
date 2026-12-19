@@ -174,7 +174,7 @@ class TestCaptureGoalSnapshots:
 
     @pytest.mark.asyncio
     async def test_balance_goal_creates_snapshot(self, db_session):
-        """Active balance goal should create a snapshot."""
+        """Active account-scoped balance goal should create a snapshot."""
         user = User(
             email="test_snap3@example.com",
             hashed_password="hashed",
@@ -183,8 +183,16 @@ class TestCaptureGoalSnapshots:
         db_session.add(user)
         await db_session.flush()
 
+        acct = Account(
+            user_id=user.id, name="Scoped Acct", type="cex",
+            exchange="coinbase", is_active=True, is_paper_trading=False,
+        )
+        db_session.add(acct)
+        await db_session.flush()
+
         goal = ReportGoal(
             user_id=user.id,
+            account_id=acct.id,
             name="Reach 100K",
             target_type="balance",
             target_currency="USD",
@@ -212,8 +220,16 @@ class TestCaptureGoalSnapshots:
         db_session.add(user)
         await db_session.flush()
 
+        acct = Account(
+            user_id=user.id, name="Zero Target Acct", type="cex",
+            exchange="coinbase", is_active=True, is_paper_trading=False,
+        )
+        db_session.add(acct)
+        await db_session.flush()
+
         goal = ReportGoal(
             user_id=user.id,
+            account_id=acct.id,
             name="Zero Target",
             target_type="balance",
             target_currency="USD",
@@ -1092,7 +1108,13 @@ class TestPaperAccountGoalSnapshots:
 
     @pytest.mark.asyncio
     async def test_paper_only_user_global_goal_includes_paper_values(self, db_session):
-        """User with only paper accounts and a global goal (no account_id) should see paper values."""
+        """UPDATED (H1): an account-less goal must NOT receive pooled values.
+
+        This test previously asserted the defect: a global (account-less)
+        goal was assigned the summed value of the user's paper account.
+        Per the product call, "unknown" beats a wrong blended number, so
+        no snapshot is written for an account-less balance goal at all.
+        """
         user = User(
             email="test_paper_global@example.com",
             hashed_password="hashed",
@@ -1140,16 +1162,15 @@ class TestPaperAccountGoalSnapshots:
         await db_session.flush()
 
         count = await capture_goal_snapshots(db_session, user.id)
-        assert count == 1
+        # No pooled assignment: the account-less goal gets no snapshot.
+        assert count == 0
 
         result = await db_session.execute(
             select(GoalProgressSnapshot).where(
                 GoalProgressSnapshot.goal_id == goal.id,
             )
         )
-        goal_snap = result.scalar_one()
-        # Should include paper account values for paper-only users
-        assert goal_snap.current_value == pytest.approx(2500.0, abs=1.0)
+        assert result.scalars().all() == []
 
     @pytest.mark.asyncio
     async def test_profit_goal_on_paper_account_uses_paper_profits(self, db_session):
@@ -1284,3 +1305,73 @@ class TestPaperAccountGoalSnapshots:
         # Should have multiple snapshots with non-zero values
         assert len(snapshots) >= 5
         assert all(s.current_value > 0 for s in snapshots)
+
+
+class TestAccountlessGoalNoPooling:
+    """H1 regression: account-less goals never receive blended cross-account
+    totals (real + paper pooled by user_id). "Unknown" (no snapshot) beats
+    a wrong blended number."""
+
+    async def _setup(self, db_session, target_type):
+        user = User(
+            email=f"test_no_pool_{target_type}@example.com",
+            hashed_password="hashed",
+            display_name="No Pool User",
+        )
+        db_session.add(user)
+        await db_session.flush()
+        accts = []
+        for name, val, profit in (("Live", 1000.0, 50.0), ("Paper", 9000.0, 9000.0)):
+            acct = Account(
+                user_id=user.id, name=name, type="cex", exchange="coinbase",
+                is_active=True, is_paper_trading=(name == "Paper"),
+            )
+            db_session.add(acct)
+            await db_session.flush()
+            accts.append(acct)
+            snap_date = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+            db_session.add(AccountValueSnapshot(
+                account_id=acct.id, user_id=user.id, snapshot_date=snap_date,
+                total_value_usd=val, total_value_btc=0.01,
+            ))
+            db_session.add(Position(
+                user_id=user.id, account_id=acct.id, product_id="BTC-USD",
+                status="closed", profit_usd=profit,
+                closed_at=utcnow() - timedelta(days=2),
+            ))
+        goal = ReportGoal(
+            user_id=user.id, account_id=None, name=f"Global {target_type}",
+            target_type=target_type, target_currency="USD", target_value=10000.0,
+            time_horizon_months=12,
+            start_date=utcnow() - timedelta(days=30),
+            target_date=utcnow() + timedelta(days=335),
+        )
+        db_session.add(goal)
+        await db_session.flush()
+        return user, goal
+
+    @pytest.mark.asyncio
+    async def test_accountless_balance_goal_gets_no_snapshot(self, db_session):
+        user, goal = await self._setup(db_session, "balance")
+        count = await capture_goal_snapshots(db_session, user.id)
+        assert count == 0
+        rows = await db_session.execute(
+            select(GoalProgressSnapshot).where(GoalProgressSnapshot.goal_id == goal.id)
+        )
+        assert rows.scalars().all() == []
+
+    @pytest.mark.asyncio
+    async def test_accountless_profit_goal_gets_no_snapshot(self, db_session):
+        user, goal = await self._setup(db_session, "profit")
+        count = await capture_goal_snapshots(db_session, user.id)
+        assert count == 0
+        rows = await db_session.execute(
+            select(GoalProgressSnapshot).where(GoalProgressSnapshot.goal_id == goal.id)
+        )
+        assert rows.scalars().all() == []
+
+    @pytest.mark.asyncio
+    async def test_accountless_backfill_creates_no_snapshots(self, db_session):
+        user, goal = await self._setup(db_session, "balance")
+        count = await backfill_goal_snapshots(db_session, goal)
+        assert count == 0

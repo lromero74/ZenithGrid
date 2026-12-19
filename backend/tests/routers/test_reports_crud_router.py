@@ -1795,3 +1795,43 @@ class TestDeleteLinkedSiblings:
         assert result["deleted_linked_ids"] == [sched_b.id]
         assert await db_session.get(ReportSchedule, sched_a.id) is None
         assert await db_session.get(ReportSchedule, sched_b.id) is None
+
+
+class TestBulkDeleteAccountScoping:
+    """Server half of Frontend H1: when the bulk-delete request carries an
+    account_id, reports belonging to a different account (or user) must
+    not be deletable through it."""
+
+    @pytest.mark.asyncio
+    async def test_bulk_delete_with_account_id_skips_other_account(self, db_session):
+        user = await _make_user(db_session, "bdacct1@example.com")
+        acct_a = await _make_account(db_session, user.id, "Acct A")
+        acct_b = await _make_account(db_session, user.id, "Acct B")
+        mine_a = await _make_report(db_session, user.id, account_id=acct_a.id)
+        mine_b = await _make_report(db_session, user.id, account_id=acct_b.id)
+
+        body = BulkDeleteRequest(report_ids=[mine_a.id, mine_b.id])
+        result = await bulk_delete_reports(
+            body=body, db=db_session, current_user=user, account_id=acct_a.id,
+        )
+        assert result["deleted"] == 1
+
+        from sqlalchemy import select as sa_select
+        exists = await db_session.execute(
+            sa_select(Report).where(Report.id == mine_b.id)
+        )
+        assert exists.scalar_one_or_none() is not None
+
+    @pytest.mark.asyncio
+    async def test_bulk_delete_with_account_id_skips_other_user(self, db_session):
+        u1 = await _make_user(db_session, "bdacct2@example.com")
+        u2 = await _make_user(db_session, "bdacct3@example.com")
+        acct = await _make_account(db_session, u1.id, "Acct")
+        theirs = await _make_report(db_session, u2.id, account_id=acct.id)
+
+        body = BulkDeleteRequest(report_ids=[theirs.id])
+        with pytest.raises(HTTPException) as exc:
+            await bulk_delete_reports(
+                body=body, db=db_session, current_user=u1, account_id=acct.id,
+            )
+        assert exc.value.status_code == 404

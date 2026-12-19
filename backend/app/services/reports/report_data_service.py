@@ -89,7 +89,14 @@ async def get_user_trading_metrics(
     AccountValueSnapshot for the current balance. The return is derived
     from the profit history relative to the average snapshot balance over
     the lookback (F4), never from the latest point balance.
+
+    H2: with no account_id there is no scoped balance to report — returns
+    (0.0, None) instead of a blended cross-account sum. "Unknown" beats
+    a wrong blended number.
     """
+    if account_id is None:
+        return 0.0, None
+
     from datetime import timedelta
 
     now = utcnow()
@@ -146,28 +153,36 @@ async def get_user_trading_metrics(
 
 
 async def get_annual_return_pct(
-    db: AsyncSession, user_id: int, is_btc: bool = False
+    db: AsyncSession, user_id: int, is_btc: bool = False, account_id: int = None
 ) -> float:
     """
-    Estimate the user's annualized account return from profit history (F4).
+    Estimate the annualized return for ONE account from profit history (F4).
 
     Uses realized profit from the last 30 days of closed positions relative
     to the average snapshot balance over the same lookback
     (annual_return_from_history) — never a point balance denominator.
 
+    H2: account_id scopes both queries. With no account_id there is no
+    scoped return to compute, so returns 0.0 rather than a blended
+    cross-account figure.
+
     Returns 0.0 if insufficient data.
     """
+    if account_id is None:
+        return 0.0
+
     from datetime import timedelta
 
     now = utcnow()
     lookback_days = 30
     cutoff = now - timedelta(days=lookback_days)
 
-    # 30-day closed positions profit
+    # 30-day closed positions profit (this account only)
     profit_col = Position.profit_usd if not is_btc else Position.profit_quote
     r_profit = await db.execute(
         select(func.sum(profit_col)).where(
             Position.user_id == user_id,
+            Position.account_id == account_id,
             Position.status == "closed",
             Position.closed_at >= cutoff,
         )
@@ -183,6 +198,7 @@ async def get_annual_return_pct(
     r_value = await db.execute(
         select(func.avg(value_col)).where(
             AccountValueSnapshot.user_id == user_id,
+            AccountValueSnapshot.account_id == account_id,
             AccountValueSnapshot.snapshot_date >= cutoff,
         )
     )

@@ -104,15 +104,24 @@ async def bulk_delete_reports(
     body: BulkDeleteRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_permission(Perm.REPORTS_DELETE)),
+    # Plain default (not Query) so direct callers/tests get None; FastAPI
+    # still exposes it as an optional query parameter.
+    account_id: Optional[int] = None,
 ) -> dict:
-    """Delete multiple reports at once."""
+    """Delete multiple reports at once.
+
+    Always scoped to the requesting user; when the request carries an
+    account_id, also scoped to that account — IDs belonging to another
+    user or account are never deletable through this endpoint.
+    """
+    filters = [
+        Report.id.in_(body.report_ids),
+        Report.user_id == current_user.id,
+    ]
+    if account_id is not None:
+        filters.append(Report.account_id == account_id)
     # Use bulk DELETE instead of individual db.delete() per report
-    del_result = await db.execute(
-        delete(Report).where(
-            Report.id.in_(body.report_ids),
-            Report.user_id == current_user.id,
-        )
-    )
+    del_result = await db.execute(delete(Report).where(*filters))
     deleted_count = del_result.rowcount
     if deleted_count == 0:
         raise HTTPException(status_code=404, detail="No matching reports found")

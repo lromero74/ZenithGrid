@@ -135,10 +135,12 @@ async def _get_user_trading_metrics(
     return await get_user_trading_metrics(db, user_id, is_btc=is_btc, account_id=account_id)
 
 
-async def _get_user_annual_return_pct(db: AsyncSession, user_id: int, is_btc: bool = False) -> float:
+async def _get_user_annual_return_pct(
+    db: AsyncSession, user_id: int, is_btc: bool = False, account_id: int = None
+) -> float:
     """Delegate to report_data_service.get_annual_return_pct."""
     from app.services.reports.report_data_service import get_annual_return_pct
-    return await get_annual_return_pct(db, user_id, is_btc=is_btc)
+    return await get_annual_return_pct(db, user_id, is_btc=is_btc, account_id=account_id)
 
 
 def _expense_item_to_dict(
@@ -346,10 +348,16 @@ async def list_expense_items(
     # income proportional to the balance vintage (S7 Grid B inversion).
     from app.services.reports.report_data_service import get_realized_profit_run_rate
     period_days_map = {"weekly": 7, "monthly": 30, "quarterly": 91, "yearly": 365}
-    projected_monthly = await get_realized_profit_run_rate(
-        db, goal.user_id, is_btc=is_btc, account_id=goal.account_id or None,
-        period_days=period_days_map.get(goal.expense_period or "monthly", 30),
-    )
+    # H2: an account-less goal gets NO blended figures into the waterfall —
+    # balance stays None (from _get_user_trading_metrics) and projected
+    # income stays 0.0 rather than a cross-account profit run-rate.
+    if goal.account_id:
+        projected_monthly = await get_realized_profit_run_rate(
+            db, goal.user_id, is_btc=is_btc, account_id=goal.account_id,
+            period_days=period_days_map.get(goal.expense_period or "monthly", 30),
+        )
+    else:
+        projected_monthly = 0.0
 
     # Run unified waterfall to get dynamic reservation fields per item
     coverage = compute_expense_coverage(
