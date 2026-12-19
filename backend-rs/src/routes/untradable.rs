@@ -503,12 +503,12 @@ async fn get_untradable_positions(
         match listed.get(&pid.to_uppercase()) {
             None => {
                 if let Some(reason) = verified_dead.get(&pid.to_uppercase()) {
-                    result.push(flag_entry(id, pid, reason, "dead"));
+                    result.push(flag_entry(*id, pid, reason, "dead"));
                 }
             }
             Some(product) => {
                 if let Some(reason) = reason_for_listed(product) {
-                    result.push(flag_entry(id, pid, &reason, "paused"));
+                    result.push(flag_entry(*id, pid, &reason, "paused"));
                 }
             }
         }
