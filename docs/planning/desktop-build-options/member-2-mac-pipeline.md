@@ -9,9 +9,10 @@ with the existing GitHub API credential).
 
 **Sources read:** `.github/workflows/build-installers.yml` (canonical clone),
 `deployment/build-binary.sh`, `deployment/build-installer-binary.sh`,
-`deployment/README-binary-build.md`, the Lapis deploy `RUNBOOK.md`, DR
-committee member-1 memo (build/CI lens), `ghapi.py`, and the Dec 18 manual
-publish scripts/logs under `scratch/installer-release/`. Live checks: paired
+`deployment/README-binary-build.md`, the local deploy runbook, DR
+committee member-1 memo (build/CI lens), the build VM's GitHub API
+helper, and the Dec 18 manual publish scripts/logs (local working
+papers). Live checks: paired
 -device list (Dec 19 ~00:15 PST) and this VM's toolchain/disk state.
 
 ---
@@ -198,10 +199,10 @@ tag installer-vX.Y.Z pushed
         └── Linux leg    (this VM)                            → linux-x64 artifacts
         │        (all three in parallel, each self-verifying)
         ▼
-staging point: local staging dir on the build VM (installer-release staging area)/
-               <tag>/dist-artifacts/   (per-leg temp names, renamed on completion)
+staging point: local staging dir on the build VM —
+               installer-release/<tag>/dist-artifacts/   (per-leg temp names, renamed on completion)
         ▼
-publisher (this VM, ghapi surrogate credential):
+publisher (build VM, GitHub API credential):
   1. completeness gate — app zip present for all three OSes,
      installer present for all three, size floors as in the workflow
      (refuse partial sets, exactly as the workflow's release job does)
@@ -216,17 +217,19 @@ report: release URL + per-leg timings + any leg still outstanding
 
 ### Why the publisher lives on this VM
 
-- The publish credential (`custom.legacy-github-evolution`, via
-  `ghapi.py`'s vault surrogate) already lives here and nowhere else. Build
-  machines — including Louis's personal Mac — need **no** publish
-  credential at all. The Dec 18 manual publish proved the API path
-  end-to-end (release created, 7 assets uploaded and list-verified) after
-  the workflow's own publish job failed; this design turns that one-off
-  rescue into the standing path.
-- One concrete fix the pipeline version needs: `ghapi.py` currently calls
-  `add_surrogate_to_request` with `allowed_hosts=["api.github.com"]`;
-  asset upload needs `uploads.github.com` in the allowlist (the Dec 18
-  `publish.py` already demonstrates the two-host pattern).
+- The publish credential (a GitHub API credential with Contents
+  read/write on this repo, held in the build VM's credential store)
+  already lives here and nowhere else. Build machines — including
+  Louis's personal Mac — need **no** publish credential at all. The
+  Dec 18 manual publish proved the API path end-to-end (release
+  created, 7 assets uploaded and list-verified) after the workflow's
+  own publish job failed; this design turns that one-off rescue into
+  the standing path.
+- One concrete fix the pipeline version needs: the build VM's API
+  helper currently allows only `api.github.com`; asset upload needs
+  `uploads.github.com` in its allowlist (the Dec 18 manual publish
+  script already demonstrates the two-host pattern). Any equivalent
+  REST client with a repo credential satisfies the same design.
 - The publisher is idempotent: if the release already exists with the
   full asset set, it reports and does nothing (the Dec 18 script's
   reuse-if-exists behavior, kept).

@@ -3,11 +3,11 @@
 **This file is the canonical queue.** It lives in the repo so any agent
 with only GitHub access can pick the work up cold (the disaster-recovery
 requirement: a fresh host + GitHub access alone must suffice to
-continue). The build VM's local deploy-workspace QUEUE.md defers to
-this file. Design of record for the trade-hold build: `trade-hold/` in
-this directory (committee DECISIONS.md, decisions 1–34, FINAL — note it
-is a different document from the older architectural log at
-`docs/DECISIONS.md`).
+continue). Any local working copies (including the build VM's old
+deploy-workspace queue) defer to this file. Design of record for the
+trade-hold build: `trade-hold/` in this directory (committee
+DECISIONS.md, decisions 1–34, FINAL — note it is a different document
+from the older architectural log at `docs/DECISIONS.md`).
 
 Standing gates at every step: fetch first; feature branches only,
 never main; ponytail (smallest complete change); TDD with failing
@@ -15,6 +15,18 @@ tests first (trade-hold decision 17: non-masking tests, no live
 external calls in tests); zero failures AND zero warnings on the
 final SHA (`python3 scripts/select_tests.py --run`); Python/Rust
 parity for anything both stacks serve; no real trading ever.
+
+**Continuity contract (standing rule, Dec 19, 2026): `docs/HANDOFF.md`
+is updated on EVERY push.** Whoever pushes work to this repo updates
+HANDOFF.md in the same PR (or a same-batch docs PR). A push without a
+HANDOFF update leaves the next agent a stale map, and the next agent
+may have nothing but this repo to start from. For the same reason,
+everything in HANDOFF.md and this queue is written **self-contained
+for a reader with only GitHub access**: no load-bearing references to
+any local workspace, scratch directory, or staged artifact. Where
+in-flight work touches something that exists only on one machine,
+that thing is disposable, and the from-repo path (tag + repo tooling
++ repo runbook) is stated instead.
 
 ## 1. Trade-hold build train (Phases 0–7) — the main line
 
@@ -34,7 +46,11 @@ Design: `trade-hold/FINAL-SYNTHESIS.md` + `FINAL-SYNTHESIS-ADDENDUM.md`
   tag → `update.py --migrate-only --no-backup` → verify schema →
   frontend activate → Rust activate → `zgctl restart web trader
   --yes` → verify → seed `~/.zenithgrid/zgctl-deploy.json`). Never
-  merge #92 casually and never improvise the sequence unsupervised.
+  run plain `update.py --yes` on production (it git-pulls main);
+  the migrate-only form, with PostgreSQL alone running and every
+  writer stopped, after a verified backup, is the only sanctioned
+  path. Never merge #92 casually and never improvise the sequence
+  unsupervised.
 - **Rust parity for reports.rs is a hard predecessor**: Phase 1's
   Python coverage semantics must be ported to the Rust route before
   the train ships (the Dec 19 code-quality review's top finding —
@@ -53,37 +69,55 @@ Design: `trade-hold/FINAL-SYNTHESIS.md` + `FINAL-SYNTHESIS-ADDENDUM.md`
   15/25/26), Phase 7 (decision-18 completions: realized-gains
   ledger, trend verdict, scheduled-withdrawal netting).
 
-## 2. rust-0.9.92 activation — built and staged, gate unsatisfied
+## 2. rust-0.9.92 activation — tagged and built, gate unsatisfied
 
 PR #94 merged (merge `731a898b8`); release v5.0.20 (commit
 `4112cc1f3`); **frontend v5.0.20 is LIVE** (local build, restart-free
 activation, verified via /build-info.json). The Rust release
-**rust-0.9.92 is built and staged but NOT activated.**
+**rust-0.9.92 is tagged on the release commit and built, but NOT
+activated.** A staged file set (binaries + generated
+`rust-routes.conf` + service files + activate/bench scripts) exists
+on the build VM; it is **disposable** — the tag is the artifact of
+record, and the set rebuilds from the repo at any time via the
+recipe below.
 
 *Why held:* ship-rust gate 4 requires the FULL parity suite green on
 the release SHA — fail-closed, no exceptions. Route (a), a full-mode
 CI dispatch, is blocked by a known xdist defect in
 `parity/test_admin.py`; affected-mode parity runs explicitly do not
 satisfy the gate. A serial local run (route (b)) was interrupted at
-~90% by a build-VM restart that also wiped the local parity
+~90% by a build-VM restart that also wiped that machine's parity
 environment (PostgreSQL 16, Redis, the parity user); reinstall was
-then blocked by a wedged system package process.
+then blocked by a wedged system package process. That machine state
+is history, not a dependency: the recipe below recreates everything
+it needs from the repo.
 
-*Finishing recipe (route (b)):* restore the parity environment
-(install postgresql-16 + redis-server, recreate the parity user,
-workspace Rust toolchain env, deploy-workspace checkout at the
-rust-0.9.92 tag with `backend/venv` pointing at the shared backend
-venv); FIRST run `parity/test_untradable_positions.py` alone to
-surface the `pair`-fixture error the interrupted run never printed
-(diagnose before running long — if it implicates the release code,
-stop and report; the expectation is a local-environment cause);
-then the full parity suite serially on the release SHA. On green:
-rsync the staged release set (build VM deploy workspace,
-`stage-rust-0.9.92/`: binaries + generated `rust-routes.conf` +
-service files + activate/bench scripts) to the production host at
-`~/ZenithGrid-rs/releases/rust-0.9.92/`, run
-`activate-rust-release.sh rust-0.9.92` (restarts only the Rust web
-service), verify live, then run the bench step (item 5).
+*Finishing recipe (from the repo alone):*
+1. Canonical path: from a clean checkout at tag `rust-0.9.92`, run
+   the repo's own ship tooling — `bash deployment/rust/ship-rust.sh
+   rust-0.9.92`. It runs the full parity suite as gate 4 before it
+   builds, uploads, activates, and benches (see docs/DEPLOYMENT.md;
+   the known traps are recorded in docs/HANDOFF.md's
+   release-procedure notes). Parity environment, recreatable on any
+   suitable host from the repo docs: PostgreSQL 16 + Redis binaries
+   on PATH, a free `PARITY_PG_PORT` / `PARITY_PG_DIR`,
+   `backend/venv` symlinked to a working backend venv, clean tree.
+2. If you finish the parity proof by hand before shipping: run
+   `parity/test_untradable_positions.py` alone FIRST, to surface the
+   `pair`-fixture error the interrupted run never printed. Diagnose
+   before running long; if it implicates the release code, stop and
+   report. The expectation is a local-environment cause — CI's
+   affected-mode parity for this route passed, and the Rust diff is
+   one field on one route.
+3. On a fully green full-suite run: activate (ship-rust does this
+   itself; by hand, place the built release set at
+   `~/ZenithGrid-rs/releases/rust-0.9.92/` on the production host
+   and run its `activate-rust-release.sh rust-0.9.92` — restarts
+   only the Rust web service), verify live (both /api/health roles,
+   /build-info.json, and the untradable-positions route returning
+   `kind`), then run the bench step (item 5). If the build VM is
+   the machine at hand, its staged set can be rsynced instead of
+   rebuilding — a shortcut, not a dependency.
 
 Until activation, PR #94's badge fix is **not visible live**: the
 untradable-positions route is Rust-served, and the frontend defaults
@@ -121,8 +155,9 @@ the Dec 19 Coinbase maintenance window ended (~10:35 PST); the
 re-based). The trader was never restarted to get there. Bench
 records for rust-0.9.91 and rust-0.9.92 are both still owed —
 0.9.92's runs as the last step of item 2. Regenerate
-`docs/rust_perf/*.json` + `docs/RUST_PERF.md` per the PR #70 pattern
-and push via a bench branch.
+`docs/rust_perf/*.json` + `docs/RUST_PERF.md` with the bench step in
+the repo's ship-rust tooling (the PR #70 pattern) and merge the
+result from the `origin/bench/<tag>` branch the tooling pushes.
 
 ## 6. Code-quality review — fix order awaiting approval
 
@@ -165,9 +200,13 @@ yet built. Blockers: the Windows VM provisioning session is a
 keyboard item (item 9) — toolchain install, Defender exclusion,
 control channel, build-ready snapshot — and the CPU-cap decision
 for building on the shared production host is the maintainer's
-call. The publisher also needs the local GitHub helper to allow
-`uploads.github.com`. The installer workflow's own publish fix is
-already merged (PR #88).
+call. The publisher uploads release assets through the GitHub REST
+API (`uploads.github.com`); any credential with Contents read/write
+on this repo works. (On the current build VM the API is reached
+through a vault-surrogate helper that still needs
+`uploads.github.com` added to its allowed hosts — a local-tooling
+detail, not a design dependency.) The installer workflow's own
+publish fix is already merged (PR #88).
 
 ## 9. Keyboard items — maintainer at a keyboard, raised when stopped
 

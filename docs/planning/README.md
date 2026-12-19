@@ -31,14 +31,18 @@ queue now defers to the copy here.
 
 These are curated copies of working committee documents, published
 because the repo is public (AGPL) and the design substance is meant
-to be open. Redactions were minimal and are of three kinds only:
-local filesystem paths in provenance lines were normalized (e.g.
-"canonical clone" for the local clone path, bare filenames for the
-simulation harness); one local VirtualBox VM uuid was omitted as a
-local identifier; and references to raw probe payloads were
-summarized — the payloads themselves, the overnight run reports,
-and all scratch material are working papers and were deliberately
-NOT brought into the repo. No credential values were present in the
-source material (verified by scan before copying); public DNS
-records (DMARC/CAA) and host config file *paths* already documented
-in `docs/DEPLOYMENT.md` were left as written.
+to be open. Redactions were minimal: local filesystem paths in
+provenance lines were normalized (e.g. "canonical clone" for the
+local clone path, bare filenames for the simulation harness); one
+local VirtualBox VM uuid was omitted as a local identifier;
+references to raw probe payloads were summarized — the payloads
+themselves, the overnight run reports, and all scratch material are
+working papers and were deliberately NOT brought into the repo; and
+internal agent-tooling names (a local GitHub API helper and its
+credential-store record name) were generalized to their function,
+with the substantive requirement (a repo credential able to call
+`uploads.github.com`) inlined where the design depends on it. No
+credential values were present in the source material (verified by
+scan before copying); public DNS records (DMARC/CAA) and host
+config file *paths* already documented in `docs/DEPLOYMENT.md` were
+left as written.
