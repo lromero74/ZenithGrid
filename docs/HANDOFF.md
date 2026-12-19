@@ -1,5 +1,29 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (deal-exchange rebalancing: Louis ruled on all five questions — design FINAL, build awaits his start signal)
+
+Louis ruled on the deal-exchange rebalancing committee's five open
+questions (voice call, Dec 19). The rulings of record are
+`docs/planning/deal-exchange-rebalancing/DECISIONS.md`; the
+synthesis (`SYNTHESIS.md`, same folder) carries a rulings addendum
+at its top and is otherwise unedited. Outcome: Q1 best-fit lender
+selection (committee recommendation accepted); Q2 1:1 deal counts,
+shares fall out (accepted); Q3 legacy `budget_percentage`
+pollution — Louis OVERRULED the audit-and-preserve recommendation
+and directed a forced compliance reset when the design lands (open
+deals keep their frozen settings and fall off naturally; his basis:
+the accounts hold only paper trading, no live trades) — the
+reset's implementation details are flagged for a later revisit
+with him, direction confirmed; Q4 demand evidence — Louis
+OVERRULED the committee: no evidence gate, demand is assumed the
+moment a bot reaches its cap and the borrow fires then if a lender
+is available; Q5 lend strength (Light/Medium/Heavy) RETIRED with
+the percent engine (accepted in full). Design is FINAL except the
+Q3 details. **No build is commissioned** — it starts on Louis's
+explicit start signal; committee step 0 (stop the adaptive pass's
+writes into `Bot.budget_percentage`) is part of the build scope.
+Queue item 12 carries the current state.
+
 ## Update 2026-12-19 (rust-0.9.92 built but NOT activated: gate 4 parity run completed, 4 failures, 2 real)
 
 State: production is v5.0.20 frontend + Python web still reporting v5.0.19 + Rust rust-0.9.91 (`current` on the prod host unchanged). PR #94's Rust release rust-0.9.92 (commit 4112cc1f3, same commit as v5.0.20) is built and staged off-host but was NOT uploaded or activated, because ship-rust gate 4 (full parity suite green on the release SHA) is not satisfied.

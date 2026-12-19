@@ -14,6 +14,32 @@ edited.
 
 ---
 
+## Rulings (Dec 19, 2026) — read first
+
+Louis ruled on all five open questions the same day; the rulings of
+record are in `DECISIONS.md` in this folder. Two went AGAINST this
+synthesis's recommendations, and this text is deliberately NOT
+edited to hide that:
+
+- **Q4 (demand evidence): decided against the recommendation.** No
+  live-demand gate: demand is assumed the moment a bot reaches its
+  cap, and the borrow fires then if a lender is available. The
+  "with live demand" condition in §1 item 2 is superseded on this
+  point — do not re-litigate it.
+- **Q3 (legacy `budget_percentage` pollution): decided against the
+  audit-and-preserve recommendation.** Louis directed a forced
+  compliance reset when the design lands (open deals keep their
+  frozen settings and fall off naturally); the reset's
+  implementation details are flagged for a later revisit with him.
+
+Q1 (best-fit lender selection), Q2 (1:1 counts, shares fall out),
+and Q5 (retire lend strength) accepted the committee's
+recommendations. Status: design FINAL except Q3's implementation
+details; no build is commissioned until Louis gives the start
+signal.
+
+---
+
 ## 1. The recommendation in brief
 
 Replace percent-target rebalancing with a **deal-slot exchange**:
