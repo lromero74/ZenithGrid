@@ -1,5 +1,27 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (code-quality wave 2: R-6 catalog guard + drift fix)
+
+`bot_strategy_data.json` and `template_strategy_defaults.json`
+(Rust routes) were hand-maintained copies of the Python strategy
+registry (finding R-6). They are now generated:
+`scripts/gen_bot_strategy_data.py` builds both from the sources of
+truth (each registered strategy constructed with `{}`, so
+`validate_config` setdefaults are the defaults;
+`StrategyDefinition.parameters` reduced to the six served fields;
+`RISK_PRESETS` verbatim), and
+`backend/tests/test_gen_bot_strategy_data.py` fails when either
+file goes stale (the PR #93 news-catalog pattern). Regeneration
+found real drift: `parameters.indicator_based` was missing the
+three thin-book exit parameters Python declares
+(`thin_book_exit_mode`, `thin_book_ladder_steps`,
+`thin_book_ladder_step_pct`), so the Rust-served strategy form
+lacked them; the regenerated file adds exactly those. Defaults,
+presets, and the template file were already byte-identical.
+Regenerate after any strategy default/parameter/preset change:
+`backend/venv/bin/python scripts/gen_bot_strategy_data.py`
+(`--check` verifies freshness).
+
 ## Update 2026-12-19 (code-quality wave 2: step 6 + step 7 in flight; this PR = step 7, Frontend L4)
 
 Louis approved the FINDINGS.md fix order (blanket go, Dec 19).
