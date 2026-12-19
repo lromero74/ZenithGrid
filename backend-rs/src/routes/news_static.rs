@@ -1,6 +1,6 @@
 //! Static news data, generated from the Python sources — DO NOT EDIT.
 //!
-//! Regenerate with: `backend/venv/bin/python /tmp/gen_news_static.py >
+//! Regenerate with: `backend/venv/bin/python scripts/gen_news_static.py >
 //! backend-rs/src/routes/news_static.rs` (repo root). Covers
 //! `app/news_data/news_sources.py` (NEWS_CATEGORIES, NEWS_SOURCES,
 //! VIDEO_SOURCES), `app/news_routers/news_tts_router.py` (TTS_VOICES and the
