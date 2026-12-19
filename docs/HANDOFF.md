@@ -1,5 +1,29 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (rust-0.9.92 built but NOT activated: gate 4 parity run completed, 4 failures, 2 real)
+
+State: production is v5.0.20 frontend + Python web still reporting v5.0.19 + Rust rust-0.9.91 (`current` on the prod host unchanged). PR #94's Rust release rust-0.9.92 (commit 4112cc1f3, same commit as v5.0.20) is built and staged off-host but was NOT uploaded or activated, because ship-rust gate 4 (full parity suite green on the release SHA) is not satisfied.
+
+Parity outcome (route (b): serial run, `cd parity && ../backend/venv/bin/python3 -m pytest -q`, non-root test user, PG16 parity cluster): 4 failed, 3164 passed in 42:06. Classification:
+
+- `parity/test_reports.py::test_list_expenses` — REAL, deterministic (fails identically in isolation). The Rust coverage waterfall in `backend-rs/src/routes/reports.rs` still uses the pre-F1–F7 math: it zero-clamps `income_after_tax`/`shortfall`/`income_earmarked` where the Python waterfall (Phase 1, PR #91) now flows negative values through (this scenario: Python −35.7 / 2135.7 / −9.34 vs Rust 0.0 / 2100.0 / 0.0). The Rust reports port must be brought to the F1–F7 semantics before any Rust release from this line can pass gate 4.
+- `parity/test_ledger.py` (2 tests) — REAL, small: committed `parity/route_ledger.json` is stale by one route, `GET /api/system/maintenance-window` (added by PR #94 without regenerating the ledger). Generated 416 routes vs committed 415; the route is Python-only (`rust: false`), so no Rust routing or nginx-map impact. Fix: `pytest parity --write-ledger`, commit the result.
+- `parity/test_cycle_intents.py::test_rust_bin_rebuilds_on_source_change` — ENVIRONMENTAL: `os.utime` PermissionError when the checkout is owned by a different uid than the test user. Run parity from a checkout owned by the test user.
+
+Fixture diagnosis (the error that masked this run's first attempt): the `pair` fixture chain dies in the `database` fixture when the parity Postgres cluster cannot start. Observed cause: `/tmp` (512M tmpfs) full — `pg_ctl` FATAL "could not write lock file /tmp/.s.PGSQL.55432.lock: No space left on device", the space held by a leftover apt state directory from an interrupted system `apt-get update`. Freeing `/tmp` made `parity/test_untradable_positions.py` pass 4/4; the error was never a code regression.
+
+Second blocker, found while preparing activation: `deployment/rust/activate-rust-release.sh` refuses unless the Rust `/api/health` version equals the Python web version. Python web reports v5.0.19; the rust-0.9.92 binary reports v5.0.20. Deploy the Python side of v5.0.20 first (the normal zgctl step for the tag), then activate Rust.
+
+Bench: `docs/rust_perf/rust-0.9.91.json` is now recorded (135 routes, measured on the prod host while rust-0.9.91 was the live release) and `docs/RUST_PERF.md` regenerated. No rust-0.9.92 bench exists: the bench measures the live release, and 0.9.92 is not live.
+
+Warmup (stream health, no trader restart happened): 1765/1802 series ready (gap 0) before, 1787/1806 ready (gap 0) after; warmup is progressing on its own.
+
+Next steps for a fresh agent (repo resources only):
+1. Port the F1–F7 coverage semantics to `backend-rs/src/routes/reports.rs` (mirror `backend/app/services/expense_service.py` as merged in PR #91), with parity scenarios as the spec; regenerate `parity/route_ledger.json` in the same change.
+2. Cut the next rust tag from the fixed main (the 0.9.92 binaries embody the old math; do not activate them). Rebuild via `deployment/rust/ship-rust.sh` gates 1–3, 5–6.
+3. Re-run gate 4 route (b) in a test-user-owned checkout with a free `/tmp`; require 0 failures.
+4. Deploy Python v5.0.20 (zgctl) if not already live, then upload + activate the new Rust release with `deployment/rust/activate-rust-release.sh`, run `bench_routes.py` on the host for the new tag, and commit `docs/rust_perf/<tag>.json` + regenerated `docs/RUST_PERF.md` on a bench branch (PR #70 pattern).
+
 ## Update 2026-12-19 (planning corpus in-repo; v5.0.20 frontend live, Python train held)
 
 **Continuity contract (standing rule, Louis, Dec 19, 2026): this
