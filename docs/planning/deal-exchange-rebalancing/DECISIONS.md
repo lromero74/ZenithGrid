@@ -7,12 +7,13 @@ recommendation, the ruling governs and the synthesis text is NOT
 edited to hide it — the divergence is recorded here and in the
 synthesis's rulings addendum.
 
-**Status: design FINAL, except the Q3 implementation details, which
-are flagged for a later revisit with Louis (the direction itself is
-confirmed). The build is NOT commissioned: it starts only on Louis's
+**Status: design FINAL — all five rulings complete, no revisit
+flags open. The build is NOT commissioned: it starts only on Louis's
 explicit start signal.** Committee step 0 — stop the adaptive
 rebalancer's writes into `Bot.budget_percentage` — is part of the
-build scope.
+build scope. Separately, Louis directed an immediate equal-share
+reset of his own bots' percentages (Q3) on the same call; that
+action is executed outside the build.
 
 ## Q1 — Lender selection: BEST-FIT (committee recommendation accepted)
 
@@ -30,25 +31,38 @@ for one and the effective percentages simply fall out of the counts.
 No dollar-conservation machinery beyond the dust ledger's edge
 handling (fractional cover residue).
 
-## Q3 — Legacy `budget_percentage` pollution: FORCE COMPLIANCE (committee recommendation NOT taken)
+## Q3 — Legacy `budget_percentage` pollution: FORCE COMPLIANCE, equal-share reset for Louis's own bots (committee recommendation NOT taken)
 
 The committee recommended a read-only audit first — disclose which
 stored values may be rebalancer-written, leave the values operative,
-reset only on Louis's direction. Louis gave the opposite direction:
+reset only on Louis's direction. Louis gave the opposite direction,
+and settled the details the same day (Dec 19, 2026, after a
+plain-language walkthrough). The ruling, in its final form:
 
-- When the new design lands, set the bots on his paper and live
-  accounts to what the new setting would be: force the stored
-  configuration to comply with the new system rather than preserving
+- **Immediate equal-share reset (Louis's own bots).** While
+  everything is paper and the cleanup is cheap, Louis's own bots in
+  his rebalancing groups are set to an EQUAL percentage each: the
+  same share of the group's max percentage, as if linked in the
+  rebalancer and dragged to equal. Louis directed this on the call
+  as a separate immediate action; it is executed outside the build.
+- **Users keep individual control going forward.** After the reset,
+  users — Louis included — keep the ability to adjust individual
+  bot percentages; unequal shares remain allowed. The equal split
+  is a cleanup starting point, not a constraint.
+- **Planes in flight.** The principle applies to ANY percentage
+  change, including a user's own edits, in Louis's terms: open
+  deals are planes in flight; new deals go by the new HARD NUMBERS
+  (the current configured percentages). Nothing retroactively
+  re-prices or re-sizes an open deal.
+- **Forced compliance stands as the general mechanism.** At build
+  time, other or polluted stored values are forced to comply with
+  the new system rather than preserved, per the original direction:
+  set the bots to what the new setting would be instead of trusting
   values the old rebalancer may have written.
-- Deals already open keep their current frozen settings and fall
-  off naturally as they close. Nothing retroactively re-prices or
-  re-sizes an open deal.
 
-His stated basis: the accounts currently hold only paper trading —
-there are no live trades — so forcing compliance now carries low
-stakes. **Flagged for revisit:** the implementation details of the
-forced reset (exact mechanics, sequencing, verification) are to be
-worked out with Louis later; the direction itself is confirmed.
+His stated basis for acting immediately: the accounts currently
+hold only paper trading — there are no live trades — so the cleanup
+is cheap now.
 
 ## Q4 — Demand evidence: OVERRULED — demand is assumed at cap-reach
 
@@ -78,7 +92,8 @@ never his vision for rebalancing.
 
 - The synthesis's design stands as amended by Q3 and Q4 above.
 - Build scope includes step 0 (stop the config writes) and the Q3
-  forced-compliance reset, whose details need the flagged revisit
-  before implementation.
+  forced-compliance mechanism for other/polluted values at build
+  time. The Q3 equal-share reset of Louis's own bots is a separate
+  immediate action, directed Dec 19 and executed outside the build.
 - Nothing here authorizes a build, a deploy, or any production
   change. The start signal is Louis's.

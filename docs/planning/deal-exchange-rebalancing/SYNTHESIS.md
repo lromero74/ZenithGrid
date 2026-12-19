@@ -27,16 +27,20 @@ edited to hide that:
   "with live demand" condition in §1 item 2 is superseded on this
   point — do not re-litigate it.
 - **Q3 (legacy `budget_percentage` pollution): decided against the
-  audit-and-preserve recommendation.** Louis directed a forced
-  compliance reset when the design lands (open deals keep their
-  frozen settings and fall off naturally); the reset's
-  implementation details are flagged for a later revisit with him.
+  audit-and-preserve recommendation, and settled in final form the
+  same day.** Louis directed a forced compliance reset. Its final
+  form: his own bots are reset to equal shares immediately (a
+  separate action he directed on the call, executed outside the
+  build, while everything is paper); users keep individual
+  percentage control going forward, unequal shares allowed; and any
+  percentage change follows the planes-in-flight principle — open
+  deals are planes in flight, new deals go by the new hard numbers.
 
 Q1 (best-fit lender selection), Q2 (1:1 counts, shares fall out),
 and Q5 (retire lend strength) accepted the committee's
-recommendations. Status: design FINAL except Q3's implementation
-details; no build is commissioned until Louis gives the start
-signal.
+recommendations. Status: design FINAL, all five rulings complete,
+no revisit flags open; no build is commissioned until Louis gives
+the start signal.
 
 ---
 

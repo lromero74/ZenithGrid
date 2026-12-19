@@ -11,7 +11,7 @@ the two invariants, and the worked examples. **Then read
 `DECISIONS.md`** — Louis ruled on all five open questions on Dec 19,
 2026; two rulings went against the committee's recommendations (Q3
 forced compliance reset, Q4 demand assumed at cap-reach), and the
-design is FINAL except Q3's implementation details. **No build is
+design is FINAL — all five rulings complete. **No build is
 authorized yet** — it starts on Louis's explicit start signal.
 
 Supporting record:
