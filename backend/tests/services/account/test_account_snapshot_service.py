@@ -312,7 +312,9 @@ class TestCaptureAccountSnapshot:
 
     @pytest.mark.asyncio
     async def test_capture_updates_existing_snapshot(self, db_session):
-        """Edge case: same-day snapshot is updated, not duplicated."""
+        """Append-only vintages (Phase 0): a same-day re-capture INSERTs a new
+        row and leaves the first capture's values untouched (was: updated in
+        place). Full vintage assertions live in test_snapshot_vintages.py."""
         user = await _create_user(db_session)
         acct = await _create_account(db_session, user.id, name="Paper", is_paper=True)
         await db_session.commit()
@@ -348,15 +350,18 @@ class TestCaptureAccountSnapshot:
             # Second capture same day
             await capture_account_snapshot(db_session, acct)
 
-        # Should still be only one snapshot
+        # Two vintages now exist: the first capture is preserved unchanged
+        # and the second capture is its own row.
         snaps = (await db_session.execute(
             select(AccountValueSnapshot).where(
                 AccountValueSnapshot.account_id == acct.id
-            )
+            ).order_by(AccountValueSnapshot.id)
         )).scalars().all()
-        assert len(snaps) == 1
-        assert snaps[0].total_value_btc == pytest.approx(2.0)
-        assert snaps[0].usd_portion_usd == pytest.approx(100000.0)
+        assert len(snaps) == 2
+        assert snaps[0].total_value_btc == pytest.approx(1.0)
+        assert snaps[0].usd_portion_usd == pytest.approx(50000.0)
+        assert snaps[1].total_value_btc == pytest.approx(2.0)
+        assert snaps[1].usd_portion_usd == pytest.approx(100000.0)
 
     @pytest.mark.asyncio
     async def test_capture_exception_returns_false(self, db_session):

@@ -64,7 +64,11 @@ async def get_account_value_summary(
         snapshot_result = await db.execute(
             select(AccountValueSnapshot)
             .where(AccountValueSnapshot.account_id == account.id)
-            .order_by(AccountValueSnapshot.snapshot_date.desc())
+            .order_by(
+                AccountValueSnapshot.snapshot_date.desc(),
+                AccountValueSnapshot.created_at.desc(),
+                AccountValueSnapshot.id.desc(),
+            )
             .limit(1)
         )
         snapshot = snapshot_result.scalar_one_or_none()
