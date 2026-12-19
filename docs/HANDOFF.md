@@ -1,5 +1,59 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (planning corpus in-repo; v5.0.20 frontend live, Python train held)
+
+**Continuity contract (standing rule, Louis, Dec 19, 2026): this
+file is updated on EVERY push.** Whoever pushes work to this repo
+updates HANDOFF.md in the same PR (or a same-batch docs PR), and
+writes it self-contained for an agent with only GitHub access —
+no load-bearing references to any local workspace, scratch dir,
+or staged artifact; machine-local artifacts are disposable, and
+the from-repo path (tag + repo tooling + repo runbook) is the
+record. A push without a HANDOFF update leaves the next agent a
+stale map.
+
+Production: frontend `v5.0.20` is live (PR #94: "Trading paused" vs
+"No longer tradable" kinds, Coinbase maintenance surfacing, MW
+action disabling; frontend built locally and activated
+restart-free, verified via /build-info.json). Python web and
+trader still run the v5.0.19 code: every Python change merged
+since (Phase 1 waterfall F1–F7 in PR #91, PR #94's Python half) is
+deliberately NOT deployed, because the Python train is frozen as
+one train behind Phase 0 (below). Rust `rust-0.9.92` is tagged on
+the release commit; a built set is staged on the build VM
+(disposable — the tag is the artifact of record, and the set
+rebuilds any time with `deployment/rust/ship-rust.sh rust-0.9.92`
+from a clean checkout at the tag) but NOT activated: ship-rust
+gate 4 (full parity suite green on the release SHA, fail-closed)
+is unsatisfied, and the finishing recipe is in
+docs/planning/QUEUE.md item 2. Until it activates, the PR #94
+badge fix is not visible live (the untradable-positions route is
+Rust-served; the frontend defaults a missing `kind` to "dead").
+
+The planning corpus now lives in the repo at docs/planning/ —
+the live queue (docs/planning/QUEUE.md, canonical), the
+trade-hold design of record (decisions 1–34 FINAL;
+docs/planning/trade-hold/), the Dec 19 code-quality review, the
+security/DR plans, and the desktop build options. Trade-hold
+Phase 1 (waterfall F1–F7, Python) merged as PR #91. Phase 0 is
+PR #92, gated and unmerged BY DESIGN: it carries migration 120
+(append-only balance vintages) and ships only via the supervised
+manual migration sequence in docs/DEPLOYMENT.md, after Rust
+parity for reports.rs (Rust builds run on Louis's Mac; no cargo
+on the build VM).
+
+Open PRs: #81 (dependency hygiene; its gate has never had a clean
+run — merge only on a real solo green selector run), #90
+($0-pricing fallback; gated and CI-green, blocked behind the
+Python train), #92 (Phase 0; above). PR #93 merged (news-catalog
+generator recreated under scripts/ with a byte-identity freshness
+guard). Warmup reached 100.0% of candles on its own as the Dec 19
+Coinbase maintenance window ended (complete still false: one gap
+series; trader never restarted); bench records for rust-0.9.91
+and rust-0.9.92 are owed. The code-quality review's proposed fix
+order awaits Louis's approval before any fix work starts
+(docs/planning/code-quality-review-2026-12-19/FINDINGS.md).
+
 ## Update 2026-12-16 (sync agreement + deselection memory, v5.0.13 prep)
 
 v5.0.10 deployed live Dec 16 ~05:50 PT (both roles v5.0.10; warmup
