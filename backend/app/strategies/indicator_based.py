@@ -439,14 +439,28 @@ class IndicatorBasedStrategy(
         """
         Calculate the order amount for bidirectional trading mode.
 
-        Computes direction-specific budget from aggregate value and config percentages,
-        then delegates to calculate_base_order_size. Falls back to balance-based
-        calculation when no aggregate value is available.
+        Computes the direction-specific budget from the caller-resolved
+        Bot-row budget total (bot_total_budget) and the config long/short
+        split percentages, then delegates to calculate_base_order_size.
+        Falls back to balance-based calculation when no aggregate value
+        is available.
         """
         aggregate_value = kwargs.get("aggregate_btc_value", 0) or kwargs.get("aggregate_usd_value", 0)
         if aggregate_value > 0:
-            bot_budget_pct = self.config.get("budget_percentage", 10.0)
-            bot_total_budget = aggregate_value * (bot_budget_pct / 100.0)
+            # The budget TOTAL is the Bot row's, resolved by the caller via
+            # Bot.get_reserved_balance (the one budget authority) and passed
+            # in as bot_total_budget. The strategy config's budget_percentage
+            # is a stale copy and is never consulted here; with no resolved
+            # budget there is no sizing — fail closed rather than deriving
+            # one from config or an invented default (finding M1).
+            bot_total_budget = kwargs.get("bot_total_budget")
+            if bot_total_budget is None or bot_total_budget <= 0:
+                logger.warning(
+                    "Bidirectional sizing blocked: aggregate value present "
+                    "but no positive bot_total_budget was resolved from the "
+                    "Bot row (Bot.get_reserved_balance)"
+                )
+                return 0.0
 
             # Dynamic allocation (auto-shifting budget toward the better-performing
             # direction) isn't implemented yet -- fall back to the static split and

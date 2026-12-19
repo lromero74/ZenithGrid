@@ -1,5 +1,24 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (code-quality wave 2: Python M1 — bidirectional budget authority)
+
+`indicator_based.py`'s bidirectional sizing derived the bot's
+total budget from the strategy config's `budget_percentage` copy
+with a hard-coded 10.0 default — a second derivation of the number
+`Bot.get_reserved_balance` owns (finding M1). The total now
+arrives as the `bot_total_budget` kwarg, resolved by the caller
+from the Bot row; the config value is never consulted, and an
+aggregate value with no resolved (or a non-positive) budget fails
+closed at 0. The long/short split percentages stay config (they
+are strategy parameters with no Bot-row counterpart). Caller
+trace, recorded honestly: no production caller passes the
+`aggregate_btc_value`/`aggregate_usd_value` kwargs the branch keys
+on today (buy_decision passes `aggregate_value`, which the branch
+does not read), so the budget branch is exercised only in tests
+and live bidirectional sizing uses the balance-based fallback —
+this change does not alter live sizing. Wiring the aggregate
+through is a trading-behavior decision, queued in item 6.
+
 ## Update 2026-12-19 (code-quality wave 2: step 6 backend-owned aggregates, FE M1/M2/M3)
 
 The three client-computed aggregates from the code-quality
