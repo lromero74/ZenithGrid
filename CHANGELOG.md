@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v5.0.19] - 2026-12-19
+
 ### Fixed
 - Installer releases failed at the final publish step. The installer build workflow's publish job runs the GitHub CLI without ever checking out the repository, so the CLI had no way to know which repository to create the release in and the job failed after every installer had already built successfully. The publish job now names the repository explicitly, so the next installer release publishes itself end to end.
 - Text on a deal card's price line could spill outside the card. The Buy, current-price, take-profit (MP), break-even and safety-order labels are centered on their price markers, so a label whose marker sat near either end of the bar hung halfway off the card and got clipped on phone-width screens. Near either end of the bar a label now shifts inward so it hangs off the inside of its marker instead; the marker itself stays at the exact price position, and mid-bar labels are unchanged.
