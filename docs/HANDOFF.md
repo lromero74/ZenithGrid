@@ -39,6 +39,50 @@ file plus consumers (`useChartsData`, `limitCloseModalMobile`,
 ratchet) all green, `tsc --noEmit` clean. The full frontend suite was NOT
 run locally (shared box under load from parallel suites); GitHub CI on the
 PR is the full-suite gate. No backend files, no deploy.
+## Update 2026-12-19 (code-quality fix step 5: fail-open reporting surfaces — Python H3/H4 + Frontend M4)
+
+Louis approved the Dec 19 code-quality review fix order; this batch is
+step 5 ("unknown" must never be presented as a healthy concrete number):
+
+- **H3 (High #9)** — `GET /bots/{id}/stats`
+  (`backend/app/bot_routers/bot_crud_router.py`): a budget-calculation
+  exception no longer substitutes `insufficient_funds=False` /
+  `budget_utilization_percentage=0.0`. `BotStats`
+  (`backend/app/bot_routers/schemas.py`) now carries
+  `budget_data_available` (mirroring the existing `BotResponse` field):
+  on failure the two budget fields are `null` and
+  `budget_data_available=False`. Frontend consumers are null-safe
+  (`BotListItem` hides the utilisation chip for null and only shows the
+  insufficient-funds badge when the flag is true).
+- **H4 (High #10)** — aggregate portfolio
+  (`backend/app/accounts_routers/account_router.py`): `_safe_call`
+  keeps its 0.0 fallback values for compatibility, but every failure is
+  now recorded per field; the response adds `partial: bool` and
+  `errors: {field: message}` (fields: `market_values.<QUOTE>`,
+  `aggregate_btc_value`, `aggregate_usd_value`, `btc_usd_price`,
+  `eth_usd_price`, `quote_discovery`). The no-client empty response is
+  marked `partial` with a `client` error. **RUST FOLLOW-UP (not in
+  this batch, no Rust files touched): the Rust aggregate route
+  `backend-rs/src/routes/accounts.rs` deliberately mirrors the Python
+  `_safe_call` behaviour — port the same `partial`/`errors` markers
+  there in the ship chain.**
+- **M4 (Medium #17)** — `frontend/src/components/shared/PropGuardStatus.tsx`:
+  the fabricated default drawdown limits (4.5% / 9.0%) are gone. When
+  the backend omits a limit the widget renders "limit not loaded" with
+  a neutral colour and no scaled bar. The 30s poll also gained a
+  minimal generation guard so out-of-order responses cannot overwrite
+  newer state.
+
+Tests (TDD, failing first): new backend tests in
+`backend/tests/routers/test_bot_crud_router.py` (forced budget
+exception → unknown markers) and
+`backend/tests/accounts_routers/test_account_router.py` (partial
+failure names failed sub-calls; clean run has `partial=False`,
+`errors={}`), plus a PropGuardStatus vitest case for omitted limits.
+Targeted backend classes and the PropGuard vitest file pass;
+`tsc --noEmit` clean. Full suites were deferred while the shared VM
+was under load from parallel batches; CI on the PR is the full-suite
+gate.
 
 ## Update 2026-12-19 (deal-exchange rebalancing: Louis ruled on all five questions — design FINAL, build awaits his start signal)
 

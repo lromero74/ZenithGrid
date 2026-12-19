@@ -401,6 +401,10 @@ export interface AggregateValue {
   market_values?: Record<string, number>;
   btc_usd_price: number;
   eth_usd_price?: number;
+  // True when any sub-call failed; the failed fields (values kept at the 0.0
+  // fallback) are named in errors so "zero" is distinguishable from "unknown".
+  partial?: boolean;
+  errors?: Record<string, string>;
 }
 
 export interface StrategyParameter {
@@ -538,8 +542,9 @@ export interface BotStats {
   total_profit_usd: number;
   win_rate: number;
   avg_profit_per_position: number;
-  insufficient_funds: boolean;
-  budget_utilization_percentage?: number;  // % of allocated budget in open positions
+  insufficient_funds: boolean | null;  // null = budget unknown (calculation failed)
+  budget_utilization_percentage?: number | null;  // % of allocated budget in open positions; null = unknown
+  budget_data_available?: boolean;  // false when the backend budget calculation failed
 }
 
 export interface OrderHistory {

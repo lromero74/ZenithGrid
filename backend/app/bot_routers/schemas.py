@@ -113,8 +113,10 @@ class BotStats(BaseModel):
     total_profit_quote: float  # Profit in quote currency (BTC for BTC pairs, USD for USD pairs)
     quote_currency: str = "BTC"  # Quote currency for this bot's pairs
     win_rate: float
-    insufficient_funds: bool
-    budget_utilization_percentage: float = 0.0  # % of allocated budget in open positions
+    # None = budget unknown (calculation failed); never a fabricated healthy value.
+    insufficient_funds: Optional[bool] = None
+    budget_utilization_percentage: Optional[float] = None  # % of allocated budget in open positions
+    budget_data_available: bool = True  # False when the budget calculation failed
 
 
 class AIBotLogCreate(BaseModel):
