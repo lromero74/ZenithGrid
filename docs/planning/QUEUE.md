@@ -207,9 +207,11 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   range-parameterized PnL by_pair/most_profitable_bot; capped
   client sums deleted.
 - **Step 7 hygiene: IN FLIGHT** (wave 2), small PRs in findings
-  order: R-6 catalog guard (generator + freshness test for
-  `bot_strategy_data.json` / `template_strategy_defaults.json`,
-  the PR #93 news pattern); FE L4 dead code **DONE** (dead
+  order: R-6 catalog guard **DONE** (generator
+  `scripts/gen_bot_strategy_data.py` + freshness test, the PR #93
+  news pattern; regeneration fixed real drift: the three
+  thin-book exit parameters were missing from
+  `bot_strategy_data.json`); FE L4 dead code **DONE** (dead
   blacklist-liquidation hook module, coinIdMap.ts, two dead
   helpers in advancedConditionHelpers.ts); Python M1
   (indicator_based.py half); FE M5 + FE L2 (DCA multiplier dedup +
