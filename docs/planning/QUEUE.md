@@ -271,11 +271,17 @@ untouched). Committee design is COMPLETE and adversarially reviewed:
 memos + consumer trace + adversarial round alongside it). **Louis
 ruled on all five open questions Dec 19, 2026 — the rulings of
 record are in `deal-exchange-rebalancing/DECISIONS.md`.** The
-design is FINAL, with two rulings against the committee's
-recommendations (Q4: demand assumed at cap-reach, no evidence gate;
-Q3: forced compliance reset instead of audit-and-preserve) and the
-Q3 reset's implementation details flagged for a later revisit with
-Louis. **No build is commissioned** — it starts on Louis's explicit
+design is FINAL — all five rulings complete, no revisit flags
+open — with two rulings against the committee's recommendations
+(Q4: demand assumed at cap-reach, no evidence gate; Q3: forced
+compliance reset instead of audit-and-preserve, settled in final
+form Dec 19: equal shares for Louis's own bots, individual control
+preserved going forward, and any percentage change follows the
+planes-in-flight principle — open deals are planes in flight, new
+deals go by the new hard numbers). Separately, the Q3 equal-share
+reset of Louis's own bots is an immediate action Louis directed on
+the call; it is directed-and-in-flight outside this build. **No
+build is commissioned** — it starts on Louis's explicit
 start signal. When it starts, its step 0 is stopping the adaptive
 pass's writes into `Bot.budget_percentage` (the config-mutation
 defect the archaeology proved) — that fix stands on its own even if

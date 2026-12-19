@@ -10,16 +10,20 @@ at its top and is otherwise unedited. Outcome: Q1 best-fit lender
 selection (committee recommendation accepted); Q2 1:1 deal counts,
 shares fall out (accepted); Q3 legacy `budget_percentage`
 pollution — Louis OVERRULED the audit-and-preserve recommendation
-and directed a forced compliance reset when the design lands (open
-deals keep their frozen settings and fall off naturally; his basis:
-the accounts hold only paper trading, no live trades) — the
-reset's implementation details are flagged for a later revisit
-with him, direction confirmed; Q4 demand evidence — Louis
-OVERRULED the committee: no evidence gate, demand is assumed the
-moment a bot reaches its cap and the borrow fires then if a lender
-is available; Q5 lend strength (Light/Medium/Heavy) RETIRED with
-the percent engine (accepted in full). Design is FINAL except the
-Q3 details. **No build is commissioned** — it starts on Louis's
+and directed forced compliance, settled in final form the same
+day: his own bots reset to equal shares immediately (a separate
+action he directed on the call, directed-and-in-flight outside the
+build, while everything is paper), users keep individual
+percentage control going forward, any percentage change follows
+the planes-in-flight principle (open deals are planes in flight;
+new deals go by the new hard numbers), and forced compliance
+stands as the build-time mechanism for other/polluted values; Q4
+demand evidence — Louis OVERRULED the committee: no evidence gate,
+demand is assumed the moment a bot reaches its cap and the borrow
+fires then if a lender is available; Q5 lend strength
+(Light/Medium/Heavy) RETIRED with the percent engine (accepted in
+full). Design is FINAL — all five rulings complete, no revisit
+flags open. **No build is commissioned** — it starts on Louis's
 explicit start signal; committee step 0 (stop the adaptive pass's
 writes into `Bot.budget_percentage`) is part of the build scope.
 Queue item 12 carries the current state.
