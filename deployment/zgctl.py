@@ -519,6 +519,14 @@ def _deploy_baseline(graph: Graph, tag: str, host, *, from_ref: str | None,
     )
 
 
+def _release_version_key(tag: str) -> tuple[int, int, int]:
+    """Numeric version key for a vX.Y.Z release tag; (0, 0, 0) otherwise."""
+    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", (tag or "").strip())
+    if not match:
+        return (0, 0, 0)
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
 def newest_release_tag(host) -> str | None:
     """Newest vX.Y.Z release tag known after fetch, by numeric version.
 
@@ -538,6 +546,26 @@ def newest_release_tag(host) -> str | None:
     return newest
 
 
+def channel_stable_tag(host) -> str | None:
+    """App version the stable channel promotes, or None when unreadable.
+
+    Read via `git show` from the origin/main ref (deploy() has already
+    fetched): the host checkout sits on a release tag whose tree predates
+    the pointer file, so the working tree cannot be the source. Any
+    failure returns None and the caller falls back to the newest-tag
+    guard. See docs/planning/update-hold/.
+    """
+    raw = host.run(["git", "show", "origin/main:deployment/release-channel.json"],
+                   check=False)
+    if not raw:
+        return None
+    try:
+        app = json.loads(raw)["app"]
+    except Exception:
+        return None
+    return app if re.fullmatch(r"v\d+\.\d+\.\d+", app or "") else None
+
+
 def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = None,
            state_path: Path | None = None, allow_stale: bool = False) -> list[str]:
     """Move fedora from its current release tag to `tag` with minimal restarts."""
@@ -546,10 +574,14 @@ def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = No
     if tag not in (host.run(["git", "tag", "--list", tag]) or "").split():
         raise DeployError(f"unknown tag {tag}")
     newest = newest_release_tag(host)
-    if newest is not None and tag != newest and not allow_stale:
+    stable = channel_stable_tag(host)
+    guard = stable if stable is not None else newest
+    guard_source = "stable channel" if stable is not None else "newest release tag"
+    if (guard is not None and not allow_stale
+            and _release_version_key(tag) < _release_version_key(guard)):
         raise DeployError(
-            f"refusing to deploy stale tag {tag}: the newest release tag is {newest}. "
-            f"Deploy {newest} instead, or pass --allow-stale to override explicitly.")
+            f"refusing to deploy stale tag {tag}: the {guard_source} is {guard}. "
+            f"Deploy {guard} instead, or pass --allow-stale to override explicitly.")
     baseline, source = _deploy_baseline(graph, tag, host, from_ref=from_ref, state_path=state_path)
     paths = [p for p in host.run(["git", "diff", "--name-only", f"{baseline}..{tag}"]).splitlines() if p]
     plan = plan_for_paths(graph, paths)
@@ -557,10 +589,19 @@ def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = No
     # a changed path must be restarted (or, for frontend, republished).
     assert_plan_covers_changes(graph, plan, paths)
     report = [f"{baseline} -> {tag}  (baseline from {source})", *render_plan(graph, plan).splitlines()]
-    if newest is not None and tag != newest:
+    if (allow_stale and guard is not None
+            and _release_version_key(tag) < _release_version_key(guard)):
         # Reachable only via --allow-stale: the guard above refused otherwise.
-        report.append(f"WARNING: {tag} is not the newest release tag ({newest}); "
+        report.append(f"WARNING: {tag} is below the {guard_source} ({guard}); "
                       "proceeding on explicit --allow-stale override.")
+    elif (stable is not None
+            and _release_version_key(tag) > _release_version_key(stable)):
+        # Deploying an unpromoted tag is the normal pre-promotion
+        # verification step; say so, so the report is never mistaken for
+        # a promotion.
+        report.append(f"note: {tag} is above the stable channel ({stable}) and is "
+                      "not promoted yet; deploying it verifies the candidate, "
+                      "promotion is the separate channel-pointer commit.")
     if plan.migrate:
         raise DeployError("release contains migrations: follow the migration procedure in docs/DEPLOYMENT.md "
                           "(dump, stop consumers, migrate); zgctl does not run migrations")

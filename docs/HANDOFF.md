@@ -1,5 +1,31 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (update hold: stable-channel pointer — Python/installer/zgctl landed, Rust mirror follows)
+
+A tagged-but-uncleared release is no longer the update offer.
+`deployment/release-channel.json` on main names the newest PROMOTED
+release (`{"app": "v5.0.19", "installer": "installer-v5.0.18",
+"updated_at": "2026-12-19"}`); v5.0.20 is deliberately NOT promoted
+(its Rust half failed the parity gate). Landed here: the Python
+check offers ONLY the pointer's exact promoted tag, and only when
+fetched (`read_release_channel` / `effective_latest_tag` in
+`backend/app/routers/system_router.py`; three-state read — absent →
+legacy newest tag, broken pointer → offer nothing, and after a first
+verified read a later git-level failure retains the verified state),
+the desktop
+installer excludes prerelease/draft releases and caps at the
+pointer's installer version, and zgctl's stale guard is asymmetric
+(refuses only tags BELOW the channel; deploying an unpromoted
+candidate for verification warns but proceeds). The Rust mirror
+(`backend-rs/src/version.rs` cap + changelog sites) lands in the
+immediately following PR. Full record:
+`docs/planning/update-hold/DECISIONS.md`; queue item 13. No
+production deploy — the mechanism rides the next release train, and
+promoting that train (one commit advancing the pointer) is what
+closes the v5.0.20 window fleet-wide. Interim: a prerelease Release
+object (id 489493880) on the v5.0.20 tag carries a DO NOT INSTALL
+notice — delete or retitle it when v5.0.20 is promoted or superseded.
+
 ## Update 2026-12-19 (code-quality wave 2: FE M7 + M8 — zero-ceiling guards, tap targets)
 
 `BotBudgetRebalancer` divided by `group.max_total_pct`
