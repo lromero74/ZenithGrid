@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Installer releases failed at the final publish step. The installer build workflow's publish job runs the GitHub CLI without ever checking out the repository, so the CLI had no way to know which repository to create the release in and the job failed after every installer had already built successfully. The publish job now names the repository explicitly, so the next installer release publishes itself end to end.
+
 ## [v5.0.18] - 2026-12-18
 
 ### Added
