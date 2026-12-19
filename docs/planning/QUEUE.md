@@ -239,7 +239,10 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   exception marks the timeframe's indicators invalid and the sell
   path skips the cycle; no more fabricated neutral values; force
   sells exempt);
-  Python L1 (MT5 stale-equity marker); FE M6/M7/M8/L1; Python L2
+  Python L1 (MT5 stale-equity marker) **DONE** (the float contract
+  stays, but failures log at ERROR and the new equity_staleness()
+  accessor exposes {is_stale, last_fresh_at, age_seconds});
+  FE M6/M7/M8/L1; Python L2
   (news_sources.py split).
 - **Deferred, deliberately:** Python M1's second site
   (`services/rebalance/rebalancer_gates.py`) - the rebalance
