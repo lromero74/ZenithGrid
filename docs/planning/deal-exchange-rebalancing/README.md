@@ -7,11 +7,17 @@ effective % is derived from the exchange, never targeted; configured
 % and max deals are read-only to the rebalancer).
 
 **Start with `SYNTHESIS.md`** — the committee's single recommendation,
-the two invariants, the worked examples, and the five open questions
-awaiting Louis's rulings. **No build is authorized yet.**
+the two invariants, and the worked examples. **Then read
+`DECISIONS.md`** — Louis ruled on all five open questions on Dec 19,
+2026; two rulings went against the committee's recommendations (Q3
+forced compliance reset, Q4 demand assumed at cap-reach), and the
+design is FINAL except Q3's implementation details. **No build is
+authorized yet** — it starts on Louis's explicit start signal.
 
 Supporting record:
 
+- `DECISIONS.md` — Louis's five rulings (Dec 19, 2026): the design of
+  record alongside the synthesis.
 - `member-a.md` — current-state archaeology of the percent rebalancer,
   with addendum: the defect that the adaptive pass writes into the
   user-edited `Bot.budget_percentage` column.

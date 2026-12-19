@@ -261,22 +261,25 @@ evidence.
 - **S3 off-site backups: ON HOLD** (maintainer, cost). Do not
   re-propose as urgent.
 
-## 12. Deal-exchange rebalancing — design complete, awaiting rulings
+## 12. Deal-exchange rebalancing — design FINAL, awaiting Louis's build start signal
 
 Commissioned by Louis Dec 19, 2026 (voice call): replace
 percent-first bot-group rebalancing with a deal-slot exchange
 (borrowed slots, derived effective %, config read-only, sizing
 untouched). Committee design is COMPLETE and adversarially reviewed:
 `deal-exchange-rebalancing/SYNTHESIS.md` in this directory (member
-memos + consumer trace + adversarial round alongside it). **No build
-is authorized.** Next step is Louis ruling on the synthesis's five
-open questions (cover rule / lender selection; unequal per-deal
-sizes; legacy `budget_percentage` pollution audit; demand evidence
-and pacing; lend-strength retirement), each with a committee
-recommendation attached. If he authorizes a build, its step 0 is
-stopping the adaptive pass's writes into `Bot.budget_percentage`
-(the config-mutation defect the archaeology proved) — that fix
-stands on its own even if the exchange design changes.
+memos + consumer trace + adversarial round alongside it). **Louis
+ruled on all five open questions Dec 19, 2026 — the rulings of
+record are in `deal-exchange-rebalancing/DECISIONS.md`.** The
+design is FINAL, with two rulings against the committee's
+recommendations (Q4: demand assumed at cap-reach, no evidence gate;
+Q3: forced compliance reset instead of audit-and-preserve) and the
+Q3 reset's implementation details flagged for a later revisit with
+Louis. **No build is commissioned** — it starts on Louis's explicit
+start signal. When it starts, its step 0 is stopping the adaptive
+pass's writes into `Bot.budget_percentage` (the config-mutation
+defect the archaeology proved) — that fix stands on its own even if
+the exchange design changes.
 
 ## Closed (so nobody re-opens them)
 
