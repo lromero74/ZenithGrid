@@ -58,26 +58,30 @@ async def capture_goal_snapshots(
         return 0
 
     # Build per-account snapshot values from today's AccountValueSnapshots
-    # (includes ALL accounts — real and paper)
+    # (includes ALL accounts — real and paper). Append-only vintages: when an
+    # account was captured more than once today, only its latest-created
+    # capture counts — earlier same-day vintages must not be summed in.
     acct_val_result = await db.execute(
-        select(
-            AccountValueSnapshot.account_id,
-            func.sum(AccountValueSnapshot.total_value_usd),
-            func.sum(AccountValueSnapshot.total_value_btc),
-        )
+        select(AccountValueSnapshot)
         .where(
             AccountValueSnapshot.user_id == user_id,
             AccountValueSnapshot.snapshot_date == snapshot_date,
         )
-        .group_by(AccountValueSnapshot.account_id)
+        .order_by(
+            AccountValueSnapshot.created_at,
+            AccountValueSnapshot.id,
+        )
     )
+    latest_by_account: dict = {}
+    for snap in acct_val_result.scalars().all():
+        latest_by_account[snap.account_id] = snap  # last in order = latest vintage
     acct_values: dict = {}
     total_usd = 0.0
     total_btc = 0.0
-    for row in acct_val_result:
-        usd_val = row[1] or 0.0
-        btc_val = row[2] or 0.0
-        acct_values[row[0]] = {"usd": usd_val, "btc": btc_val}
+    for account_id, snap in latest_by_account.items():
+        usd_val = snap.total_value_usd or 0.0
+        btc_val = snap.total_value_btc or 0.0
+        acct_values[account_id] = {"usd": usd_val, "btc": btc_val}
         total_usd += usd_val
         total_btc += btc_val
 
@@ -308,7 +312,11 @@ async def backfill_goal_snapshots(
         select(AccountValueSnapshot)
         .join(Account, AccountValueSnapshot.account_id == Account.id)
         .where(*snap_filters, Account.is_active.is_(True))
-        .order_by(AccountValueSnapshot.snapshot_date)
+        .order_by(
+            AccountValueSnapshot.snapshot_date,
+            AccountValueSnapshot.created_at,
+            AccountValueSnapshot.id,
+        )
     )
     all_snapshots = snap_result.scalars().all()
 
@@ -316,12 +324,17 @@ async def backfill_goal_snapshots(
         logger.info(f"No account snapshots found for goal {goal.id} backfill")
         return 0
 
-    # Group snapshots by date, summing across accounts
-    daily_values: Dict[str, Dict[str, float]] = {}
+    # Group snapshots by date, summing across accounts. Append-only vintages:
+    # per (account, date) only the latest-created capture counts, so a
+    # same-day re-capture replaces the earlier vintage instead of adding to it.
+    latest_by_account_date: Dict[tuple, Any] = {}
     for snap in all_snapshots:
         date_key = snap.snapshot_date.replace(
             hour=0, minute=0, second=0, microsecond=0
         ).isoformat()
+        latest_by_account_date[(snap.account_id, date_key)] = snap  # last wins
+    daily_values: Dict[str, Dict[str, float]] = {}
+    for (_account_id, date_key), snap in latest_by_account_date.items():
         if date_key not in daily_values:
             daily_values[date_key] = {"usd": 0.0, "btc": 0.0}
         daily_values[date_key]["usd"] += snap.total_value_usd

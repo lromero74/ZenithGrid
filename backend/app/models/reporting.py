@@ -9,6 +9,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     JSON,
     LargeBinary,
@@ -43,9 +44,11 @@ class AccountValueSnapshot(Base):
     btc_usd_price = Column(Float, nullable=True)         # BTC/USD price at snapshot time
     created_at = Column(DateTime, default=utcnow)
 
-    # Unique constraint: one snapshot per account per day
+    # Append-only vintages (Phase 0): multiple captures per account per day
+    # are preserved as separate rows; readers pick the latest-created row
+    # for a date. Plain index only — no uniqueness on (account_id, date).
     __table_args__ = (
-        UniqueConstraint("account_id", "snapshot_date", name="uq_account_snapshot_date"),
+        Index("ix_account_snapshot_account_date", "account_id", "snapshot_date"),
         {'schema': 'reporting'},
     )
 

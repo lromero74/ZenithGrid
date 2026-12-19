@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A savings target below an expense that income cannot cover no longer loses its reservation: if the account balance covers the target, the money is still shown as reserved and the target as funded, with a note that it is gated by the uncovered expense above it.
 - An existing trade whose deployed amount exceeds its pair budget (for example after grace safety orders) no longer computes a negative available budget; the available amount now floors at zero.
 
+### Changed
+- Account value snapshots are now kept as an append-only history: when a day's value is captured more than once, every capture is preserved and reports read the latest one, instead of the day's earlier capture being silently overwritten.
+
 ## [v5.0.19] - 2026-12-19
 
 ### Fixed
