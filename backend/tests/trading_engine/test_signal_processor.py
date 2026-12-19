@@ -382,8 +382,10 @@ class TestCalculateMarketContext:
         assert "THREE_MINUTE_bb_percent" in result
         assert "FIFTEEN_MINUTE_bb_percent" in result
 
-    def test_exception_in_calculation_uses_defaults(self):
-        """Failure: exception during indicator calculation falls back to defaults."""
+    def test_exception_marks_timeframe_invalid_and_fabricates_nothing(self):
+        """Failure (M2): a calculation exception must NOT synthesise neutral
+        values — the timeframe is marked invalid and its BB keys stay absent,
+        so downstream can refuse to trade on fabricated inputs."""
         # Candles with invalid data
         bad_candles = [{"close": "not_a_number"} for _ in range(25)]
 
@@ -391,7 +393,75 @@ class TestCalculateMarketContext:
             bad_candles, 3000.0, {"BAD_TF": bad_candles}
         )
 
-        assert result["BAD_TF_bb_percent"] == 50.0
+        assert result["BAD_TF_indicators_valid"] is False
+        assert "BAD_TF_bb_percent" not in result
+        assert "BAD_TF_bb_upper_20_2" not in result
+        assert "BAD_TF_bb_lower_20_2" not in result
+
+    def test_successful_calculation_marks_timeframe_valid(self):
+        """Happy path: a timeframe that calculated cleanly is marked valid."""
+        candles = _make_candles(count=50, base_price=100.0)
+
+        result = _calculate_market_context_with_indicators(candles, 150.0)
+
+        assert result["FIVE_MINUTE_indicators_valid"] is True
+
+
+class TestResolveSellDecisionIndicatorGate:
+    """M2 caller side: when a timeframe's indicators are marked invalid,
+    the strategy sell evaluation is skipped for the cycle — except force
+    (webhook/external) sells, which never wait on indicators."""
+
+    def _strategy(self):
+        strategy = MagicMock()
+        strategy.should_sell = AsyncMock(return_value=(True, "TP hit"))
+        return strategy
+
+    @pytest.mark.asyncio
+    async def test_invalid_indicators_skip_strategy_sell(self):
+        from app.trading_engine.signal_processor.sell_decision import _resolve_sell_decision
+
+        strategy = self._strategy()
+        context = {"price": 100.0, "FIVE_MINUTE_indicators_valid": False}
+
+        should_sell, reason, force = await _resolve_sell_decision(
+            strategy, {}, MagicMock(), 100.0, context,
+        )
+
+        assert should_sell is False
+        assert force is False
+        assert "FIVE_MINUTE" in reason
+        strategy.should_sell.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_force_sell_ignores_invalid_indicators(self):
+        from app.trading_engine.signal_processor.sell_decision import _resolve_sell_decision
+
+        strategy = self._strategy()
+        context = {"price": 100.0, "FIVE_MINUTE_indicators_valid": False}
+
+        should_sell, reason, force = await _resolve_sell_decision(
+            strategy, {"_webhook_force_sell": True}, MagicMock(), 100.0, context,
+        )
+
+        assert should_sell is True
+        assert force is True
+        strategy.should_sell.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_valid_indicators_reach_strategy(self):
+        from app.trading_engine.signal_processor.sell_decision import _resolve_sell_decision
+
+        strategy = self._strategy()
+        context = {"price": 100.0, "FIVE_MINUTE_indicators_valid": True}
+
+        should_sell, reason, force = await _resolve_sell_decision(
+            strategy, {}, MagicMock(), 100.0, context,
+        )
+
+        assert should_sell is True
+        assert reason == "TP hit"
+        strategy.should_sell.assert_called_once()
 
 
 # ===========================================================================

@@ -235,7 +235,10 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   reports-router tests) **DONE** (one envelope test kept; the
   second masked test deleted; real-number coverage tests added —
   wave 1 had already added the real balance-scoping class);
-  Python M2 (indicator failure fail-fast);
+  Python M2 (indicator failure fail-fast) **DONE** (a calculation
+  exception marks the timeframe's indicators invalid and the sell
+  path skips the cycle; no more fabricated neutral values; force
+  sells exempt);
   Python L1 (MT5 stale-equity marker); FE M6/M7/M8/L1; Python L2
   (news_sources.py split).
 - **Deferred, deliberately:** Python M1's second site

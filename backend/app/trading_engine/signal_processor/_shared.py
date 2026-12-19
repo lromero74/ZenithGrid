@@ -198,13 +198,18 @@ def _calculate_market_context_with_indicators(
                     result["macd_signal_12_26_9"] = signal_line
                     result["macd_histogram_12_26_9"] = histogram
 
+            result[f"{timeframe}_indicators_valid"] = True
+
         except Exception as e:
-            logger.warning(f"Error calculating {timeframe} indicators: {e}")
-            result[f"{timeframe}_bb_percent"] = 50.0
-            result[f"{timeframe}_bb_upper_20_2"] = current_price
-            result[f"{timeframe}_bb_lower_20_2"] = current_price
-            result[f"{timeframe}_bb_middle_20_2"] = current_price
-            result[f"{timeframe}_price"] = current_price
+            # Fail fast (finding M2): a calculation fault is NOT "market is
+            # neutral". Fabricating BB values here would feed invented
+            # inputs to sell decisions; instead mark the timeframe invalid
+            # and let the sell path skip the cycle (force sells exempt).
+            logger.warning(
+                f"Error calculating {timeframe} indicators: {e} "
+                f"— marking {timeframe} indicators invalid for this cycle"
+            )
+            result[f"{timeframe}_indicators_valid"] = False
 
     return result
 

@@ -1,5 +1,20 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (code-quality wave 2: Python M2 — indicator failure fails fast)
+
+`_calculate_market_context_with_indicators`
+(`signal_processor/_shared.py`) caught per-timeframe calculation
+exceptions and synthesised neutral Bollinger values (bb_percent
+50, bands = current price), converting a data/calculation fault
+into "market is neutral" inputs for sell decisions (finding M2).
+The timeframe now gets `{timeframe}_indicators_valid = False`
+and its BB keys stay absent (a clean calculation marks it True),
+and `_resolve_sell_decision` skips the strategy sell evaluation
+for the cycle when any timeframe is invalid. Force
+(webhook/external) sells are exempt. The insufficient-candles
+defaults path is unchanged — a deliberate data-availability
+default, not a calculation fault.
+
 ## Update 2026-12-19 (code-quality wave 2: Python M3 — reports-router tests un-masked)
 
 The two expense-coverage tests in
