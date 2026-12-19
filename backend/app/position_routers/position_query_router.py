@@ -30,7 +30,7 @@ from app.services.portfolio_aggregate_service import get_account_balances
 from app.schemas import AIBotLogResponse, AIOpinionLogResponse, PositionResponse, TradeResponse
 from app.position_routers.schemas import SoftBlockConfigRequest
 from app.schemas.position import LimitOrderDetails, PendingOrderSummary
-from app.services.pnl_service import resolve_btc_usd_price
+from app.services.pnl_service import build_range_stats, empty_range_stats, resolve_btc_usd_price
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -395,6 +395,7 @@ def _assemble_position_response(pos, status: Optional[str], maps: dict) -> Posit
 @router.get("/pnl-timeseries")
 async def get_pnl_timeseries(
     account_id: Optional[int] = None,
+    range_key: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
@@ -403,6 +404,7 @@ async def get_pnl_timeseries(
 
     Returns cumulative profit over time from closed positions.
     If account_id is provided, only returns data for that account.
+    range_key (7d/14d/30d/3m/6m/1y/all) scopes the range_stats block.
     """
     # Get closed positions ordered by close date.
     # NB: .isnot(None) — not Python `is not None`, which evaluates at
@@ -419,7 +421,8 @@ async def get_pnl_timeseries(
     if user_account_ids:
         query = query.where(Position.account_id.in_(user_account_ids))
     else:
-        return {"summary": [], "by_day": [], "by_pair": [], "active_trades": 0, "most_profitable_bot": None}
+        return {"summary": [], "by_day": [], "by_pair": [], "active_trades": 0,
+                "most_profitable_bot": None, "range_stats": empty_range_stats(range_key)}
 
     # Filter by account_id if provided (must be owned by user)
     if account_id is not None:
@@ -432,7 +435,8 @@ async def get_pnl_timeseries(
 
     if not positions:
         # No data yet
-        return {"summary": [], "by_day": [], "by_pair": []}
+        return {"summary": [], "by_day": [], "by_pair": [],
+                "range_stats": empty_range_stats(range_key)}
 
     # Pre-fetch bot names for all positions to avoid N+1 queries
     bot_ids = list(set(pos.bot_id for pos in positions if pos.bot_id))
@@ -572,6 +576,7 @@ async def get_pnl_timeseries(
         "by_pair": by_pair_data,
         "active_trades": active_trades,
         "most_profitable_bot": most_profitable_bot,
+        "range_stats": build_range_stats(summary_data, range_key),
     }
 
 
