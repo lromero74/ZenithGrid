@@ -217,6 +217,21 @@ account (id 3) Portfolio page: bulk-missing holdings show real prices
 labeled "via exchange feed" and the total no longer undercounts
 (~$100–300 on Dec 18 evidence).
 
+**Update (Dec 20, 2026 — pacing parity gap found and fixed):** a
+committee check exercised both stacks' fallback paths with fake
+transports. Python's bounds hold under concurrency (single-flight
+cache + paced pool: max 4 in flight, 200ms emission interval, 60s
+global 429 cooldown). The Rust port (PR #143) replicated the
+caches but NOT the pacing: no concurrency bound, no in-flight
+dedup, no 429 cooldown, so concurrent portfolio views could
+multiply ticker calls when catalog coverage degrades. Fixed on
+branch `fix/rust-public-price-pacing` (process-global price gate
+under `public_mid_price`: single-flight, max 4 in flight, 200ms
+pacing, 60s fail-fast 429 cooldown; fake-transport tests only).
+That branch is based on origin/main `6ec7432fd` and is **not in
+the v5.0.22 cut** — the coordinator decides whether the train
+re-cuts to include it.
+
 ## 4. PR #81 — dependency hygiene: gate unrun
 
 OPEN (head `35276eb07`): 17 requirements pinned freeze-diff-proven,

@@ -1503,6 +1503,69 @@ mod assemble_tests {
         assert_eq!(calls, vec!["RONIN-USD", "XYZCOIN-USD"]);
     }
 
+    #[tokio::test]
+    async fn paper_pricing_overlapping_refreshes_share_fallback_fetches() {
+        // Two simultaneous refreshes over the same bulk-missing set
+        // must not double the upstream ticker calls: the shared price
+        // gate single-flights each product across requests (Python's
+        // `api_cache.get_or_fetch` collapses the same overlap).
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        let _guard = crate::account_client::PRICE_GATE_TEST_LOCK.lock().await;
+
+        #[derive(Clone, Default)]
+        struct Counting {
+            calls: Arc<Mutex<Vec<String>>>,
+        }
+        impl crate::exchange::Transport for Counting {
+            async fn send(
+                &self,
+                _method: &str,
+                url: &str,
+                _headers: &HashMap<String, String>,
+                _body: Option<&str>,
+            ) -> Result<(u16, Value), crate::exchange::ExchangeError> {
+                self.calls.lock().unwrap().push(url.to_string());
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                Ok((200, json!({"best_bid": "2", "best_ask": "4"})))
+            }
+        }
+
+        let counting = Counting::default();
+        let altcoins: Vec<String> = (0..6).map(|i| format!("QF{i}")).collect();
+        let run = |counting: Counting| {
+            let altcoins = altcoins.clone();
+            async move {
+                price_altcoins_usd(
+                    &altcoins,
+                    100000.0,
+                    || async move { Ok(Vec::new()) },
+                    move |pid: String| {
+                        let t = counting.clone();
+                        async move {
+                            crate::account_client::public_mid_price_via(|| Ok(t), &pid).await
+                        }
+                    },
+                )
+                .await
+            }
+        };
+        let (a, b) = tokio::join!(run(counting.clone()), run(counting.clone()));
+        for (prices, sources, fallback) in [&a, &b] {
+            assert_eq!(prices.len(), 6);
+            assert_eq!(fallback.len(), 6);
+            for c in &altcoins {
+                assert_eq!(sources[c.as_str()], "exchange");
+            }
+        }
+        assert_eq!(
+            counting.calls.lock().unwrap().len(),
+            6,
+            "two overlapping refreshes must share one fetch per product"
+        );
+    }
+
     #[test]
     fn bulk_filter_drops_missing_zero_garbage() {
         // Mirror of `bulk_prices_for_products` filtering: 300 wanted

@@ -28,6 +28,11 @@ use crate::error::{ApiError, ApiResult};
 use crate::exchange::{self, CoinbaseClient, Credentials, ReqwestTransport};
 use crate::portfolio_cache;
 
+/// Serializes tests that drive the process-global price gate (cooldown
+/// state is global by design, so gate tests must not run concurrently).
+#[cfg(test)]
+pub(crate) static PRICE_GATE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// The facts about an account row the resolver needs.
 #[derive(Debug, Clone)]
 pub struct AccountRef<'a> {
@@ -161,6 +166,186 @@ pub async fn public_products(bypass: bool) -> ApiResult<Vec<Value>> {
     Ok(products)
 }
 
+/// Process-global gate for physical public ticker fetches — the Rust
+/// counterpart of the bounds Python's `_public_request` pacer gives
+/// `get_ticker` (and therefore `get_current_price`): at most
+/// `MAX_PHYSICAL_IN_FLIGHT` fetches in flight, emissions paced
+/// `DEFAULT_INTERVAL` apart, a 429 anywhere puts every new fetch on a
+/// `DEFAULT_COOLDOWN` cooldown, and concurrent misses for the same
+/// product share one fetch (Python's single-flight `get_or_fetch`).
+/// Without it, the decision-29 portfolio fallback's `join_all` fan-out
+/// fired one unpaced send per bulk-missing symbol, duplicated sends
+/// across simultaneous refreshes, and retried straight through a 429.
+mod price_gate {
+    use std::collections::HashMap;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::{Arc, LazyLock, Mutex, RwLock};
+    use std::time::{Duration, Instant};
+
+    use futures_util::FutureExt;
+    use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+
+    /// Mirror of `PUBLIC_REQUEST_MAX_PHYSICAL_IN_FLIGHT` (Python).
+    pub const MAX_PHYSICAL_IN_FLIGHT: usize = 4;
+    /// Mirror of `PUBLIC_REQUEST_MIN_INTERVAL_SECONDS` (Python).
+    pub const DEFAULT_INTERVAL: Duration = Duration::from_millis(200);
+    /// Mirror of `PUBLIC_RATE_LIMIT_COOLDOWN_SECONDS` (Python).
+    pub const DEFAULT_COOLDOWN: Duration = Duration::from_secs(60);
+
+    type SharedFetch =
+        futures_util::future::Shared<Pin<Box<dyn Future<Output = Result<f64, String>> + Send>>>;
+
+    #[derive(Default)]
+    struct Pacer {
+        last_emission: Option<Instant>,
+        cooldown_until: Option<Instant>,
+    }
+
+    struct Gate {
+        semaphore: Arc<Semaphore>,
+        pacer: Mutex<Pacer>,
+        in_flight: Mutex<HashMap<String, Arc<SharedFetch>>>,
+        interval: Duration,
+        cooldown: Duration,
+    }
+
+    impl Gate {
+        fn new(interval: Duration, cooldown: Duration) -> Self {
+            Gate {
+                semaphore: Arc::new(Semaphore::new(MAX_PHYSICAL_IN_FLIGHT)),
+                pacer: Mutex::new(Pacer::default()),
+                in_flight: Mutex::new(HashMap::new()),
+                interval,
+                cooldown,
+            }
+        }
+    }
+
+    static GATE: LazyLock<RwLock<Arc<Gate>>> =
+        LazyLock::new(|| RwLock::new(Arc::new(Gate::new(DEFAULT_INTERVAL, DEFAULT_COOLDOWN))));
+
+    fn current() -> Arc<Gate> {
+        GATE.read().unwrap().clone()
+    }
+
+    /// Test hook: swap in a fresh gate with the given pacing/cooldown so
+    /// tests can observe cooldown expiry without real 60s sleeps.
+    #[cfg(test)]
+    pub fn reset_for_test(interval: Duration, cooldown: Duration) {
+        *GATE.write().unwrap() = Arc::new(Gate::new(interval, cooldown));
+    }
+
+    /// Run `fetch` for `product_id`, sharing one in-flight execution
+    /// across concurrent callers (single-flight, like Python's
+    /// `get_or_fetch`): the first caller's fetch runs, followers await
+    /// the same outcome. The creator drops the entry once its await
+    /// settles, so a later caller starts fresh (by then the price
+    /// cache normally serves it).
+    pub async fn shared<F, Fut>(product_id: &str, fetch: F) -> Result<f64, String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<f64, String>> + Send + 'static,
+    {
+        let gate = current();
+        let (shared, creator) = {
+            let mut map = gate.in_flight.lock().unwrap();
+            if let Some(existing) = map.get(product_id) {
+                (existing.clone(), false)
+            } else {
+                let fut: Pin<Box<dyn Future<Output = Result<f64, String>> + Send>> =
+                    Box::pin(fetch());
+                let shared: SharedFetch = fut.shared();
+                let arc = Arc::new(shared);
+                map.insert(product_id.to_string(), arc.clone());
+                (arc, true)
+            }
+        };
+        let result = (*shared).clone().await;
+        if creator {
+            let mut map = gate.in_flight.lock().unwrap();
+            if map
+                .get(product_id)
+                .is_some_and(|existing| Arc::ptr_eq(existing, &shared))
+            {
+                map.remove(product_id);
+            }
+        }
+        result
+    }
+
+    /// Gate one physical fetch: fail fast while a 429 cooldown is
+    /// active (no upstream send at all), cap concurrent fetches at
+    /// `MAX_PHYSICAL_IN_FLIGHT`, and pace emissions at least
+    /// `interval` apart by reserving the emission slot up front
+    /// (Python's ordinary-reservation model; a cancelled waiter leaves
+    /// its slot stamped, wasting at most one interval). The cooldown
+    /// is re-checked after the pacing wait, like Python's emission
+    /// loop, so a 429 that lands while this fetch queues still blocks
+    /// it. Deliberate divergence from Python: on 429 Python sleeps out
+    /// the cooldown inside the request and retries once; here the
+    /// fetch fails fast and the NEXT refresh after the cooldown
+    /// succeeds — the call-volume protection is identical, only the
+    /// latency shape differs.
+    pub async fn acquire(product_id: &str) -> Result<OwnedSemaphorePermit, String> {
+        let gate = current();
+        let cooling = |pacer: &Pacer| {
+            pacer
+                .cooldown_until
+                .is_some_and(|until| Instant::now() < until)
+        };
+        {
+            let pacer = gate.pacer.lock().unwrap();
+            if cooling(&pacer) {
+                return Err(format!(
+                    "public ticker {product_id} rate-limited (429 cooldown in effect)"
+                ));
+            }
+        }
+        let permit = gate
+            .semaphore
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| "public price gate closed".to_string())?;
+        let emission = {
+            let mut pacer = gate.pacer.lock().unwrap();
+            let now = Instant::now();
+            let slot = match pacer.last_emission {
+                Some(t) if t + gate.interval > now => t + gate.interval,
+                _ => now,
+            };
+            pacer.last_emission = Some(slot);
+            slot
+        };
+        let wait = emission.saturating_duration_since(Instant::now());
+        if wait > Duration::ZERO {
+            tokio::time::sleep(wait).await;
+        }
+        {
+            let pacer = gate.pacer.lock().unwrap();
+            if cooling(&pacer) {
+                return Err(format!(
+                    "public ticker {product_id} rate-limited (429 cooldown in effect)"
+                ));
+            }
+        }
+        Ok(permit)
+    }
+
+    /// Record a physical 429: every new fetch cools down until
+    /// `cooldown` from now (Python sets the same process-global
+    /// deadline in `_public_request`).
+    pub fn note_rate_limited() {
+        let gate = current();
+        let mut pacer = gate.pacer.lock().unwrap();
+        let until = Instant::now() + gate.cooldown;
+        if pacer.cooldown_until.is_none_or(|u| u < until) {
+            pacer.cooldown_until = Some(until);
+        }
+    }
+}
+
 /// Unauthenticated public ticker mid-price, through the shared `price_`
 /// cache (mirrors `public_endpoints.get_current_price` over
 /// `public_market_data.get_ticker`): stable pairs resolve to 1.0 with no
@@ -184,8 +369,8 @@ pub(crate) async fn public_mid_price_via<T, F>(
     product_id: &str,
 ) -> ApiResult<f64>
 where
-    T: exchange::Transport,
-    F: FnOnce() -> ApiResult<T>,
+    T: exchange::Transport + 'static,
+    F: FnOnce() -> ApiResult<T> + Send + 'static,
 {
     if let Some(stable) = exchange::stable_pair_price(product_id) {
         return Ok(stable);
@@ -200,33 +385,39 @@ where
     if let Some(cached) = cache.get(&key) {
         return Ok(cached);
     }
-    let transport = make_transport()?;
-    let url = format!(
-        "{}/api/v3/brokerage/market/products/{product_id}/ticker",
-        exchange::BASE_URL
-    );
-    let (status, ticker) = transport
-        .send("GET", &url, &Default::default(), None)
-        .await
-        .map_err(ApiError::internal)?;
-    if !(200..300).contains(&status) {
-        // Python negative-caches only a 404; a 429/5xx must stay retryable.
-        if status == 404 {
-            cache.mark_not_found(key, portfolio_cache::NEGATIVE_TTL);
+    // Cache miss: the physical fetch runs through the shared price
+    // gate (single-flight + bounded, paced emissions + 429 cooldown),
+    // so a fan-out of misses cannot multiply upstream ticker calls.
+    let pid = product_id.to_string();
+    let outcome = price_gate::shared(product_id, move || async move {
+        let _permit = price_gate::acquire(&pid).await?;
+        let transport = make_transport().map_err(|e| format!("{e:?}"))?;
+        let url = format!(
+            "{}/api/v3/brokerage/market/products/{pid}/ticker",
+            exchange::BASE_URL
+        );
+        let (status, ticker) = transport
+            .send("GET", &url, &Default::default(), None)
+            .await
+            .map_err(|e| e.to_string())?;
+        if status == 429 {
+            price_gate::note_rate_limited();
         }
-        return Err(ApiError::internal(format!(
-            "public ticker {product_id} HTTP {status}"
-        )));
-    }
-    let price = exchange::ticker_mid_price(&ticker)
-        .or_else(|| exchange::ticker_trade_price(&ticker))
-        .ok_or_else(|| {
-            ApiError::internal(format!(
-                "Invalid/missing price for {product_id}; refusing to return 0.0"
-            ))
-        })?;
-    cache.set(key, price, portfolio_cache::PRICE_TTL);
-    Ok(price)
+        if !(200..300).contains(&status) {
+            // Python negative-caches only a 404; a 429/5xx must stay retryable.
+            if status == 404 {
+                cache.mark_not_found(key, portfolio_cache::NEGATIVE_TTL);
+            }
+            return Err(format!("public ticker {pid} HTTP {status}"));
+        }
+        let price = exchange::ticker_mid_price(&ticker)
+            .or_else(|| exchange::ticker_trade_price(&ticker))
+            .ok_or_else(|| format!("Invalid/missing price for {pid}; refusing to return 0.0"))?;
+        cache.set(key, price, portfolio_cache::PRICE_TTL);
+        Ok(price)
+    })
+    .await;
+    outcome.map_err(ApiError::internal)
 }
 
 #[cfg(test)]
@@ -391,11 +582,73 @@ mod tests {
     }
 
     async fn price_with(pid: &str, script: Vec<(u16, Value)>) -> (ApiResult<f64>, Vec<String>) {
+        // Serialized against the gate tests: the price gate is
+        // process-global, so an unrelated test's fetch must not land
+        // inside a gate test's cooldown window (and vice versa).
+        let _guard = PRICE_GATE_TEST_LOCK.lock().await;
         let seen = Arc::new(Mutex::new(Vec::new()));
         let t = Recorded(Mutex::new(script), seen.clone());
         let res = public_mid_price_via(|| Ok(t), pid).await;
         let calls = seen.lock().unwrap().clone();
         (res, calls)
+    }
+
+    /// Cloneable counting transport shared across concurrent callers:
+    /// records every send, the peak in-flight count, and answers from a
+    /// FIFO script after an artificial delay.
+    #[derive(Clone, Default)]
+    struct Counting {
+        script: Arc<Mutex<std::collections::VecDeque<(u16, Value)>>>,
+        calls: Arc<Mutex<Vec<String>>>,
+        in_flight: Arc<Mutex<(usize, usize)>>,
+        delay_ms: u64,
+    }
+
+    impl Counting {
+        fn new(delay_ms: u64, script: Vec<(u16, Value)>) -> Self {
+            Counting {
+                script: Arc::new(Mutex::new(script.into())),
+                delay_ms,
+                ..Default::default()
+            }
+        }
+        fn sends(&self) -> usize {
+            self.calls.lock().unwrap().len()
+        }
+        fn max_in_flight(&self) -> usize {
+            self.in_flight.lock().unwrap().1
+        }
+    }
+
+    impl exchange::Transport for Counting {
+        async fn send(
+            &self,
+            method: &str,
+            url: &str,
+            _headers: &HashMap<String, String>,
+            _body: Option<&str>,
+        ) -> Result<(u16, Value), exchange::ExchangeError> {
+            {
+                let mut f = self.in_flight.lock().unwrap();
+                f.0 += 1;
+                f.1 = f.1.max(f.0);
+            }
+            self.calls.lock().unwrap().push(format!("{method} {url}"));
+            if self.delay_ms > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(self.delay_ms)).await;
+            }
+            let reply = self.script.lock().unwrap().pop_front();
+            {
+                let mut f = self.in_flight.lock().unwrap();
+                f.0 -= 1;
+            }
+            reply.ok_or_else(|| exchange::ExchangeError::Local("script exhausted".into()))
+        }
+    }
+
+    async fn price_with_shared(pid: &str, t: &Counting) -> ApiResult<f64> {
+        let t = t.clone();
+        public_mid_price_via(|| Ok(t), pid).await
     }
 
     // Each test uses its own product id: the price cache is process-global.
@@ -446,7 +699,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn public_price_404_is_negative_cached_but_429_stays_retryable() {
+    async fn public_price_404_is_negative_cached() {
         let (res, calls) = price_with("GONA-USD", vec![(404, json!({}))]).await;
         assert!(res.is_err());
         assert_eq!(calls.len(), 1);
@@ -458,16 +711,101 @@ mod tests {
         .await;
         assert!(res.is_err());
         assert!(calls.is_empty());
+    }
 
-        let (res, _) = price_with("RATA-USD", vec![(429, json!({}))]).await;
+    #[tokio::test]
+    async fn public_price_429_enters_global_cooldown_and_blocks_new_fetches() {
+        // One 429 anywhere puts EVERY new ticker fetch on cooldown
+        // (Python's `_public_request` sets a process-global cooldown on
+        // 429): during the cooldown a fetch fails fast with NO upstream
+        // send, for the rate-limited product and for any other product.
+        let _guard = PRICE_GATE_TEST_LOCK.lock().await;
+        price_gate::reset_for_test(
+            std::time::Duration::from_millis(10),
+            std::time::Duration::from_millis(300),
+        );
+        let t = Counting::new(
+            0,
+            vec![
+                (429, json!({})),
+                (200, json!({"best_bid": "2", "best_ask": "4"})),
+            ],
+        );
+        let res = price_with_shared("RATA-USD", &t).await;
         assert!(res.is_err());
-        let (res, calls) = price_with(
-            "RATA-USD",
-            vec![(200, json!({"best_bid": "2", "best_ask": "4"}))],
-        )
-        .await;
+        assert_eq!(t.sends(), 1);
+        // Same product, transport would now answer 200: still refused,
+        // and crucially no second send happened.
+        let res = price_with_shared("RATA-USD", &t).await;
+        assert!(res.is_err());
+        assert_eq!(t.sends(), 1);
+        // A different product is equally on cooldown (global, not per-key).
+        let res = price_with_shared("RATB-USD", &t).await;
+        assert!(res.is_err());
+        assert_eq!(t.sends(), 1);
+        // After the cooldown lapses the fetch goes upstream again.
+        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+        let res = price_with_shared("RATA-USD", &t).await;
         assert_eq!(res.unwrap(), 3.0);
-        assert_eq!(calls.len(), 1);
+        assert_eq!(t.sends(), 2);
+        price_gate::reset_for_test(price_gate::DEFAULT_INTERVAL, price_gate::DEFAULT_COOLDOWN);
+    }
+
+    #[tokio::test]
+    async fn public_price_concurrent_same_product_shares_one_fetch() {
+        // Single-flight (Python's `api_cache.get_or_fetch`): three
+        // concurrent misses for the same product produce ONE send.
+        let _guard = PRICE_GATE_TEST_LOCK.lock().await;
+        let t = Counting::new(
+            100,
+            vec![(200, json!({"best_bid": "10", "best_ask": "12"}))],
+        );
+        let (a, b, c) = tokio::join!(
+            price_with_shared("DEDA-USD", &t),
+            price_with_shared("DEDA-USD", &t),
+            price_with_shared("DEDA-USD", &t),
+        );
+        assert_eq!(a.unwrap(), 11.0);
+        assert_eq!(b.unwrap(), 11.0);
+        assert_eq!(c.unwrap(), 11.0);
+        assert_eq!(t.sends(), 1);
+    }
+
+    #[tokio::test]
+    async fn public_price_fanout_is_bounded_and_paced() {
+        // Eight distinct products at once (the portfolio fallback's
+        // join_all shape): every one is fetched, but physical sends are
+        // capped at 4 in flight and paced 200ms apart, like Python's
+        // `_public_request` pool (MAX_PHYSICAL_IN_FLIGHT / MIN_INTERVAL).
+        let _guard = PRICE_GATE_TEST_LOCK.lock().await;
+        let script: Vec<(u16, Value)> = (0..8)
+            .map(|_| (200, json!({"best_bid": "1", "best_ask": "3"})))
+            .collect();
+        let t = Counting::new(30, script);
+        let started = std::time::Instant::now();
+        let mut futs = Vec::new();
+        for i in 0..8 {
+            let pid = format!("FAN{i}-USD");
+            let tc = t.clone();
+            futs.push(async move { price_with_shared(&pid, &tc).await });
+        }
+        let results = futures_util::future::join_all(futs).await;
+        let elapsed = started.elapsed();
+        for r in results {
+            assert_eq!(r.unwrap(), 2.0);
+        }
+        assert_eq!(t.sends(), 8);
+        assert!(
+            t.max_in_flight() <= 4,
+            "max in-flight {} exceeds the bound of 4",
+            t.max_in_flight()
+        );
+        // 8 emissions at >=200ms spacing: the last starts >=1.4s after
+        // the first. 1.2s leaves scheduling slack.
+        assert!(
+            elapsed >= std::time::Duration::from_millis(1200),
+            "fan-out finished in {elapsed:?}; emissions were not paced"
+        );
     }
 
     #[tokio::test]
