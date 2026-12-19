@@ -589,8 +589,8 @@ export default function Reports() {
     }
   }, [selectedReportIds, confirm, bulkDeleteReports])
 
-  // Clear selection on page change
-  useEffect(() => { setSelectedReportIds(new Set()) }, [historyPage])
+  // Clear selection on page or account change (a stale selection must never act on another account's reports)
+  useEffect(() => { setSelectedReportIds(new Set()) }, [historyPage, selectedAccount?.id])
 
   // ---------- Tab Content ----------
 

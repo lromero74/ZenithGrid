@@ -194,7 +194,12 @@ Findings delivered Dec 19, 2026: **39 findings (4 critical, 9 high,
 + three member memos). NO fix work starts until the maintainer
 approves the proposed 7-step fix order in FINDINGS.md. The top
 finding (Rust coverage parity) is the same work as item 1's parity
-gate. Two briefed suspicions did not survive verification and are
+gate. **Update Dec 19: Louis approved the fix order; step 3
+(frontend cross-account guards, High #4/#7/#8 — Reports selection
+clear on account change, useBotsData/useAccountPortfolio placeholder
+guards, DepthChart stale-book guard) is DONE on the frontend side;
+the server-side account scoping of the reports bulk-delete endpoint
+remains with the Python half of step 3.** Two briefed suspicions did not survive verification and are
 recorded as such in the synthesis (Rust security headers are fine;
 the news catalog is fixed and guarded — but two other
 hand-maintained JSON catalogs carry the same unguarded pattern,

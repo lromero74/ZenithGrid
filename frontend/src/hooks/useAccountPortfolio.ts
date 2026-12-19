@@ -9,7 +9,7 @@
  * cheap cached flavor.
  */
 
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { authFetch } from '../services/api'
 
 async function fetchPortfolio(accountId: number | null | undefined, forceFresh: boolean) {
@@ -47,7 +47,14 @@ export function useAccountPortfolio<T = unknown>(
           staleTime: 30000,
           refetchOnMount: false,
           refetchOnWindowFocus: false,
-          placeholderData: keepPreviousData as never,
+          // Previous data may stand in only when it belongs to the same
+          // account — on an account switch the previous account's portfolio
+          // must never render as the new account's (cross-account
+          // contamination, same guard as useAccountValueSummary).
+          placeholderData: ((previousData: unknown, previousQuery?: { queryKey: readonly unknown[] }) =>
+            previousQuery?.queryKey[1] === (accountId ?? null)
+              ? previousData
+              : undefined) as never,
         }),
   })
 }

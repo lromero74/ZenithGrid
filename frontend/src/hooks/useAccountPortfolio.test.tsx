@@ -84,6 +84,39 @@ describe('useAccountPortfolio', () => {
     expect(authFetch).toHaveBeenCalledWith('/api/account/portfolio')
   })
 
+  test('does not expose the previous account portfolio after an account switch', async () => {
+    const portfolioB = { total_btc_value: 0.5, total_usd_value: 9000, holdings: [] }
+    let resolveB!: (value: Response) => void
+    const pendingB = new Promise<Response>((res) => {
+      resolveB = res
+    })
+    vi.mocked(authFetch).mockImplementation(async (url: string) => {
+      if (url === '/api/accounts/8/portfolio') return pendingB
+      return {
+        ok: true,
+        json: async () => mockPortfolio,
+      } as unknown as Response
+    })
+
+    const wrapper = createWrapper()
+    const { result, rerender } = renderHook(
+      ({ accountId }: { accountId: number }) => useAccountPortfolio(accountId),
+      { wrapper, initialProps: { accountId: 7 } },
+    )
+    await waitFor(() => expect(result.current.data).toEqual(mockPortfolio))
+
+    // While account 8's portfolio is in flight, account 7's must not render
+    // as account 8's (cross-account contamination).
+    rerender({ accountId: 8 })
+    expect(result.current.data).toBeUndefined()
+
+    resolveB({
+      ok: true,
+      json: async () => portfolioB,
+    } as unknown as Response)
+    await waitFor(() => expect(result.current.data).toEqual(portfolioB))
+  })
+
   test('failed response surfaces as an error', async () => {
     vi.mocked(authFetch).mockResolvedValue({
       ok: false,
