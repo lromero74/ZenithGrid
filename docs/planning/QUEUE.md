@@ -221,7 +221,16 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   `bot_strategy_data.json`); FE L4 dead code **DONE** (dead
   blacklist-liquidation hook module, coinIdMap.ts, two dead
   helpers in advancedConditionHelpers.ts); Python M1
-  (indicator_based.py half); FE M5 + FE L2 (DCA multiplier dedup +
+  (indicator_based.py half) **DONE** (bidirectional budget total
+  now arrives as `bot_total_budget`, resolved from the Bot row via
+  `Bot.get_reserved_balance`; the config `budget_percentage` copy
+  and its 10.0 default are gone, and an aggregate with no resolved
+  budget fails closed — note the branch is currently reachable
+  only in tests: no production caller passes the `aggregate_*_value`
+  kwargs it keys on, so live bidirectional sizing still uses the
+  balance fallback; wiring the aggregate through is a
+  trading-behavior decision for the owners, not a quality fix);
+  FE M5 + FE L2 (DCA multiplier dedup +
   calculateDCABudget zero guard); Python M3 (un-mask
   reports-router tests); Python M2 (indicator failure fail-fast);
   Python L1 (MT5 stale-equity marker); FE M6/M7/M8/L1; Python L2
