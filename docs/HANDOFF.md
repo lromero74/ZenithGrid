@@ -1,5 +1,15 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (code-quality wave 2: FE M6 — one expense-row display)
+
+`ExpenseItemsEditor`'s read-only row re-implemented the expense
+row rendering inline and had drifted from `SortableExpenseRow`
+(it lacked the savings Blocked waterfall branch and the
+monthly-contribution line). The display now lives in one
+presentational component, `ExpenseRowDisplay`
+(`SortableExpenseRow.tsx`), rendered by both paths, with render
+tests pinning the shared contract.
+
 ## Update 2026-12-19 (code-quality wave 2: FE M5 + L2 — DCA budget dedup, zero-budget null)
 
 `calculateDCABudget` now takes its ladder total from
