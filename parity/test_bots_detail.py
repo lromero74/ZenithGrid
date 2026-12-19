@@ -394,6 +394,130 @@ def test_delete_requires_auth(pair):
 
 
 # ---------------------------------------------------------------------------
+# DELETE with deal-exchange history -> 409, before any side effect
+# ---------------------------------------------------------------------------
+
+EX_LENDER_BOT = 1020
+EX_BORROWER_BOT = 1022
+_EX_T0 = "2026-09-01 12:00:00"
+
+_EX_BOT_COLUMNS = (
+    "id, user_id, name, account_id, description, strategy_type, "
+    "strategy_config, product_id, product_ids, split_budget_across_pairs, "
+    "budget_percentage, exchange_type, market_type, check_interval_seconds, "
+    "bot_rebalancer_enabled, bot_rebalancer_target_pct, is_active, "
+    "reserved_btc_balance, reserved_usd_balance, created_at, updated_at"
+)
+
+
+def _ex_clone_bot_sql(new_id, name, target_pct, max_deals):
+    return (
+        f"INSERT INTO trading.bots ({_EX_BOT_COLUMNS}) "
+        f"SELECT {new_id}, user_id, '{name}', account_id, description, "
+        f"strategy_type, strategy_config, 'BTC-USD', '[\"BTC-USD\"]', "
+        f"split_budget_across_pairs, budget_percentage, exchange_type, "
+        f"market_type, check_interval_seconds, true, {target_pct}, false, "
+        f"reserved_btc_balance, reserved_usd_balance, created_at, updated_at "
+        f"FROM trading.bots WHERE id = {seed.ADMIN_BOT}; "
+        f"UPDATE trading.bots SET strategy_config = "
+        f"'{{\"max_concurrent_deals\": {max_deals}}}' WHERE id = {new_id}; "
+        f"INSERT INTO trading.bot_products (bot_id, product_id) "
+        f"VALUES ({new_id}, 'BTC-USD');"
+    )
+
+
+def _ex_history_sql(with_reversal):
+    # The history lives on ADMIN-owned bots in the admin account: DELETE
+    # requires the bots:delete permission (admin token) and the bot write
+    # filter only reaches the caller's own bots, so user-owned clones
+    # would stop at 403/404 before ever reaching the history guard.
+    group = (
+        "(SELECT id FROM trading.bot_rebalancer_groups "
+        f"WHERE account_id = {seed.ADMIN_ACCOUNT} AND base_currency = 'USD')"
+    )
+    sql = (
+        "INSERT INTO trading.bot_rebalancer_groups "
+        "(account_id, base_currency, max_total_pct, "
+        "overweight_tolerance_pct, enabled, deal_exchange_enabled) VALUES "
+        f"({seed.ADMIN_ACCOUNT}, 'USD', 100.0, 5.0, true, true); "
+        + _ex_clone_bot_sql(EX_LENDER_BOT, "Delete Guard Lender", 10.0, 5)
+        + _ex_clone_bot_sql(EX_BORROWER_BOT, "Delete Guard Borrower", 40.0, 10)
+        + "INSERT INTO trading.deal_exchange_events "
+          "(id, account_id, group_id, cycle_key, kind, borrower_bot_id, "
+          "borrower_points, dust_after, reverses_event_id, created_at) VALUES "
+          f"(1, {seed.ADMIN_ACCOUNT}, {group}, 'c1', 'borrow', {EX_BORROWER_BOT}, "
+          f"4, NULL, NULL, '{_EX_T0}'); "
+          "INSERT INTO trading.deal_exchange_legs "
+          "(id, event_id, lender_bot_id, slots, points, dust_spent, "
+          "dust_created, created_at) VALUES "
+          f"(1, 1, {EX_LENDER_BOT}, 2, 4, 0, 0, '{_EX_T0}');"
+    )
+    if with_reversal:
+        sql += (
+            "INSERT INTO trading.deal_exchange_events "
+            "(id, account_id, group_id, cycle_key, kind, borrower_bot_id, "
+            "borrower_points, dust_after, reverses_event_id, created_at) VALUES "
+            f"(2, {seed.ADMIN_ACCOUNT}, {group}, 'c2', 'giveback_reversal', "
+            f"{EX_BORROWER_BOT}, 4, NULL, 1, '{_EX_T0}'); "
+            "INSERT INTO trading.deal_exchange_legs "
+            "(id, event_id, lender_bot_id, slots, points, dust_spent, "
+            "dust_created, created_at) VALUES "
+            f"(2, 2, {EX_LENDER_BOT}, 2, 4, 0, 0, '{_EX_T0}');"
+        )
+    return sql
+
+
+def _exchange_history_fixture(pair, monkeypatch, with_reversal):
+    reset = pair.reset
+
+    def reset_with_history():
+        reset()
+        pgcluster.psql(_ex_history_sql(with_reversal), pair.run_db)
+
+    monkeypatch.setattr(pair, "reset", reset_with_history)
+    return pair
+
+
+@pytest.fixture
+def exchange_borrow(pair, monkeypatch):
+    """A live (unreversed) borrow: borrower 1022, lender 1020."""
+    return _exchange_history_fixture(pair, monkeypatch, with_reversal=False)
+
+
+@pytest.fixture
+def exchange_borrow_reversed(pair, monkeypatch):
+    """The same borrow fully given back — the ledger rows survive."""
+    return _exchange_history_fixture(pair, monkeypatch, with_reversal=True)
+
+
+@pytest.mark.covers(DELETE)
+def test_delete_borrower_with_exchange_history_conflicts(exchange_borrow):
+    pair = exchange_borrow
+    result = pair.call("DELETE", f"/api/bots/{EX_BORROWER_BOT}",
+                       token=seed.token(seed.ADMIN_ID), tables=BOT_TABLES)
+    result.assert_same()
+    assert result.py.status == 409
+
+
+@pytest.mark.covers(DELETE)
+def test_delete_lender_with_exchange_history_conflicts(exchange_borrow):
+    pair = exchange_borrow
+    result = pair.call("DELETE", f"/api/bots/{EX_LENDER_BOT}",
+                       token=seed.token(seed.ADMIN_ID), tables=BOT_TABLES)
+    result.assert_same()
+    assert result.py.status == 409
+
+
+@pytest.mark.covers(DELETE)
+def test_delete_borrower_with_reversed_history_conflicts(exchange_borrow_reversed):
+    pair = exchange_borrow_reversed
+    result = pair.call("DELETE", f"/api/bots/{EX_BORROWER_BOT}",
+                       token=seed.token(seed.ADMIN_ID), tables=BOT_TABLES)
+    result.assert_same()
+    assert result.py.status == 409
+
+
+# ---------------------------------------------------------------------------
 # POST /api/bots/{bot_id}/clone and copy-to-account
 # ---------------------------------------------------------------------------
 

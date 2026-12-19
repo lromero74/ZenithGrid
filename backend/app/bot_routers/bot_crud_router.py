@@ -22,7 +22,7 @@ from app.services.reports.report_link_service import get_linked_accounts_map
 from app.bot_routers.schemas import BotCreate, BotResponse, BotStats, BotUpdate
 from app.database import get_db
 from app.exceptions import ExchangeUnavailableError
-from app.models import Account, Bot, BotProduct, Position, User
+from app.models import Account, Bot, BotProduct, DealExchangeEvent, DealExchangeLeg, Position, User
 from app.auth.dependencies import get_current_user, get_current_user_cached, require_permission, Perm
 from app.services.rebalance.rebalancer_gates import (
     clear_gated,
@@ -756,6 +756,23 @@ async def delete_bot(
     open_result = await db.execute(open_pos_query)
     if open_result.scalars().first():
         raise HTTPException(status_code=400, detail="Cannot delete bot with open positions. Close positions first.")
+
+    # Deal-exchange history blocks deletion BEFORE any side effect: the
+    # append-only ledger RESTRICT-references bots as borrower (events) and
+    # lender (legs) — reversed loans included — so without this check the
+    # DB would reject the delete only after orders were already cancelled.
+    as_borrower = await db.execute(
+        select(DealExchangeEvent.id).where(DealExchangeEvent.borrower_bot_id == bot.id).limit(1)
+    )
+    as_lender = await db.execute(
+        select(DealExchangeLeg.id).where(DealExchangeLeg.lender_bot_id == bot.id).limit(1)
+    )
+    if as_borrower.scalars().first() is not None or as_lender.scalars().first() is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete bot with deal-exchange history. "
+                   "Bots that have borrowed or lent deals cannot be deleted.",
+        )
 
     # Best-effort cancel resting exchange orders so delete does not orphan makers
     try:

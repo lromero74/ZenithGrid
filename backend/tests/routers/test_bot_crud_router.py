@@ -1144,6 +1144,42 @@ class TestUpdateBot:
 # =============================================================================
 
 
+async def _make_account_group(db_session):
+    """Create an account + rebalancer group for deal-exchange seeding."""
+    from app.models import BotRebalancerGroup
+
+    account = Account(name="delete-guard-acct", type="cex")
+    db_session.add(account)
+    await db_session.flush()
+    group = BotRebalancerGroup(account_id=account.id, base_currency="USD")
+    db_session.add(group)
+    await db_session.flush()
+    return account, group
+
+
+async def _seed_exchange_event(db_session, account, group, borrower_id, lender_id,
+                               cycle_key, kind="borrow", reverses_event_id=None):
+    """Append one deal-exchange ledger event (borrower + one lender leg)."""
+    from app.models import DealExchangeEvent, DealExchangeLeg
+
+    event = DealExchangeEvent(
+        account_id=account.id,
+        group_id=group.id,
+        cycle_key=cycle_key,
+        kind=kind,
+        borrower_bot_id=borrower_id,
+        borrower_points=4,
+        reverses_event_id=reverses_event_id,
+    )
+    event.legs = [
+        DealExchangeLeg(lender_bot_id=lender_id, slots=1, points=4,
+                        dust_spent=0, dust_created=0)
+    ]
+    db_session.add(event)
+    await db_session.flush()
+    return event
+
+
 class TestDeleteBot:
     """Tests for DELETE /bots/{bot_id}"""
 
@@ -1222,6 +1258,88 @@ class TestDeleteBot:
         with pytest.raises(HTTPException) as exc_info:
             await delete_bot(bot_id=bot.id, db=db_session, current_user=user2)
         assert exc_info.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_delete_bot_with_borrow_history_returns_409_no_side_effects(self, db_session):
+        """Failure: a bot that borrowed via deal-exchange cannot be deleted,
+        and the refusal happens before any order cancellation is attempted."""
+        from fastapi import HTTPException
+        from app.bot_routers.bot_crud_router import delete_bot
+
+        user = _make_user(db_session, email="delborrow@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user, name="BorrowerBot")
+        lender = await _make_bot(db_session, user, name="LenderBot")
+        account, group = await _make_account_group(db_session)
+        await _seed_exchange_event(db_session, account, group, bot.id, lender.id, "cycle-borrow")
+
+        with patch(
+            "app.services.pending_order_cancel.cancel_pending_for_bots",
+            new_callable=AsyncMock,
+        ) as mock_cancel:
+            with pytest.raises(HTTPException) as exc_info:
+                await delete_bot(bot_id=bot.id, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 409
+        assert "deal-exchange history" in exc_info.value.detail
+        mock_cancel.assert_not_awaited()
+        assert await db_session.get(Bot, bot.id) is not None
+
+    @pytest.mark.asyncio
+    async def test_delete_bot_with_lender_history_returns_409_no_side_effects(self, db_session):
+        """Failure: a bot that only lent via deal-exchange cannot be deleted
+        either (legs RESTRICT-reference the lender), with no side effects."""
+        from fastapi import HTTPException
+        from app.bot_routers.bot_crud_router import delete_bot
+
+        user = _make_user(db_session, email="dellender@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        borrower = await _make_bot(db_session, user, name="BorrowerBot")
+        bot = await _make_bot(db_session, user, name="LenderOnlyBot")
+        account, group = await _make_account_group(db_session)
+        await _seed_exchange_event(db_session, account, group, borrower.id, bot.id, "cycle-lend")
+
+        with patch(
+            "app.services.pending_order_cancel.cancel_pending_for_bots",
+            new_callable=AsyncMock,
+        ) as mock_cancel:
+            with pytest.raises(HTTPException) as exc_info:
+                await delete_bot(bot_id=bot.id, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 409
+        assert "deal-exchange history" in exc_info.value.detail
+        mock_cancel.assert_not_awaited()
+        assert await db_session.get(Bot, bot.id) is not None
+
+    @pytest.mark.asyncio
+    async def test_delete_bot_with_reversed_history_returns_409_no_side_effects(self, db_session):
+        """Failure: history that was fully given back still blocks deletion —
+        the append-only ledger rows survive the reversal."""
+        from fastapi import HTTPException
+        from app.bot_routers.bot_crud_router import delete_bot
+
+        user = _make_user(db_session, email="delreversed@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user, name="ReversedBot")
+        lender = await _make_bot(db_session, user, name="ReversedLender")
+        account, group = await _make_account_group(db_session)
+        borrow = await _seed_exchange_event(
+            db_session, account, group, bot.id, lender.id, "cycle-borrow")
+        await _seed_exchange_event(
+            db_session, account, group, bot.id, lender.id, "cycle-giveback",
+            kind="giveback_reversal", reverses_event_id=borrow.id)
+
+        with patch(
+            "app.services.pending_order_cancel.cancel_pending_for_bots",
+            new_callable=AsyncMock,
+        ) as mock_cancel:
+            with pytest.raises(HTTPException) as exc_info:
+                await delete_bot(bot_id=bot.id, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 409
+        assert "deal-exchange history" in exc_info.value.detail
+        mock_cancel.assert_not_awaited()
+        assert await db_session.get(Bot, bot.id) is not None
 
 
 # =============================================================================
