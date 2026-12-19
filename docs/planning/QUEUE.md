@@ -249,7 +249,10 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   FE M6 (read-only expense row dedup) **DONE** (one
   ExpenseRowDisplay for both paths; read-only rows regain the
   Blocked branch and monthly-contribution line);
-  FE M7/M8/L1; Python L2
+  FE M7 + M8 **DONE** (pctOfMax zero-ceiling guards in the
+  rebalancer display; ≥40px tap targets + aria-labels on the
+  Reports mobile actions, PropGuard refresh, USDebtCard history);
+  FE L1; Python L2
   (news_sources.py split).
 - **Deferred, deliberately:** Python M1's second site
   (`services/rebalance/rebalancer_gates.py`) - the rebalance

@@ -263,8 +263,9 @@ export function PropGuardStatus({ account }: PropGuardStatusProps) {
           </div>
           <button
             onClick={() => { setLoading(true); fetchStatus() }}
-            className="p-1.5 hover:bg-slate-700 rounded transition-colors"
+            className="p-1.5 min-w-[40px] min-h-[40px] inline-flex items-center justify-center hover:bg-slate-700 rounded transition-colors"
             title="Refresh status"
+            aria-label="Refresh status"
           >
             <RefreshCw className="w-3.5 h-3.5 text-slate-400" />
           </button>

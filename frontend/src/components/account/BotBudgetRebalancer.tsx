@@ -92,6 +92,13 @@ function buildSlots(group: RebalancerCurrencyGroup): BotSlotState[] {
   }))
 }
 
+/** Percent of a group's max, safe at a zero ceiling (M7): a group
+ *  with max_total_pct 0 has no scale — bars/markers render at 0,
+ *  never Infinity/NaN. */
+function pctOfMax(value: number, max: number): number {
+  return max > 0 ? (value / max) * 100 : 0
+}
+
 function totalEnabled(slots: BotSlotState[]): number {
   return slots.filter((s) => s.enabled).reduce((sum, s) => sum + s.target_pct, 0)
 }
@@ -662,7 +669,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                             : 'bg-emerald-500'
                         }`}
                         style={{
-                          width: `${Math.min(100, (total / group.max_total_pct) * 100)}%`,
+                          width: `${Math.min(100, pctOfMax(total, group.max_total_pct))}%`,
                         }}
                       />
                     </div>
@@ -885,7 +892,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                         Math.abs(effectivePct - slot.target_pct) >= LIVE_DELTA_THRESHOLD
                       const livePct = bot.budget_percentage
                       const markerLeft = Math.min(
-                        100, Math.max(0, (livePct / group.max_total_pct) * 100)
+                        100, Math.max(0, pctOfMax(livePct, group.max_total_pct))
                       )
                       return (
                         <div
