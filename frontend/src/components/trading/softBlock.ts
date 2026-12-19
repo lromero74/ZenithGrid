@@ -1,4 +1,5 @@
 import { authFetch } from '../../services/api'
+import { formatUsd } from '../../utils/numberFormat'
 
 // Soft-block losers: bottom-N pairs by 30d realized USD PnL, per account.
 // Rank 1 is the worst loser (backend worst-first ordering). The by-pair
@@ -152,7 +153,7 @@ export function softBlockReason(
   ofM: number,
   windowDays: number,
 ): string {
-  const loss = pair.pnl_usd < 0 ? `-$${Math.abs(pair.pnl_usd).toFixed(2)}` : `$${pair.pnl_usd.toFixed(2)}`
+  const loss = formatUsd(pair.pnl_usd)
   return (
     `Soft-blocked: #${pair.rank} of ${ofM}, ${loss} ${windowDays}d, this account. ` +
     `New deals only — open deals unaffected.`

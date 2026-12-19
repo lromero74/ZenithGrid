@@ -579,8 +579,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         <div className="px-3 py-2 bg-blue-900/20 border border-blue-800/30 rounded-lg">
           <p className="text-xs text-blue-300">
             {transferSummary.last_30d_net_deposits_usd > 0
-              ? `$${transferSummary.last_30d_net_deposits_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} deposited`
-              : `$${Math.abs(transferSummary.last_30d_net_deposits_usd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} withdrawn`}
+              ? `${formatUsd(transferSummary.last_30d_net_deposits_usd)} deposited`
+              : `${formatUsd(Math.abs(transferSummary.last_30d_net_deposits_usd))} withdrawn`}
             {' '}in the last 30 days — % rates reflect current capital base
           </p>
         </div>
@@ -837,7 +837,7 @@ const BotCard = memo(function BotCard({
                 stats.total_profit_quote >= 0 ? 'text-green-400' : 'text-red-400'
               }`}>
                 {stats.quote_currency === 'USD'
-                  ? `${stats.total_profit_quote >= 0 ? '+' : ''}$${Math.abs(stats.total_profit_quote).toFixed(2)}`
+                  ? `${stats.total_profit_quote >= 0 ? '+' : ''}${formatUsd(stats.total_profit_quote)}`
                   : `${stats.total_profit_quote >= 0 ? '+' : ''}${formatCrypto(stats.total_profit_quote, 6)} BTC`
                 }
               </span>
