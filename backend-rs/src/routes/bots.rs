@@ -86,10 +86,7 @@ pub fn router() -> Router<AppState> {
             "/api/bots/rebalancer",
             get(get_rebalancer_state).put(save_rebalancer),
         )
-        .route(
-            "/api/bots/rebalancer/ledger",
-            get(get_deal_exchange_ledger),
-        )
+        .route("/api/bots/rebalancer/ledger", get(get_deal_exchange_ledger))
         .route("/api/bots/validate-config", post(validate_bot_config))
         .route(
             "/api/bots/{bot_id}",
@@ -4780,7 +4777,11 @@ async fn get_deal_exchange_ledger(
         n += 1;
         sql.push_str(&format!(" AND e.group_id = ${n}"));
     }
-    sql.push_str(&format!(" ORDER BY e.id DESC LIMIT ${} OFFSET ${}", n + 1, n + 2));
+    sql.push_str(&format!(
+        " ORDER BY e.id DESC LIMIT ${} OFFSET ${}",
+        n + 1,
+        n + 2
+    ));
     let mut q = sqlx::query_as::<_, LedgerEventRow>(&sql).bind(account_id);
     if let Some(g) = group_id {
         q = q.bind(g);
