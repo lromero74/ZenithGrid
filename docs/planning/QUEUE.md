@@ -128,6 +128,16 @@ tag) before any activation of a v5.0.20-line Rust binary.
    `backend/app/services/expense_service.py` as merged in PR #91;
    parity scenarios are the spec) AND regenerate
    `parity/route_ledger.json` — in one change.
+   Note (Dec 19): the reports-port PR's full-parity CI also found
+   the wave-1 parity mirrors — the Python fail-open markers from
+   commit `3769cf224` (PR #101) had no Rust mirrors on bot stats
+   (`budget_data_available` + null budget fields when unavailable)
+   or the aggregate-value route (`partial`/`errors`, incl. the
+   no-client `client` error). Those 9 failures were the only other
+   red in that run, and the mirrors are FIXED in
+   `backend-rs/src/routes/bots.rs` / `accounts.rs` (branch
+   `fix/wave1-rust-parity-mirrors`); the two affected parity files
+   are fully green locally.
 2. Cut the NEXT rust tag from the fixed main (never activate the
    0.9.92 binaries) and rebuild via `deployment/rust/ship-rust.sh`
    gates 1–3, 5–6.
