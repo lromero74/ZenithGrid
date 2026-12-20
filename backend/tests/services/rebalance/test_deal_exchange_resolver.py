@@ -244,6 +244,84 @@ async def test_flagged_group_ledger_failure_fails_closed_lender_and_borrower(
     assert any(r.levelno >= logging.ERROR for r in caplog.records)
 
 
+class TestCachedGroupSurvivesOriginatingSessionClose:
+    """Regression (Dec 20, production v5.0.21): the rebalancer-group cache
+    held LIVE ORM rows. bot_runner opens a short-lived session per cycle;
+    once that session rolled back/closed, the cached BotRebalancerGroup was
+    detached and expired, and _load_state's read of ``group.enabled``
+    (outside the try, before the exchange-flag check) raised
+    DetachedInstanceError every cycle — for flag-OFF groups too. The cache
+    must hold immutable scalar snapshots so cross-session reads can never
+    detach."""
+
+    async def _fresh_session(self, db_session):
+        from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+        factory = async_sessionmaker(
+            db_session.bind, class_=AsyncSession, expire_on_commit=False
+        )
+        return factory()
+
+    @pytest.mark.asyncio
+    async def test_flag_off_group_read_after_originating_session_closes(
+        self, db_session, _clean_state,
+    ):
+        from app.services.rebalance.rebalancer_gates import get_bot_rebalancer_group
+
+        account, group, a, _b, _borrow = await _group_with_borrow(
+            db_session, email="dx-resolver-detached-off@example.com", exchange=False,
+        )
+        # Populate the cache from THIS session, as the monitor path does.
+        cached = await get_bot_rebalancer_group(db_session, account.id, "USD")
+        assert cached is not None and cached.enabled is True
+        account_id, group_id, bot_id = account.id, group.id, a.id
+        # The originating session goes away (rollback expires its ORM rows;
+        # close detaches them) — the per-cycle shape in bot_runner.
+        await db_session.rollback()
+        await db_session.close()
+
+        session2 = await self._fresh_session(db_session)
+        try:
+            snap = await get_bot_rebalancer_group(session2, account_id, "USD")
+            assert snap is not None
+            assert snap.id == group_id
+            assert snap.enabled is True
+            assert snap.deal_exchange_enabled is False
+            bot2 = await session2.get(Bot, bot_id)
+            assert await effective_counting_max(session2, bot2, 10) == 10
+            assert await load_bot_derived_state(session2, bot2) is None
+        finally:
+            await session2.close()
+
+    @pytest.mark.asyncio
+    async def test_flag_on_group_read_after_originating_session_closes(
+        self, db_session, _clean_state,
+    ):
+        from app.services.rebalance.rebalancer_gates import get_bot_rebalancer_group
+
+        account, group, a, b, _borrow = await _group_with_borrow(
+            db_session, email="dx-resolver-detached-on@example.com", exchange=True,
+        )
+        cached = await get_bot_rebalancer_group(db_session, account.id, "USD")
+        assert cached is not None and cached.deal_exchange_enabled is True
+        a_id, b_id = a.id, b.id
+        await db_session.rollback()
+        await db_session.close()
+
+        session2 = await self._fresh_session(db_session)
+        try:
+            borrower = await session2.get(Bot, a_id)
+            lender = await session2.get(Bot, b_id)
+            # Borrower gained 1 slot; lender surrendered 2 — resolved from
+            # the cached snapshot's group id, no DetachedInstanceError.
+            assert await effective_counting_max(session2, borrower, 10) == 11
+            assert await effective_counting_max(session2, lender, 5) == 3
+            state = await load_bot_derived_state(session2, borrower)
+            assert state is not None and state.net_borrowed_slots == 1
+        finally:
+            await session2.close()
+
+
 @pytest.mark.asyncio
 async def test_flag_off_group_ledger_failure_still_returns_configured(
     db_session, _clean_state, monkeypatch,

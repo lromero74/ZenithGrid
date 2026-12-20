@@ -366,8 +366,19 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
         )
         # Persist the computed status on the group row so web GETs serve
         # live values; rides the existing commit below, never a new one.
-        stamp_dynamic_max_status(group, status)
-        stamped = True
+        # The cached group above is an immutable snapshot (rebalancer_gates
+        # never hands out live rows), so stamp the live row in THIS session.
+        from app.models.trading import BotRebalancerGroup
+
+        live_group = (await db.execute(
+            select(BotRebalancerGroup).where(
+                BotRebalancerGroup.account_id == account_id,
+                BotRebalancerGroup.base_currency == base_currency,
+            )
+        )).scalar_one_or_none()
+        if live_group is not None:
+            stamp_dynamic_max_status(live_group, status)
+            stamped = True
         if dynamic_enabled:
             cap_pct = status.effective_max_pct
             if not suggest_only:

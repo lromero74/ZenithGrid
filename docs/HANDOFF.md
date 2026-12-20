@@ -1,5 +1,31 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (URGENT: trader DetachedInstanceError on rebalancer-group cache — fixed, patch release follows)
+
+Production v5.0.21's trader threw `DetachedInstanceError` on
+`BotRebalancerGroup` every cycle (Fedora trader log, 13:05 UTC):
+`bot_runner` → `effective_counting_max` →
+`deal_exchange_resolver.py:88`. Root cause:
+`rebalancer_gates.get_bot_rebalancer_group` cached the LIVE ORM row
+for 60s; the populating session is per-cycle and short-lived, so the
+cached row was detached and expired by the next read — and the
+resolver reads `group.enabled` outside its try block, BEFORE the
+`deal_exchange_enabled` check, so groups with the exchange OFF crashed
+identically. Fix (this PR): the cache now stores an immutable scalar
+snapshot (`BotRebalancerGroupSnapshot`, every scalar column copied
+while the row is session-bound); all four cache consumers (resolver,
+bull-flag, scanner gates, adaptive pass) only ever read scalar fields.
+The one write-through consumer — the adaptive pass's dynamic-max
+stamp — now stamps the live row loaded in its own session instead of
+the cached object. Regression tests populate the cache in one session,
+roll it back and close it, then read through the resolver in a second
+session (flag off AND flag on with a live borrow). If the v5.0.21
+train is idle when this merges, it ships immediately as patch
+**v5.0.22** via zgctl; otherwise it rides the next train — either way
+the trader-log error count is the verification signal. The shadow
+failure growth GPT noted alongside (22837→23185) is NOT explained by
+this defect and still needs its own triage.
+
 ## Update 2026-12-20 (v5.0.21 / rust-0.9.93 release cut — ship chain in flight)
 
 Release **v5.0.21** (Rust **rust-0.9.93**) cut from main

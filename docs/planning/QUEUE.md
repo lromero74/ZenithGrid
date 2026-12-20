@@ -556,6 +556,15 @@ still run the uncapped rust-0.9.91 code.
 
 ## Closed (so nobody re-opens them)
 
+- **Trader DetachedInstanceError on the rebalancer-group cache:
+  FIXED** (Dec 20, 2026). `rebalancer_gates` cached live ORM rows;
+  once the per-cycle session closed, the resolver's `group.enabled`
+  read (outside its try, before the exchange-flag check) crashed
+  every cycle for flag-off groups too. The cache now stores immutable
+  scalar snapshots (`BotRebalancerGroupSnapshot`); the adaptive pass
+  stamps the live row from its own session. Regression: cross-session
+  cache reads, flag off and on. Ships as patch v5.0.22 if the
+  v5.0.21 train is idle at merge, else the next train.
 - **News-catalog generator: DONE** (PR #93, merged). The lost
   `/tmp/gen_news_static.py` was recreated as
   `scripts/gen_news_static.py`, proven byte-identical against the
