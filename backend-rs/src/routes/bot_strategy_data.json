@@ -656,6 +656,33 @@
     "type": "float"
    },
    {
+    "display_name": "Thin-Book Exit",
+    "max_value": null,
+    "min_value": null,
+    "name": "thin_book_exit_mode",
+    "options": [
+     "market_chunks",
+     "limit_ladder"
+    ],
+    "type": "str"
+   },
+   {
+    "display_name": "Ladder Steps",
+    "max_value": 5.0,
+    "min_value": 2.0,
+    "name": "thin_book_ladder_steps",
+    "options": null,
+    "type": "int"
+   },
+   {
+    "display_name": "Ladder Step %",
+    "max_value": 5.0,
+    "min_value": 0.05,
+    "name": "thin_book_ladder_step_pct",
+    "options": null,
+    "type": "float"
+   },
+   {
     "display_name": "Simulate Slippage (Paper Trading)",
     "max_value": null,
     "min_value": null,

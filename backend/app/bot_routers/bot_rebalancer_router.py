@@ -5,8 +5,8 @@ GET  /api/bots/rebalancer?account_id=...
     Returns all currency groups for the account, each with participating bots.
 
 PUT  /api/bots/rebalancer
-    Saves the rebalancer state: updates group settings + writes budget_percentage
-    to all participating bots.
+    Saves the rebalancer state: updates group settings + each bot's
+    rebalancer fields only. Never writes budget_percentage (user config).
 """
 
 import logging
@@ -133,8 +133,8 @@ async def save_rebalancer(
     Saves rebalancer settings for one currency group.
     - Upserts BotRebalancerGroup
     - For each bot slot: updates bot_rebalancer_enabled, bot_rebalancer_target_pct
-    - For participating bots: writes budget_percentage = target_pct (write-through)
-    - For opted-out bots: clears bot_rebalancer_enabled flag (does NOT touch budget_percentage)
+    - Never writes budget_percentage: that is user-owned bot config, for
+      participating and opted-out bots alike
     """
     # Verify account ownership
     acc_q = await db.execute(
@@ -225,14 +225,12 @@ async def save_rebalancer(
                 detail="One or more bots not found or not yours",
             )
 
-        # Apply slot updates
+        # Apply slot updates: rebalancer fields only. budget_percentage is
+        # user-owned bot config and is never assigned here.
         for slot in payload.bots:
             bot = bots_by_id[slot.bot_id]
             bot.bot_rebalancer_enabled = slot.enabled
             bot.bot_rebalancer_target_pct = slot.target_pct
-            if slot.enabled:
-                # Write-through: push the slider value into the bot's live budget
-                bot.budget_percentage = slot.target_pct
 
     await db.commit()
     return {"ok": True}

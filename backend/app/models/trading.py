@@ -415,6 +415,11 @@ class BotRebalancerGroup(Base):
     # Adaptive mode: lend idle bots' unused share to full bots as a temporary
     # soft-ceiling bump (reversible; totals still capped at max_total_pct).
     adaptive_enabled = Column(Boolean, default=False)
+    # Deal-exchange rebalancing (migration 121): slot-exchange engine
+    # for this group. Defaults OFF — an old binary ignores the flag and
+    # the ledger, so a mixed-version window degrades to today's
+    # behavior, never to a half-exchange (synthesis §8).
+    deal_exchange_enabled = Column(Boolean, default=False, nullable=False)
     # Adaptive intensity: light (lenders keep a two-deal reserve), medium
     # (one-deal ask, one-deal reserve — the original behavior), heavy
     # (borrowers ask two deals per pass). Unknown values fail closed to

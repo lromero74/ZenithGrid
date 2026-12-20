@@ -1386,6 +1386,144 @@ class TestGetPnlTimeseries:
         assert result["summary"][0]["profit_btc"] == 0.002
 
 
+class TestGetPnlTimeseriesRangeStats:
+    """range_stats on GET /positions/pnl-timeseries (code-quality FE M3):
+    the range-scoped totals / by_pair / most_profitable_bot the PnL chart
+    used to recompute client-side from the summary rows."""
+
+    @pytest.mark.asyncio
+    async def test_range_stats_default_to_all_time(self, db_session):
+        from app.position_routers.position_query_router import get_pnl_timeseries
+
+        user, account = await _create_user_with_account(db_session)
+        bot = await _create_bot(db_session, user, account, name="Range Bot")
+        await _create_position(
+            db_session, account, bot=bot, status="closed",
+            closed_at=utcnow() - timedelta(days=90),
+            profit_usd=50.0, profit_quote=0.001,
+            btc_usd_price_at_close=50000.0, product_id="ETH-USD",
+        )
+        await _create_position(
+            db_session, account, bot=bot, status="closed",
+            closed_at=utcnow() - timedelta(days=1),
+            profit_usd=5.0, profit_quote=0.0001,
+            btc_usd_price_at_close=50000.0, product_id="SOL-USD",
+        )
+
+        result = await get_pnl_timeseries(
+            account_id=None, db=db_session, current_user=user,
+        )
+
+        stats = result["range_stats"]
+        assert stats["range"] == "all"
+        assert stats["total_pnl_usd"] == 55.0
+        assert stats["closed_trades"] == 2
+        assert [p["pair"] for p in stats["by_pair"]] == ["ETH-USD", "SOL-USD"]
+        assert stats["most_profitable_bot"]["bot_id"] == bot.id
+        assert stats["most_profitable_bot"]["total_pnl_usd"] == 55.0
+
+    @pytest.mark.asyncio
+    async def test_range_stats_exclude_positions_before_the_cutoff(self, db_session):
+        from app.position_routers.position_query_router import get_pnl_timeseries
+
+        user, account = await _create_user_with_account(db_session)
+        bot = await _create_bot(db_session, user, account, name="Cutoff Bot")
+        await _create_position(
+            db_session, account, bot=bot, status="closed",
+            closed_at=utcnow() - timedelta(days=40),
+            profit_usd=100.0, profit_quote=0.002,
+            btc_usd_price_at_close=50000.0, product_id="ETH-USD",
+        )
+        await _create_position(
+            db_session, account, bot=bot, status="closed",
+            closed_at=utcnow() - timedelta(days=1),
+            profit_usd=5.0, profit_quote=0.0001,
+            btc_usd_price_at_close=50000.0, product_id="SOL-USD",
+        )
+
+        result = await get_pnl_timeseries(
+            account_id=None, range_key="30d", db=db_session, current_user=user,
+        )
+
+        stats = result["range_stats"]
+        assert stats["range"] == "30d"
+        assert stats["total_pnl_usd"] == 5.0
+        assert stats["closed_trades"] == 1
+        assert [p["pair"] for p in stats["by_pair"]] == ["SOL-USD"]
+        # The all-time aggregates are untouched by the range.
+        assert len(result["summary"]) == 2
+
+        # 1y reaches back past both positions (the chart's old client-side
+        # filter had no 1y case and showed an empty range).
+        result_1y = await get_pnl_timeseries(
+            account_id=None, range_key="1y", db=db_session, current_user=user,
+        )
+        assert result_1y["range_stats"]["total_pnl_usd"] == 105.0
+        assert result_1y["range_stats"]["closed_trades"] == 2
+
+    @pytest.mark.asyncio
+    async def test_range_stats_do_not_bleed_across_accounts_or_users(self, db_session):
+        from app.position_routers.position_query_router import get_pnl_timeseries
+
+        user, account = await _create_user_with_account(db_session)
+        bot = await _create_bot(db_session, user, account, name="Scoped Bot")
+        await _create_position(
+            db_session, account, bot=bot, status="closed",
+            closed_at=utcnow() - timedelta(days=1),
+            profit_usd=7.0, profit_quote=0.00014,
+            btc_usd_price_at_close=50000.0, product_id="ETH-USD",
+        )
+
+        # Second account of the SAME user.
+        account2 = Account(
+            user_id=user.id, name="Second", type="cex", is_active=True,
+            created_at=utcnow(),
+        )
+        db_session.add(account2)
+        await db_session.flush()
+        bot2 = await _create_bot(db_session, user, account2, name="Scoped Bot 2")
+        await _create_position(
+            db_session, account2, bot=bot2, status="closed",
+            closed_at=utcnow() - timedelta(days=1),
+            profit_usd=900.0, profit_quote=0.018,
+            btc_usd_price_at_close=50000.0, product_id="ETH-USD",
+        )
+
+        # A different user's account.
+        user2 = User(
+            email="range2@test.com", hashed_password="<redacted>",
+            is_active=True, created_at=utcnow(),
+        )
+        db_session.add(user2)
+        await db_session.flush()
+        account3 = Account(
+            user_id=user2.id, name="Other", type="cex", is_active=True,
+            created_at=utcnow(),
+        )
+        db_session.add(account3)
+        await db_session.flush()
+        bot3 = await _create_bot(db_session, user2, account3, name="Scoped Bot 3")
+        await _create_position(
+            db_session, account3, bot=bot3, status="closed",
+            closed_at=utcnow() - timedelta(days=1),
+            profit_usd=700.0, profit_quote=0.014,
+            btc_usd_price_at_close=50000.0, product_id="ETH-USD",
+        )
+
+        scoped = await get_pnl_timeseries(
+            account_id=account.id, range_key="30d",
+            db=db_session, current_user=user,
+        )
+        assert scoped["range_stats"]["total_pnl_usd"] == 7.0
+
+        unscoped = await get_pnl_timeseries(
+            account_id=None, range_key="30d",
+            db=db_session, current_user=user,
+        )
+        # Both of the user's own accounts, never the other user's.
+        assert unscoped["range_stats"]["total_pnl_usd"] == 907.0
+
+
 # =============================================================================
 # GET /positions/completed/stats
 # =============================================================================

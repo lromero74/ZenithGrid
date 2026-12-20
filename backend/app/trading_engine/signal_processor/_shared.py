@@ -198,13 +198,18 @@ def _calculate_market_context_with_indicators(
                     result["macd_signal_12_26_9"] = signal_line
                     result["macd_histogram_12_26_9"] = histogram
 
+            result[f"{timeframe}_indicators_valid"] = True
+
         except Exception as e:
-            logger.warning(f"Error calculating {timeframe} indicators: {e}")
-            result[f"{timeframe}_bb_percent"] = 50.0
-            result[f"{timeframe}_bb_upper_20_2"] = current_price
-            result[f"{timeframe}_bb_lower_20_2"] = current_price
-            result[f"{timeframe}_bb_middle_20_2"] = current_price
-            result[f"{timeframe}_price"] = current_price
+            # Fail fast (finding M2): a calculation fault is NOT "market is
+            # neutral". Fabricating BB values here would feed invented
+            # inputs to sell decisions; instead mark the timeframe invalid
+            # and let the sell path skip the cycle (force sells exempt).
+            logger.warning(
+                f"Error calculating {timeframe} indicators: {e} "
+                f"— marking {timeframe} indicators invalid for this cycle"
+            )
+            result[f"{timeframe}_indicators_valid"] = False
 
     return result
 
@@ -531,14 +536,41 @@ async def calculate_soft_ceiling(
     Determines how many deals the bot can safely open while ensuring every deal
     (including all safety orders) can meet the exchange's minimum order size
     for the 'most expensive' coin in the bot's selected pairs.
+
+    Deal exchange (Step 1c, B1/T2): the RETURN value is the COUNTING max —
+    every clamp below is applied against the effective max (configured +
+    net borrowed slots, from the one resolver). The pre-exchange SIZING max
+    (same pipeline, configured clamp basis) is recorded on
+    ``ctx.sizing_max_deals``; split divisors must use that field, never
+    this return value, so borrowed slots never resize deals.
     """
+    from app.services.rebalance.deal_exchange_resolver import effective_counting_max
+
     bot, strategy, exchange = ctx.bot, ctx.strategy, ctx.exchange
+    # Duck-typed contexts without a DB session cannot consult the ledger:
+    # counting falls back to the configured basis (the resolver's own
+    # non-participant result).
+    ctx_db = getattr(ctx, "db", None)
     if not is_soft_ceiling_enabled(bot):
-        return strategy.config.get("max_concurrent_deals", 1)
+        # Soft-ceiling-off path: no budget clamp at all, but the counting
+        # max still carries borrowed slots (Attack 2: this early return
+        # bypassed the clamp entirely, so the resolver applies here too).
+        configured = int(strategy.config.get("max_concurrent_deals", 1) or 1)
+        ctx.sizing_max_deals = configured
+        if ctx_db is None:
+            return configured
+        return await effective_counting_max(ctx_db, bot, configured)
 
     # 1. Total bot budget
     total_budget = bot.get_reserved_balance(aggregate_value)
     if total_budget <= 0:
+        ctx.sizing_max_deals = 1
+        # Zero-counting invariant: a fully lent bot (counting max 0) stays
+        # at 0 even on this no-budget early return; sizing keeps its 1.
+        if ctx_db is not None:
+            _configured = get_configured_max_concurrent_deals(strategy.config)
+            if await effective_counting_max(ctx_db, bot, _configured) == 0:
+                return 0
         return 1
 
     # 2. Get DCA multiplier (total capital needed for 1 full deal cycle relative to base order)
@@ -559,20 +591,51 @@ async def calculate_soft_ceiling(
     # Safe estimate: 1 deal needs (max_min_quote * multiplier)
     required_per_deal = max_min_quote * multiplier
 
-    # 5-6. Effective max deals = floor(budget / per-deal), clamped to 1..user max
+    # 5-6. Effective max deals = floor(budget / per-deal), clamped to 1..user max.
+    # Two bases from the same budget-derived figure (Step 1c): SIZING clamps
+    # to the configured user max; COUNTING clamps to the resolver's
+    # effective max (configured + net borrowed slots). The budget-derived
+    # cap itself is computed from the configured budget either way — only
+    # the clamp's ceiling changes.
     user_max = get_configured_max_concurrent_deals(strategy.config)
-    effective_max = soft_ceiling_max(total_budget, required_per_deal, user_max)
+    counting_user_max = (
+        user_max if ctx_db is None else await effective_counting_max(ctx_db, bot, user_max)
+    )
+    sizing_max = soft_ceiling_max(total_budget, required_per_deal, user_max)
+    # Zero-counting invariant (GPT review fix 2): soft_ceiling_max clamps
+    # its result to >= 1 — correct for sizing/configured paths, but a
+    # counting user max of 0 (a fully lent bot) must stay 0, so the
+    # counting value bypasses the clamp instead of being raised to 1.
+    effective_max = (
+        0 if counting_user_max == 0
+        else soft_ceiling_max(total_budget, required_per_deal, counting_user_max)
+    )
 
     # 7. Dynamic decay (single choke point; default off, grid skips). A failure
     # keeps the budget-derived cap (the looser, never-surprising direction).
+    # The sizing path keeps the recompute+persist call exactly as before;
+    # the counting path applies the stored cap read-side against the
+    # counting user max (apply_stored_dynamic_cap is the authoritative
+    # read-side application, so the recompute runs once).
     try:
-        effective_max = await apply_dynamic_ceiling(ctx.db, bot, effective_max, user_max)
+        sizing_max = await apply_dynamic_ceiling(ctx.db, bot, sizing_max, user_max)
+        from app.trading_engine.dynamic_ceiling import apply_stored_dynamic_cap
+        effective_max = apply_stored_dynamic_cap(bot, effective_max, counting_user_max)
     except Exception as exc:
         logger.warning("Dynamic ceiling decay skipped for bot %s: %s", getattr(bot, "id", None), exc)
+    # Dynamic step audit: apply_stored_dynamic_cap only lowers via min()
+    # (its inner clamp_dynamic_cap floors at 1, but min(0, 1) == 0), so it
+    # cannot raise a zero counting max — re-assert anyway so the invariant
+    # does not depend on that implementation detail.
+    if counting_user_max == 0:
+        effective_max = 0
 
     # 8. Rebalance-pending hysteresis: target pct only selects tracked bots;
     # gated, clamp to the last UNGATED committed anchor (recompute-then-commit);
-    # ungated, commit the recomputed value.
+    # ungated, commit the recomputed value. Step 1c anchor rule: the anchor
+    # stores the COUNTING max (this function's return, as before), and while
+    # gated it clamps BOTH the counting and the sizing values — a gated bot's
+    # caps never exceed the last committed counting max on either basis.
     from app.services.rebalance.rebalancer_gates import is_rebalancer_gated
     _target_configured = bool(
         getattr(bot, "bot_rebalancer_enabled", False)
@@ -590,9 +653,19 @@ async def calculate_soft_ceiling(
                     int(_anchor), bot.id, effective_max,
                 )
                 effective_max = int(_anchor)
+            if _anchor is not None and sizing_max > int(_anchor):
+                sizing_max = int(_anchor)
         else:
             _soft_ceiling_committed[bot.id] = effective_max
 
+    # Hysteresis step audit: the gated branch only ever lowers
+    # effective_max toward the anchor (never assigns above it) and the
+    # ungated branch only records it, so neither can raise a zero
+    # counting max — re-assert anyway, same rationale as the dynamic step.
+    if counting_user_max == 0:
+        effective_max = 0
+
+    ctx.sizing_max_deals = sizing_max
     logger.info(
         f"  🏠 Soft Ceiling: budget={total_budget:.2f}, "
         f"min_req={max_min_quote:.2f}, mult={multiplier:.1f}, "

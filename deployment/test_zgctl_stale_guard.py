@@ -24,8 +24,9 @@ spec.loader.exec_module(zgctl)  # type: ignore[union-attr]
 class TagHost:
     """Fake host answering git tag queries with a fixed tag set."""
 
-    def __init__(self, tags: list[str]) -> None:
+    def __init__(self, tags: list[str], channel: str | None = None) -> None:
         self.tags = tags
+        self.channel = channel
         self.runs: list[list[str]] = []
         self._now = 1000.0
 
@@ -34,6 +35,10 @@ class TagHost:
         self.runs.append(argv)
         if argv[:2] == ["git", "fetch"]:
             return ""
+        if argv[:2] == ["git", "show"]:
+            if check and self.channel is None:
+                raise zgctl.CommandFailed("show: no channel pointer")
+            return self.channel
         if argv[:2] == ["git", "tag"]:
             if len(argv) == 3:  # --list or --list <pattern>: return all tags
                 return "\n".join(self.tags) + "\n"
@@ -104,6 +109,54 @@ class TestDeployStaleGuard(unittest.TestCase):
             text = "\n".join(report)
             self.assertIn("Dry run", text)
             self.assertIn("allow-stale", text.lower())
+
+
+class TestDeployChannelGuard(unittest.TestCase):
+    """With a stable-channel pointer, the guard's reference is the PROMOTED
+    version, not the newest tag: the stable tag deploys freely while a
+    newer tag is held, a newer tag deploys with a warning (pre-promotion
+    verification), and only a tag below the channel is stale."""
+
+    TAGS = ["v3.63.25", "v3.63.26", "v3.63.27"]
+    CHANNEL = '{"app": "v3.63.26", "installer": "installer-v3.63.26"}'
+
+    def test_channel_stable_tag_deploys_while_newer_tag_held(self):
+        graph = load_graph()
+        host = TagHost(self.TAGS, channel=self.CHANNEL)
+        with tempfile.TemporaryDirectory() as tmp:
+            report = zgctl.deploy(graph, "v3.63.26", host, yes=False,
+                                  from_ref="v3.63.25",
+                                  state_path=Path(tmp) / "state.json")
+            self.assertIn("Dry run", "\n".join(report))
+
+    def test_tag_above_channel_deploys_with_promotion_warning(self):
+        graph = load_graph()
+        host = TagHost(self.TAGS, channel=self.CHANNEL)
+        with tempfile.TemporaryDirectory() as tmp:
+            report = zgctl.deploy(graph, "v3.63.27", host, yes=False,
+                                  from_ref="v3.63.26",
+                                  state_path=Path(tmp) / "state.json")
+            text = "\n".join(report)
+            self.assertIn("Dry run", text)
+            self.assertIn("stable channel", text)
+
+    def test_tag_below_channel_refused(self):
+        graph = load_graph()
+        host = TagHost(self.TAGS, channel=self.CHANNEL)
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(zgctl.DeployError, "v3.63.26"):
+                zgctl.deploy(graph, "v3.63.25", host, yes=False,
+                             from_ref="v3.63.25",
+                             state_path=Path(tmp) / "state.json")
+
+    def test_malformed_channel_falls_back_to_newest_tag(self):
+        graph = load_graph()
+        host = TagHost(self.TAGS, channel="not json")
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(zgctl.DeployError, "v3.63.27"):
+                zgctl.deploy(graph, "v3.63.25", host, yes=False,
+                             from_ref="v3.63.24",
+                             state_path=Path(tmp) / "state.json")
 
 
 if __name__ == "__main__":

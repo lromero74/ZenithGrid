@@ -2,7 +2,7 @@
 
 The slider targets stay the anchor: every pass recomputes effective budgets
 from the targets, so reversibility is structural — when contention disappears
-the outputs equal the targets again and the pass writes the targets back.
+the outputs equal the targets again.
 
 A pass moves percentage points from idle bots to full bots:
 
@@ -16,8 +16,10 @@ A pass moves percentage points from idle bots to full bots:
   ``max_total_pct``. No borrowers or no spare means no-op.
 
 The engine is pure (no DB, no exchange); the caller in this module gathers
-inputs and persists the result into ``Bot.budget_percentage`` (the live
-field — the slider target lives in ``bot_rebalancer_target_pct``).
+inputs and computes the allocations, but persists nothing to any bot row:
+``Bot.budget_percentage`` is user-owned config (set on the bot create/edit
+form) and the rebalancer never writes it. The slider target lives in
+``bot_rebalancer_target_pct``.
 """
 
 import logging
@@ -43,8 +45,9 @@ ADAPTIVE_SNAP_PCT = 0.05
 # Minimum seconds between adaptive passes per (account, currency) group.
 ADAPTIVE_PASS_MIN_INTERVAL_SECONDS = 300
 
-# Only persist effective budgets that moved at least this far from the live
-# value (percentage points) — avoids a DB write every pass once converged.
+# Only count (and log) computed allocations that moved at least this far
+# from the live value (percentage points) — gates the computed-moved
+# count/log so a converged pass stays quiet.
 ADAPTIVE_WRITE_EPSILON_PCT = 0.05
 
 # Lender/borrower intensity: how strongly idle share is lent each pass.
@@ -199,9 +202,12 @@ async def maybe_run_adaptive_pass(runner: Any, db: Any, bot: Any) -> None:
 async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base_currency: str) -> int:
     """Recompute one group's effective budgets from slider targets.
 
-    Returns the number of bots whose live ``budget_percentage`` was rewritten.
-    Scoped strictly to ``account_id`` — a second account (same user or not)
-    is never read or written.
+    Returns the number of bots whose computed allocation differs from their
+    live ``budget_percentage`` beyond ``ADAPTIVE_WRITE_EPSILON_PCT``. The
+    pass persists nothing to any bot row — ``budget_percentage`` is
+    user-owned config; only the dynamic-max status stamp on the group row
+    is committed. Scoped strictly to ``account_id`` — a second account
+    (same user or not) is never read or written.
     """
     from sqlalchemy import select
     from sqlalchemy.exc import DBAPIError
@@ -210,6 +216,10 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
 
     group = await get_bot_rebalancer_group(db, account_id, base_currency)
     if group is None or not getattr(group, "enabled", True):
+        return 0
+    if getattr(group, "deal_exchange_enabled", False):
+        # Mutual exclusion (deal-exchange synthesis): an exchange group
+        # never receives adaptive treatment; the exchange pass owns it.
         return 0
     if not getattr(group, "adaptive_enabled", False):
         return 0
@@ -369,21 +379,20 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
         scaled_states = states
         cap_pct = max_total_pct
     allocations = compute_adaptive_allocations(scaled_states, cap_pct, intensity)
-    by_id = {b.id: b for b in participants}
-    rewritten = 0
+    # Computed only, never persisted: budget_percentage is user-owned config.
+    computed_moved = 0
     for bot_id, effective in allocations.items():
-        bot = by_id[bot_id]
         if abs(effective - live_by_id[bot_id]) > ADAPTIVE_WRITE_EPSILON_PCT:
-            bot.budget_percentage = round(effective, 2)
-            rewritten += 1
-    if rewritten or stamped:
+            computed_moved += 1
+    if stamped:
         await db.commit()
-    if rewritten:
+    if computed_moved:
         moved = {bid: round(eff, 2) for bid, eff in allocations.items() if abs(eff - live_by_id[bid]) > 0}
         logger.info(
-            "Adaptive budgets account=%s %s (%s): %s", account_id, base_currency, intensity, moved
+            "Adaptive budgets computed account=%s %s (%s): %s (not persisted)",
+            account_id, base_currency, intensity, moved,
         )
-    return rewritten
+    return computed_moved
 
 
 async def run_due_adaptive_passes(
@@ -397,9 +406,9 @@ async def run_due_adaptive_passes(
     ``exchange_factory`` builds the per-account exchange client (or None
     when the account has no credentials). Per-group throttling still bounds
     passes to one per interval. Never raises — returns the number of groups
-    whose live budgets were rewritten.
+    whose computed allocations moved (nothing is persisted to bot rows).
     """
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from app.models.trading import BotRebalancerGroup
 
@@ -412,14 +421,17 @@ async def run_due_adaptive_passes(
         result = await db.execute(
             select(BotRebalancerGroup).where(
                 BotRebalancerGroup.enabled.is_(True),
-                BotRebalancerGroup.adaptive_enabled.is_(True),
+                or_(
+                    BotRebalancerGroup.adaptive_enabled.is_(True),
+                    BotRebalancerGroup.deal_exchange_enabled.is_(True),
+                ),
             )
         )
         groups = result.scalars().all()
     except Exception as exc:
         logger.warning("Adaptive group scan skipped: %s", exc)
         return 0
-    rewritten_groups = 0
+    moved_groups = 0
     for group in groups:
         account_id = getattr(group, "account_id", None)
         currency = getattr(group, "base_currency", None)
@@ -431,10 +443,27 @@ async def run_due_adaptive_passes(
             exchange = await exchange_factory(account_id)
             if exchange is None:
                 continue
-            if await run_adaptive_budget_pass(db, exchange, account_id, currency):
-                rewritten_groups += 1
+            if getattr(group, "deal_exchange_enabled", False):
+                # Mutual exclusion (deal-exchange synthesis): an
+                # exchange-enabled group runs the exchange pass INSTEAD
+                # of the adaptive pass; adaptive_enabled is ignored for
+                # it. A disabled group (enabled = false) never reaches
+                # here — the scan filters it out — so its open loans
+                # simply freeze while disabled.
+                from app.services.rebalance.deal_exchange_pass import (
+                    run_deal_exchange_pass,
+                )
+
+                # Throttle-window bucket, matching the adaptive pass cadence.
+                cycle_id = f"tick-{int(time.time() // ADAPTIVE_PASS_MIN_INTERVAL_SECONDS)}"
+                outcome = await run_deal_exchange_pass(
+                    db, exchange, account_id, currency, cycle_id=cycle_id)
+                if outcome.get("events"):
+                    moved_groups += 1
+            elif await run_adaptive_budget_pass(db, exchange, account_id, currency):
+                moved_groups += 1
         except Exception as exc:
             logger.warning(
                 "Adaptive group pass skipped for account %s: %s", account_id, exc,
             )
-    return rewritten_groups
+    return moved_groups

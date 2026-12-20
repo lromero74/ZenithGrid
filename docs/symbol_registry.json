@@ -1133,6 +1133,8 @@
         "__init__",
         "_get_status",
         "_heartbeat",
+        "_record_equity",
+        "_record_equity_failure",
         "_request",
         "buy_eth_with_btc",
         "buy_with_usd",
@@ -1144,6 +1146,7 @@
         "close_all_positions",
         "create_limit_order",
         "create_market_order",
+        "equity_staleness",
         "get_account",
         "get_accounts",
         "get_balance",
@@ -3347,7 +3350,9 @@
         "_slice_new_entry_pairs"
       ]
     },
-    "functions": []
+    "functions": [
+      "_exchange_gate_adjustment"
+    ]
   },
   "backend/app/monitor/scheduler.py": {
     "classes": {},
@@ -4106,6 +4111,7 @@
       "_published_stream_health",
       "build_changelog_cache",
       "cancel_shutdown",
+      "effective_latest_tag",
       "get_ai_provider_info",
       "get_brand_config",
       "get_brand_image",
@@ -4133,6 +4139,7 @@
       "is_update_available",
       "parse_changelog_markdown",
       "prepare_shutdown",
+      "read_release_channel",
       "release_tags",
       "root",
       "set_trading_pair_monitor",
@@ -5423,10 +5430,13 @@
   "backend/app/services/pnl_service.py": {
     "classes": {},
     "functions": [
+      "build_range_stats",
       "calculate_profit",
       "calculate_realized_short_profit",
       "calculate_realized_spot_profit",
+      "empty_range_stats",
       "fee_adjusted_tp_floor",
+      "pnl_range_cutoff",
       "position_exit_fee_rate",
       "resolve_btc_usd_price",
       "resolve_take_profit_mode",
@@ -5536,6 +5546,75 @@
       "run_due_adaptive_passes"
     ]
   },
+  "backend/app/services/rebalance/deal_exchange.py": {
+    "classes": {
+      "BorrowLeg": [
+        "__post_init__",
+        "contribution"
+      ],
+      "BorrowPlan": [
+        "__post_init__",
+        "dust_created_total",
+        "to_event"
+      ],
+      "GiveBackLeg": [
+        "__post_init__"
+      ],
+      "GiveBackPlan": [
+        "__post_init__",
+        "to_event"
+      ],
+      "LedgerEvent": [
+        "__post_init__"
+      ],
+      "LedgerLeg": [
+        "__post_init__"
+      ],
+      "Participant": [
+        "__post_init__",
+        "effective_allowance"
+      ]
+    },
+    "functions": [
+      "_ceil_div",
+      "_frac",
+      "_full_leg",
+      "_solo_leg",
+      "_spare_slots",
+      "derive_state",
+      "plan_borrow",
+      "plan_giveback",
+      "slice_points"
+    ]
+  },
+  "backend/app/services/rebalance/deal_exchange_db.py": {
+    "classes": {},
+    "functions": [
+      "_to_ledger_event",
+      "load_derived_state",
+      "load_exchange_events"
+    ]
+  },
+  "backend/app/services/rebalance/deal_exchange_pass.py": {
+    "classes": {},
+    "functions": [
+      "_append_event",
+      "_dec",
+      "_existing_cycle_keys",
+      "_is_cycle_key_conflict",
+      "_payload_snapshot",
+      "run_deal_exchange_pass"
+    ]
+  },
+  "backend/app/services/rebalance/deal_exchange_resolver.py": {
+    "classes": {},
+    "functions": [
+      "_is_participant",
+      "_load_state",
+      "effective_counting_max",
+      "load_bot_derived_state"
+    ]
+  },
   "backend/app/services/rebalance/dynamic_max.py": {
     "classes": {},
     "functions": [
@@ -5624,7 +5703,9 @@
   "backend/app/services/rebalance/rebalancer_gates.py": {
     "classes": {},
     "functions": [
+      "borrowed_slot_exempt_actual_pct",
       "bot_overweight_actual_pct",
+      "bot_overweight_allowance_pct",
       "clear_gated",
       "clear_overweight",
       "clear_rebalancer_gates_for_account",
@@ -6075,6 +6156,7 @@
       "_open_positions_for_bots",
       "_parse_components",
       "_position_cost_basis_usd",
+      "_realized_speculative_pnl_usd",
       "_speculative_bot_filter",
       "_speculative_bots_for_account",
       "analyze_speculative_calibration",
@@ -6418,10 +6500,12 @@
         "_check_speculative_max_hold",
         "_conditions_for_direction",
         "_evaluate_phase_conditions",
+        "_profit_and_track",
         "analyze_signal",
         "get_definition",
         "should_buy",
         "should_sell",
+        "should_sell_protective",
         "validate_config"
       ]
     },

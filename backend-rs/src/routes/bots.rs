@@ -2492,8 +2492,11 @@ async fn get_bot_stats(
     // Budget via the shared math: paper accounts resolve a DB-priced
     // aggregate (like Python's paper client); keyed live accounts have no
     // fetchable client here, mirroring the offline client-build failure.
-    // Python swallows every failure inside this endpoint into the
-    // `{false, 0.0}` fallback, so resolution errors become `None` here.
+    // Python's endpoint wraps client resolution + the budget calc in one
+    // try: any failure there marks the budget UNKNOWN (`null`/`null` with
+    // `budget_data_available: false`, CQ H3) — never a healthy 0.0/false.
+    // Only a resolved paper aggregate reaches `calculate_budget_utilization`
+    // (whose own unavailable result keeps the concrete 0.0/false values).
     let aggregate = match bot.account_id {
         Some(aid) => {
             let paper: Option<(i32,)> = sqlx::query_as(
@@ -2515,7 +2518,18 @@ async fn get_bot_stats(
         .filter(|p| p.status.as_deref() == Some("open"))
         .collect();
     let prices: HashMap<String, f64> = HashMap::new();
-    let budget = calculate_budget_utilization(&bot, &quote, &open_refs, &prices, aggregate)?;
+    let (insufficient_funds, budget_utilization, budget_available) = match aggregate {
+        Some(value) => {
+            let budget =
+                calculate_budget_utilization(&bot, &quote, &open_refs, &prices, Some(value))?;
+            (
+                json!(budget.insufficient),
+                json!(budget.utilization),
+                budget.available,
+            )
+        }
+        None => (Value::Null, Value::Null, false),
+    };
     Ok(Json(json!({
         "total_positions": total,
         "open_positions": open_count,
@@ -2525,8 +2539,9 @@ async fn get_bot_stats(
         "total_profit_quote": no_neg_zero(total_profit),
         "quote_currency": quote,
         "win_rate": no_neg_zero(win_rate),
-        "insufficient_funds": budget.insufficient,
-        "budget_utilization_percentage": budget.utilization,
+        "insufficient_funds": insufficient_funds,
+        "budget_utilization_percentage": budget_utilization,
+        "budget_data_available": budget_available,
     })))
 }
 
@@ -4812,7 +4827,7 @@ async fn save_rebalancer(
             if slot.enabled {
                 sqlx::query(
                     "UPDATE trading.bots SET bot_rebalancer_enabled = TRUE, \
-                     bot_rebalancer_target_pct = $1, budget_percentage = $1 WHERE id = $2",
+                     bot_rebalancer_target_pct = $1 WHERE id = $2",
                 )
                 .bind(slot.target_pct)
                 .bind(bid)

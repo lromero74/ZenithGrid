@@ -9,6 +9,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Brain, RefreshCw, AlertCircle, DollarSign, Activity, Hash } from 'lucide-react'
 import { aiCostApi, AICostSummary } from '../../services/api'
+import { formatUsd } from '../../utils/numberFormat'
 
 const WINDOW_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 7, label: '7 days' },
@@ -29,7 +30,7 @@ function formatCost(usd: number): string {
   if (usd === 0) return '$0.00'
   if (usd < 0.01) return `$${usd.toFixed(6)}`
   if (usd < 1) return `$${usd.toFixed(4)}`
-  return `$${usd.toFixed(2)}`
+  return formatUsd(usd)
 }
 
 function formatTokens(n: number): string {

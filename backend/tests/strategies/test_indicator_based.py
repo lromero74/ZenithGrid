@@ -1591,9 +1591,10 @@ class TestBidirectionalSoftCeilingSizing:
 
     def _bidir_strategy(self, soft_ceiling: bool):
         # base_order_percentage=100 + no auto-calc → base order == per-position budget,
-        # so the test asserts the divisor directly.
+        # so the test asserts the divisor directly. The budget total arrives as
+        # bot_total_budget (resolved by the caller from the Bot row); the
+        # strategy config deliberately carries no budget_percentage.
         return _make_strategy({
-            "budget_percentage": 20.0,
             "long_budget_percentage": 50.0,
             "short_budget_percentage": 50.0,
             "max_concurrent_deals": 20,
@@ -1608,7 +1609,8 @@ class TestBidirectionalSoftCeilingSizing:
         not the configured max (20). budget=1000×20%=200; long 50%=100; /2 = 50."""
         strategy = self._bidir_strategy(soft_ceiling=True)
         amount = strategy._calculate_bidirectional_order_amount(
-            "long", 0.0, aggregate_usd_value=1000.0, effective_max_deals=2
+            "long", 0.0, aggregate_usd_value=1000.0, effective_max_deals=2,
+            bot_total_budget=200.0,
         )
         assert pytest.approx(amount) == 50.0
 
@@ -1616,7 +1618,8 @@ class TestBidirectionalSoftCeilingSizing:
         """Edge: effective ceiling 1 → no division → full direction budget (100)."""
         strategy = self._bidir_strategy(soft_ceiling=True)
         amount = strategy._calculate_bidirectional_order_amount(
-            "long", 0.0, aggregate_usd_value=1000.0, effective_max_deals=1
+            "long", 0.0, aggregate_usd_value=1000.0, effective_max_deals=1,
+            bot_total_budget=200.0,
         )
         assert pytest.approx(amount) == 100.0
 
@@ -1625,7 +1628,8 @@ class TestBidirectionalSoftCeilingSizing:
         200 × 50% / 20 = 5. (effective_max_deals is ignored when SC is off.)"""
         strategy = self._bidir_strategy(soft_ceiling=False)
         amount = strategy._calculate_bidirectional_order_amount(
-            "long", 0.0, aggregate_usd_value=1000.0, effective_max_deals=2
+            "long", 0.0, aggregate_usd_value=1000.0, effective_max_deals=2,
+            bot_total_budget=200.0,
         )
         assert pytest.approx(amount) == 5.0
 
@@ -1633,7 +1637,7 @@ class TestBidirectionalSoftCeilingSizing:
         """Fallback: SC on but no effective value passed → configured max (20) → 5."""
         strategy = self._bidir_strategy(soft_ceiling=True)
         amount = strategy._calculate_bidirectional_order_amount(
-            "long", 0.0, aggregate_usd_value=1000.0
+            "long", 0.0, aggregate_usd_value=1000.0, bot_total_budget=200.0,
         )
         assert pytest.approx(amount) == 5.0
 
@@ -1645,10 +1649,57 @@ class TestBidirectionalSoftCeilingSizing:
         strategy.config["enable_dynamic_allocation"] = True
         with caplog.at_level(logging.WARNING):
             amount = strategy._calculate_bidirectional_order_amount(
-                "long", 0.0, aggregate_usd_value=1000.0, effective_max_deals=2
+                "long", 0.0, aggregate_usd_value=1000.0, effective_max_deals=2,
+                bot_total_budget=200.0,
             )
         assert pytest.approx(amount) == 50.0  # same result as the flag being off
         assert any("enable_dynamic_allocation" in r.message for r in caplog.records)
+
+
+class TestBidirectionalBudgetAuthority:
+    """The bidirectional budget TOTAL comes from the caller-resolved Bot-row
+    budget (Bot.get_reserved_balance) — never from the strategy config's
+    budget_percentage copy, and never from an invented default (finding M1).
+    The long/short split percentages stay config: they are strategy
+    parameters with no Bot-row counterpart."""
+
+    def _strategy(self, **config_overrides):
+        config = {
+            "long_budget_percentage": 50.0,
+            "short_budget_percentage": 50.0,
+            "max_concurrent_deals": 1,
+            "base_order_type": "percentage",
+            "base_order_percentage": 100.0,
+            "auto_calculate_order_sizes": False,
+            "enable_soft_ceiling": False,
+        }
+        config.update(config_overrides)
+        return _make_strategy(config)
+
+    def test_config_budget_percentage_is_ignored(self):
+        """A stale config budget_percentage (99%) must not move the total:
+        bot_total_budget=200 → long share 50% → 100."""
+        strategy = self._strategy(budget_percentage=99.0)
+        amount = strategy._calculate_bidirectional_order_amount(
+            "long", 0.0, aggregate_usd_value=1000.0, bot_total_budget=200.0,
+        )
+        assert pytest.approx(amount) == 100.0
+
+    def test_missing_bot_total_budget_fails_closed(self):
+        """Aggregate present but no resolved budget → no sizing (0),
+        not a config-percentage or 10%-default derivation."""
+        strategy = self._strategy(budget_percentage=20.0)
+        amount = strategy._calculate_bidirectional_order_amount(
+            "long", 0.0, aggregate_usd_value=1000.0,
+        )
+        assert amount == 0.0
+
+    def test_zero_bot_total_budget_fails_closed(self):
+        strategy = self._strategy()
+        amount = strategy._calculate_bidirectional_order_amount(
+            "long", 0.0, aggregate_usd_value=1000.0, bot_total_budget=0.0,
+        )
+        assert amount == 0.0
 
 
 # =====================================================================

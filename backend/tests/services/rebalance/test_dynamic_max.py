@@ -342,60 +342,77 @@ def _patch_position_deps(open_by_bot, util_by_bot):
 
 
 @pytest.mark.asyncio
-async def test_pass_enforces_effective_max_and_leaves_sliders(db_session, _clean_pass_state):
+async def test_pass_enforces_effective_max_and_leaves_sliders(db_session, _clean_pass_state, caplog):
     """Full SO depth on every open deal -> stress 1 -> effective == floor (80).
 
     Targets 50/50 scale to 40/40; the lender/borrower move conserves, so the
-    group total stays <= 80 while slider targets in the DB are untouched.
+    computed group total stays <= 80 while slider targets in the DB are
+    untouched. The pass persists nothing to bot rows, so the computed
+    allocations are observed in its "(not persisted)" info log: lender 38,
+    borrower 42 (38 + 42 = 80 <= floor); both budgets stay at 50.
     """
+    import logging
+
     user = await _make_user(db_session, "dynmax1@example.com")
     account = await _make_account(db_session, user)
     await _make_group(db_session, account, enforce=True)
     lender = await _make_bot(db_session, user, account, "Lender", 50.0)
     borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
     await db_session.commit()
+    lender_id, borrower_id = lender.id, borrower.id
 
     exchange = _make_exchange()
     p1, p2, p3 = _patch_position_deps(
         {lender.id: [], borrower.id: [_deep_deal() for _ in range(9)]},
         {lender.id: 0.0, borrower.id: 95.0},
     )
-    with p1, p2, p3:
-        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+    with caplog.at_level(logging.INFO, logger="app.services.rebalance.adaptive_budgets"):
+        with p1, p2, p3:
+            moved = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
 
-    assert rewritten == 2
+    assert moved == 2
+    assert f"{{{lender_id}: 38.0, {borrower_id}: 42.0}}" in caplog.text
+    assert "(not persisted)" in caplog.text
     await db_session.refresh(lender)
     await db_session.refresh(borrower)
     assert lender.bot_rebalancer_target_pct == pytest.approx(50.0)
     assert borrower.bot_rebalancer_target_pct == pytest.approx(50.0)
-    assert lender.budget_percentage + borrower.budget_percentage <= FLOOR + 0.01
-    assert borrower.budget_percentage == pytest.approx(42.0)
-    assert lender.budget_percentage == pytest.approx(38.0)
+    assert lender.budget_percentage == pytest.approx(50.0)
+    assert borrower.budget_percentage == pytest.approx(50.0)
 
 
 @pytest.mark.asyncio
-async def test_suggest_only_computes_but_does_not_enforce(db_session, _clean_pass_state):
-    """Default suggest-only: the same stressed pass moves only the adaptive
-    share (48/52) while the surfaced effective max still shows the floor."""
+async def test_suggest_only_computes_but_does_not_enforce(db_session, _clean_pass_state, caplog):
+    """Default suggest-only: the same stressed pass computes the adaptive
+    share at scale 1.0 (48/52, observed in the "(not persisted)" info log —
+    enforcement would have scaled targets first and computed 38/42) while
+    the surfaced effective max still shows the floor. Nothing is persisted:
+    both budgets stay at their pre-pass 50."""
+    import logging
+
     user = await _make_user(db_session, "dynmax2@example.com")
     account = await _make_account(db_session, user)
     await _make_group(db_session, account, enforce=False)
     lender = await _make_bot(db_session, user, account, "Lender", 50.0)
     borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
     await db_session.commit()
+    lender_id, borrower_id = lender.id, borrower.id
 
     exchange = _make_exchange()
     p1, p2, p3 = _patch_position_deps(
         {lender.id: [], borrower.id: [_deep_deal() for _ in range(9)]},
         {lender.id: 0.0, borrower.id: 95.0},
     )
-    with p1, p2, p3:
-        await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+    with caplog.at_level(logging.INFO, logger="app.services.rebalance.adaptive_budgets"):
+        with p1, p2, p3:
+            await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
 
+    assert f"{{{lender_id}: 48.0, {borrower_id}: 52.0}}" in caplog.text
+    assert "(not persisted)" in caplog.text
     await db_session.refresh(lender)
     await db_session.refresh(borrower)
-    assert lender.budget_percentage == pytest.approx(48.0)
-    assert borrower.budget_percentage == pytest.approx(52.0)
+    assert lender.budget_percentage == pytest.approx(50.0)
+    assert borrower.budget_percentage == pytest.approx(50.0)
 
     status = get_dynamic_max_status(account.id, "USDC", ceiling_pct=CEILING, floor_pct=FLOOR)
     assert status.effective_max_pct == pytest.approx(FLOOR)
@@ -431,15 +448,20 @@ async def test_pass_scopes_dynamic_state_to_one_account(db_session, _clean_pass_
 
 
 @pytest.mark.asyncio
-async def test_pass_never_raises_on_unknown_so_data(db_session, _clean_pass_state):
+async def test_pass_never_raises_on_unknown_so_data(db_session, _clean_pass_state, caplog):
     """Positions without plans or trades fail closed: pass still runs the
-    adaptive move at full scale instead of raising or tightening."""
+    adaptive move at full scale instead of raising or tightening. The
+    computed move (lender 48, borrower 52) is observed in the pass's
+    "(not persisted)" info log; both budgets stay at their pre-pass 50."""
+    import logging
+
     user = await _make_user(db_session, "dynmax4@example.com")
     account = await _make_account(db_session, user)
     await _make_group(db_session, account, enforce=True)
     lender = await _make_bot(db_session, user, account, "Lender", 50.0)
     borrower = await _make_bot(db_session, user, account, "Borrower", 50.0)
     await db_session.commit()
+    lender_id, borrower_id = lender.id, borrower.id
 
     weird = SimpleNamespace(direction="long", trades=None, safety_order_plan=None)
     exchange = _make_exchange()
@@ -447,12 +469,17 @@ async def test_pass_never_raises_on_unknown_so_data(db_session, _clean_pass_stat
         {lender.id: [], borrower.id: [weird for _ in range(9)]},
         {lender.id: 0.0, borrower.id: 95.0},
     )
-    with p1, p2, p3:
-        rewritten = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
+    with caplog.at_level(logging.INFO, logger="app.services.rebalance.adaptive_budgets"):
+        with p1, p2, p3:
+            moved = await run_adaptive_budget_pass(db_session, exchange, account.id, "USDC")
 
-    assert rewritten == 2
+    assert moved == 2
+    assert f"{{{lender_id}: 48.0, {borrower_id}: 52.0}}" in caplog.text
+    assert "(not persisted)" in caplog.text
+    await db_session.refresh(lender)
     await db_session.refresh(borrower)
-    assert borrower.budget_percentage == pytest.approx(52.0)
+    assert lender.budget_percentage == pytest.approx(50.0)
+    assert borrower.budget_percentage == pytest.approx(50.0)
 
 
 @pytest.mark.asyncio

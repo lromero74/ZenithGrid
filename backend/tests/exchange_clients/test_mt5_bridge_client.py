@@ -861,3 +861,61 @@ class TestMT5BridgeMetadata:
         mt5_client._client.aclose = AsyncMock()
         await mt5_client.close()
         mt5_client._client.aclose.assert_called_once()
+
+
+class TestMT5BridgeEquityStaleness:
+    """L1: the stale-equity fallback must be VISIBLE. The float return
+    contract stays (callers budget/guard against it), but the client
+    tracks freshness so any caller can tell live equity from a stale
+    fallback via equity_staleness()."""
+
+    def test_fresh_client_reports_stale(self, mt5_client):
+        """No live read has happened yet: the seeded balance is not fresh."""
+        staleness = mt5_client.equity_staleness()
+        assert staleness["is_stale"] is True
+        assert staleness["last_fresh_at"] is None
+        assert staleness["age_seconds"] is None
+
+    @pytest.mark.asyncio
+    async def test_successful_read_marks_fresh(self, mt5_client):
+        mt5_client._client.request = AsyncMock(
+            return_value=_make_response({"equity": "110000"})
+        )
+        await mt5_client.calculate_aggregate_usd_value()
+
+        staleness = mt5_client.equity_staleness()
+        assert staleness["is_stale"] is False
+        assert staleness["last_fresh_at"] is not None
+        assert staleness["age_seconds"] is not None
+        assert staleness["age_seconds"] >= 0
+
+    @pytest.mark.asyncio
+    async def test_failed_read_marks_stale_but_keeps_last_fresh_time(self, mt5_client):
+        mt5_client._client.request = AsyncMock(
+            return_value=_make_response({"equity": "110000"})
+        )
+        await mt5_client.calculate_aggregate_usd_value()
+        fresh_at = mt5_client.equity_staleness()["last_fresh_at"]
+
+        mt5_client._client.request = AsyncMock(
+            side_effect=httpx.ConnectError("refused")
+        )
+        assert await mt5_client.calculate_aggregate_usd_value() == 110000.0
+
+        staleness = mt5_client.equity_staleness()
+        assert staleness["is_stale"] is True
+        assert staleness["last_fresh_at"] == fresh_at
+
+    @pytest.mark.asyncio
+    async def test_get_equity_failure_also_marks_stale(self, mt5_client):
+        mt5_client._client.request = AsyncMock(
+            return_value=_make_response({"equity": "105000"})
+        )
+        await mt5_client.get_equity()
+        assert mt5_client.equity_staleness()["is_stale"] is False
+
+        mt5_client._client.request = AsyncMock(
+            side_effect=httpx.ConnectError("refused")
+        )
+        assert await mt5_client.get_equity() == 105000.0
+        assert mt5_client.equity_staleness()["is_stale"] is True

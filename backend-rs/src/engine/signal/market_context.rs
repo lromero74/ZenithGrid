@@ -10,7 +10,10 @@
 //! pins this against `parity/golden/signal_sell.json`.
 //!
 //! Faithfulness note: the per-timeframe assembly catches every indicator failure
-//! and falls back to neutral defaults, so an indicator error is a `PyResult`.
+//! and marks that timeframe `{tf}_indicators_valid = false` WITHOUT fabricating
+//! neutral defaults for it (M2 fail-fast); a timeframe that calculates cleanly
+//! is marked `true`. Too-few-candles timeframes get neutral defaults and no
+//! validity marker at all, exactly like Python.
 
 use serde_json::{Map, Value, json};
 
@@ -43,15 +46,6 @@ impl MarketCandle {
             close: py_float(&raw)?,
         })
     }
-}
-
-struct FrameOut {
-    bb_percent: f64,
-    upper: f64,
-    middle: f64,
-    lower: f64,
-    rsi: Option<f64>,
-    macd: Option<(f64, Option<f64>, Option<f64>)>,
 }
 
 fn set_frame_defaults(result: &mut Map<String, Value>, tf: &str, current_price: f64) {
@@ -102,70 +96,65 @@ fn calculate_market_context_with_indicators(
             set_frame_defaults(&mut result, tf, current_price);
             continue;
         }
-        let computed = (|| -> PyResult<FrameOut> {
-            let prices: Vec<f64> = tf_candles.iter().map(|c| c.close).collect();
-            let bb = ind(calculate_bollinger_bands(&prices, 20, 2.0))?;
-            let (mut upper, mut middle, mut lower) = bb.unwrap_or((f64::NAN, f64::NAN, f64::NAN));
-            let mut bb_percent = if truthy_num(upper) && truthy_num(lower) && upper != lower {
-                ((current_price - lower) / (upper - lower)) * 100.0
-            } else {
-                50.0
-            };
-            if bb.is_none() {
-                upper = current_price;
-                middle = current_price;
-                lower = current_price;
-                bb_percent = 50.0;
-            }
-            let rsi_is_default = result.get("rsi").and_then(Value::as_f64) == Some(50.0);
-            let rsi = if rsi_is_default && prices.len() >= 15 {
-                ind(calculate_rsi(&prices, 14))?
-            } else {
-                None
-            };
-            let macd_is_default = result.get("macd").and_then(Value::as_f64) == Some(0.0);
-            let macd = if macd_is_default {
-                ind(calculate_macd(&prices, 12, 26, 9))?
-            } else {
-                None
-            };
-            Ok(FrameOut {
-                bb_percent,
-                upper,
-                middle,
-                lower,
-                rsi,
-                macd,
-            })
-        })();
-        match computed {
-            Err(_) => set_frame_defaults(&mut result, tf, current_price),
-            Ok(o) => {
-                result.insert(format!("{tf}_bb_percent"), json!(o.bb_percent));
-                result.insert(format!("{tf}_bb_upper_20_2"), json!(o.upper));
-                result.insert(format!("{tf}_bb_lower_20_2"), json!(o.lower));
-                result.insert(format!("{tf}_bb_middle_20_2"), json!(o.middle));
+        // Mirror Python's sequential try block: keys assigned before a fault
+        // stay in `result`; a fault only adds the invalid marker (no
+        // fabricated BB/price values for that timeframe).
+        let prices: Vec<f64> = tf_candles.iter().map(|c| c.close).collect();
+        let mut valid = true;
+        match ind(calculate_bollinger_bands(&prices, 20, 2.0)) {
+            Err(_) => valid = false,
+            Ok(bb) => {
+                let (mut upper, mut middle, mut lower) =
+                    bb.unwrap_or((f64::NAN, f64::NAN, f64::NAN));
+                let mut bb_percent = if truthy_num(upper) && truthy_num(lower) && upper != lower {
+                    ((current_price - lower) / (upper - lower)) * 100.0
+                } else {
+                    50.0
+                };
+                if bb.is_none() {
+                    upper = current_price;
+                    middle = current_price;
+                    lower = current_price;
+                    bb_percent = 50.0;
+                }
+                result.insert(format!("{tf}_bb_percent"), json!(bb_percent));
+                result.insert(format!("{tf}_bb_upper_20_2"), json!(upper));
+                result.insert(format!("{tf}_bb_lower_20_2"), json!(lower));
+                result.insert(format!("{tf}_bb_middle_20_2"), json!(middle));
                 result.insert(format!("{tf}_price"), json!(current_price));
                 if result.get("bb_percent").and_then(Value::as_f64) == Some(50.0) {
-                    result.insert("bb_percent".to_string(), json!(o.bb_percent));
-                    result.insert("bb_upper_20_2".to_string(), json!(o.upper));
-                    result.insert("bb_lower_20_2".to_string(), json!(o.lower));
-                    result.insert("bb_middle_20_2".to_string(), json!(o.middle));
+                    result.insert("bb_percent".to_string(), json!(bb_percent));
+                    result.insert("bb_upper_20_2".to_string(), json!(upper));
+                    result.insert("bb_lower_20_2".to_string(), json!(lower));
+                    result.insert("bb_middle_20_2".to_string(), json!(middle));
                 }
-                if let Some(rsi) = o.rsi {
-                    result.insert("rsi".to_string(), json!(rsi));
-                    result.insert("rsi_14".to_string(), json!(rsi));
+                if result.get("rsi").and_then(Value::as_f64) == Some(50.0) && prices.len() >= 15 {
+                    match ind(calculate_rsi(&prices, 14)) {
+                        Err(_) => valid = false,
+                        Ok(Some(rsi)) => {
+                            result.insert("rsi".to_string(), json!(rsi));
+                            result.insert("rsi_14".to_string(), json!(rsi));
+                        }
+                        Ok(None) => {}
+                    }
                 }
-                if let Some((macd_line, signal_line, histogram)) = o.macd {
-                    result.insert("macd".to_string(), json!(macd_line));
-                    result.insert("macd_signal".to_string(), json!(signal_line));
-                    result.insert("macd_histogram".to_string(), json!(histogram));
-                    result.insert("macd_12_26_9".to_string(), json!(macd_line));
-                    result.insert("macd_signal_12_26_9".to_string(), json!(signal_line));
-                    result.insert("macd_histogram_12_26_9".to_string(), json!(histogram));
+                if valid && result.get("macd").and_then(Value::as_f64) == Some(0.0) {
+                    match ind(calculate_macd(&prices, 12, 26, 9)) {
+                        Err(_) => valid = false,
+                        Ok(Some((macd_line, signal_line, histogram))) => {
+                            result.insert("macd".to_string(), json!(macd_line));
+                            result.insert("macd_signal".to_string(), json!(signal_line));
+                            result.insert("macd_histogram".to_string(), json!(histogram));
+                            result.insert("macd_12_26_9".to_string(), json!(macd_line));
+                            result.insert("macd_signal_12_26_9".to_string(), json!(signal_line));
+                            result.insert("macd_histogram_12_26_9".to_string(), json!(histogram));
+                        }
+                        Ok(None) => {}
+                    }
                 }
             }
         }
+        result.insert(format!("{tf}_indicators_valid"), json!(valid));
     }
     Ok(result)
 }
@@ -175,8 +164,8 @@ fn truthy_num(x: f64) -> bool {
     x != 0.0
 }
 
-/// The market-context assembly catches every indicator failure per timeframe and
-/// falls back to neutral defaults, so an indicator error is just a `PyResult`.
+/// The market-context assembly catches every indicator failure per timeframe
+/// (marking it invalid), so an indicator error is just a `PyResult`.
 fn ind<T>(r: Result<T, IndicatorError>) -> PyResult<T> {
     r.map_err(|e| TypeError(format!("{e:?}")))
 }

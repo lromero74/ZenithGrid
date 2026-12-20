@@ -296,9 +296,14 @@ async def _run_new_position_preflight(
         if max_deals is None:
             max_deals = await calculate_soft_ceiling(ctx, aggregate_value or 0.0)
 
-        # Persist the computed value so the bot list can display it
+        # Persist the computed value so the bot list can display it.
+        # Step 1c (T2): max_deals is the COUNTING max (admission above);
+        # the persisted column is the sizing/display basis, so it takes
+        # the pre-exchange sizing max recorded on the context.
         if is_soft_ceiling_enabled(bot):
-            bot.soft_ceiling_effective_max = max_deals
+            bot.soft_ceiling_effective_max = (
+                ctx.sizing_max_deals if ctx.sizing_max_deals is not None else max_deals
+            )
             await db.commit()
 
         # Positions this bot has admitted but not yet persisted don't show up in

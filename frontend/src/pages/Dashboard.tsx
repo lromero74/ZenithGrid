@@ -102,11 +102,23 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     refetchOnWindowFocus: false,
   })
 
-  // Fetch closed positions for profit/win rate metrics (high limit to get all)
+  // Fetch recent closed positions for the recent-deals list only.
+  // Profit/win-rate metrics come from the backend-owned completed/stats
+  // aggregate below, not from summing this list (FE M1).
   const { data: closedPositions = [] } = useQuery({
     queryKey: ['closed-positions', selectedAccount?.id],
-    queryFn: () => positionsApi.getAll('closed', 1000, selectedAccount?.id),
+    queryFn: () => positionsApi.getAll('closed', 100, selectedAccount?.id),
     refetchInterval: 36000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+  })
+
+  // Backend-owned profit / win-rate aggregate (SQL aggregation over all
+  // closed positions of the account; manual closes excluded by design).
+  const { data: completedStats } = useQuery({
+    queryKey: ['completed-stats', selectedAccount?.id],
+    queryFn: () => positionsApi.getCompletedStats(selectedAccount?.id),
+    refetchInterval: 37500,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
   })
@@ -186,25 +198,14 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const activeBots = useMemo(() => bots.filter(bot => bot.is_active), [bots])
   const inactiveBots = useMemo(() => bots.filter(bot => !bot.is_active), [bots])
 
-  // Calculate profit metrics (memoized — closedPositions can be up to 1000 items)
-  const { totalProfitUSD, totalProfitBTC, winRate, profitableCount } = useMemo(() => {
-    let profitUSD = 0
-    let profitBTC = 0
-    let wins = 0
-    for (const p of closedPositions) {
-      profitUSD += p.profit_usd || 0
-      if (p.product_id && p.product_id.endsWith('-BTC')) {
-        profitBTC += p.profit_quote || 0
-      }
-      if ((p.profit_usd || 0) > 0) wins++
-    }
-    return {
-      totalProfitUSD: profitUSD,
-      totalProfitBTC: profitBTC,
-      winRate: closedPositions.length > 0 ? (wins / closedPositions.length) * 100 : 0,
-      profitableCount: wins,
-    }
-  }, [closedPositions])
+  // Profit metrics are the backend's completed/stats aggregate (FE M1) —
+  // the same numbers the Positions page shows, computed in SQL over every
+  // closed position instead of a capped client-side sum.
+  const totalProfitUSD = completedStats?.total_profit_usd ?? 0
+  const totalProfitBTC = completedStats?.total_profit_btc ?? 0
+  const winRate = completedStats?.win_rate ?? 0
+  const profitableCount = completedStats?.winning_trades ?? 0
+  const totalClosedDeals = completedStats?.total_trades ?? 0
 
   // Recent deals (last 5) — memoized to avoid O(n log n) sort on every render
   const recentDeals = useMemo(
@@ -343,7 +344,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
             {winRate.toFixed(1)}%
           </p>
           <p className="text-sm text-slate-400 mt-1">
-            {profitableCount} / {closedPositions.length} deals
+            {profitableCount} / {totalClosedDeals} deals
           </p>
         </div>
 
@@ -357,7 +358,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
             {openPositions.length}
           </p>
           <p className="text-sm text-slate-400 mt-1">
-            {closedPositions.length} closed
+            {totalClosedDeals} closed
           </p>
         </div>
 
@@ -578,8 +579,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         <div className="px-3 py-2 bg-blue-900/20 border border-blue-800/30 rounded-lg">
           <p className="text-xs text-blue-300">
             {transferSummary.last_30d_net_deposits_usd > 0
-              ? `$${transferSummary.last_30d_net_deposits_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} deposited`
-              : `$${Math.abs(transferSummary.last_30d_net_deposits_usd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} withdrawn`}
+              ? `${formatUsd(transferSummary.last_30d_net_deposits_usd)} deposited`
+              : `${formatUsd(Math.abs(transferSummary.last_30d_net_deposits_usd))} withdrawn`}
             {' '}in the last 30 days — % rates reflect current capital base
           </p>
         </div>
@@ -836,7 +837,7 @@ const BotCard = memo(function BotCard({
                 stats.total_profit_quote >= 0 ? 'text-green-400' : 'text-red-400'
               }`}>
                 {stats.quote_currency === 'USD'
-                  ? `${stats.total_profit_quote >= 0 ? '+' : ''}$${Math.abs(stats.total_profit_quote).toFixed(2)}`
+                  ? `${stats.total_profit_quote >= 0 ? '+' : ''}${formatUsd(stats.total_profit_quote)}`
                   : `${stats.total_profit_quote >= 0 ? '+' : ''}${formatCrypto(stats.total_profit_quote, 6)} BTC`
                 }
               </span>
