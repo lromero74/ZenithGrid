@@ -13,8 +13,14 @@ the `system.rs` account-value history/latest aggregates), so once
 migration 120 lands, a re-captured day would be double-counted in
 Rust-served reads. Parity coverage: `parity/test_snapshot_vintages.py`
 (repeated same-day captures across two accounts AND two users, exact
-deduped totals asserted). Migration 120 must not run anywhere until
-this branch — both halves together — has merged.
+deduped totals asserted on the account-value history/latest reads;
+the two reports.rs sites share the same filter — the file's
+docstring records why they cannot be isolated over HTTP on this
+branch). The stack also brings `parity/schema.sql` to migration
+120's post-state (the harness DB still carried the pre-migration
+unique constraint, so it could not hold two same-day captures at
+all). Migration 120 must not run anywhere until this branch — both
+halves together — has merged.
 
 Rebase warning: when this branch rebases over the F1–F7 reports.rs
 port (PR #107), the `user_trading_metrics` hunk must be re-applied
