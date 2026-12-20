@@ -933,17 +933,27 @@ fn filter_catalog_prices(catalog: &[Value], wanted: &HashSet<String>) -> HashMap
 /// never one network call per coin). `fetch_catalog` runs exactly once; a
 /// failed fetch behaves like Python's `except -> {}` (unpriced, kept at
 /// 0.0 downstream — never a 500).
-async fn price_altcoins_usd<F, Fut>(
+///
+/// Decision 29: a currency STILL missing after both bulk hops is priced
+/// from the per-product exchange feed (`fetch_price`, Python's
+/// `get_current_price`) instead of being silently valued at $0; the
+/// fallback is bounded to bulk-missing symbols and runs concurrently.
+/// Returns (price_map, source_map, fallback_priced_symbols) where each
+/// source is "bulk" | "exchange" | "none", exactly like Python.
+async fn price_altcoins_usd<F, Fut, G, GFut>(
     altcoins: &[String],
     btc_usd_price: f64,
     fetch_catalog: F,
-) -> HashMap<String, f64>
+    fetch_price: G,
+) -> (HashMap<String, f64>, HashMap<String, String>, Vec<String>)
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = ApiResult<Vec<Value>>>,
+    G: Fn(String) -> GFut,
+    GFut: std::future::Future<Output = ApiResult<f64>>,
 {
     if altcoins.is_empty() {
-        return HashMap::new();
+        return (HashMap::new(), HashMap::new(), Vec::new());
     }
     let catalog = fetch_catalog().await.unwrap_or_default();
     let wanted: HashSet<String> = altcoins.iter().map(|c| format!("{c}-USD")).collect();
@@ -959,18 +969,47 @@ where
         btc_map = filter_catalog_prices(&catalog, &wanted_btc);
     }
     let mut out = HashMap::new();
+    let mut sources: HashMap<String, String> = HashMap::new();
+    let mut still_missing: Vec<String> = Vec::new();
     for currency in altcoins {
         if let Some(p) = usd.get(&format!("{currency}-USD")) {
             out.insert(currency.clone(), *p);
+            sources.insert(currency.clone(), "bulk".to_string());
             continue;
         }
         if let Some(p) = btc_map.get(&format!("{currency}-BTC"))
             && btc_usd_price > 0.0
         {
             out.insert(currency.clone(), p * btc_usd_price);
+            sources.insert(currency.clone(), "bulk".to_string());
+            continue;
+        }
+        still_missing.push(currency.clone());
+    }
+    let mut fallback_priced: Vec<String> = Vec::new();
+    if !still_missing.is_empty() {
+        // Concurrent, like Python's asyncio.gather; join_all keeps the
+        // still-missing order, so fallback_priced matches Python's order.
+        let results = futures_util::future::join_all(
+            still_missing
+                .iter()
+                .map(|c| fetch_price(format!("{c}-USD"))),
+        )
+        .await;
+        for (currency, res) in still_missing.iter().zip(results) {
+            match res {
+                Ok(p) if p > 0.0 => {
+                    out.insert(currency.clone(), p);
+                    sources.insert(currency.clone(), "exchange".to_string());
+                    fallback_priced.push(currency.clone());
+                }
+                _ => {
+                    sources.insert(currency.clone(), "none".to_string());
+                }
+            }
         }
     }
-    out
+    (out, sources, fallback_priced)
 }
 
 /// Live Coinbase CEX path: mirror of `get_cex_portfolio`. Paper and
@@ -992,6 +1031,8 @@ fn assemble_paper_holdings(
     balances: &[(String, f64)],
     btc_usd_price: f64,
     prices: &HashMap<String, f64>,
+    sources: &HashMap<String, String>,
+    fallback_priced: &[String],
 ) -> Value {
     let mut holdings: Vec<Value> = Vec::new();
     let mut total_usd = 0.0;
@@ -1000,6 +1041,16 @@ fn assemble_paper_holdings(
         if *amount < PAPER_DUST {
             continue;
         }
+        // Decision 29 labels, exactly like Python: BTC's price comes from
+        // the exchange ticker feed, stables are valued at par on the bulk
+        // path, altcoins take the pricing source map ("none" when unpriced).
+        let price_source = if currency == "BTC" {
+            "exchange"
+        } else if PAPER_STABLES.contains(&currency.as_str()) {
+            "bulk"
+        } else {
+            sources.get(currency).map(String::as_str).unwrap_or("none")
+        };
         let (current_price_usd, usd_value) = if currency == "BTC" {
             (btc_usd_price, amount * btc_usd_price)
         } else if PAPER_STABLES.contains(&currency.as_str()) {
@@ -1028,6 +1079,7 @@ fn assemble_paper_holdings(
             "usd_value": usd_value,
             "btc_value": btc_value,
             "percentage": 0.0,
+            "price_source": price_source,
         }));
     }
     // Percentages need the final total: second pass, like Python's
@@ -1051,14 +1103,17 @@ fn assemble_paper_holdings(
         "total_btc_value": total_btc,
         "holdings": holdings,
         "holdings_count": holdings.len(),
+        "fallback_priced_symbols": fallback_priced,
         "is_paper_trading": true,
     })
 }
 
 /// Paper account path: stored balances priced from ONE bulk catalog fetch
-/// (USD leg, then a BTC-pair fallback for whatever is missing) — never one
-/// network call per coin. A failed catalog fetch prices everything 0.0
-/// (Python's `except -> {}`), never a 500.
+/// (USD leg, then a BTC-pair fallback for whatever is missing), plus the
+/// decision-29 exchange-feed fallback for symbols still missing after both
+/// bulk hops — bounded to those symbols, via the same cached public
+/// mid-price read Python's `get_current_price` uses. A failed catalog fetch
+/// prices everything 0.0 (Python's `except -> {}`), never a 500.
 async fn paper_portfolio(account: &AccountRow) -> ApiResult<Value> {
     let balances = paper_balances(account.paper_balances.as_deref())?;
     let btc_usd_price = account_client::public_mid_price("BTC-USD").await?;
@@ -1067,11 +1122,20 @@ async fn paper_portfolio(account: &AccountRow) -> ApiResult<Value> {
         .filter(|(c, a)| *a >= PAPER_DUST && c != "BTC" && !PAPER_STABLES.contains(&c.as_str()))
         .map(|(c, _)| c.clone())
         .collect();
-    let prices = price_altcoins_usd(&altcoins, btc_usd_price, || {
-        account_client::public_products(false)
-    })
+    let (prices, sources, fallback_priced) = price_altcoins_usd(
+        &altcoins,
+        btc_usd_price,
+        || account_client::public_products(false),
+        |pid: String| async move { account_client::public_mid_price(&pid).await },
+    )
     .await;
-    Ok(assemble_paper_holdings(&balances, btc_usd_price, &prices))
+    Ok(assemble_paper_holdings(
+        &balances,
+        btc_usd_price,
+        &prices,
+        &sources,
+        &fallback_priced,
+    ))
 }
 
 /// Live Coinbase CEX path: mirror of `get_cex_portfolio`. Paper and
@@ -1326,7 +1390,11 @@ mod assemble_tests {
         prices.insert("BETA".to_string(), 100.0);
         prices.insert("WHALE".to_string(), 100.0);
         prices.insert("ALPHA".to_string(), 100.0);
-        let body = assemble_paper_holdings(&balances, 50000.0, &prices);
+        let sources: HashMap<String, String> = ["BETA", "WHALE", "ALPHA"]
+            .iter()
+            .map(|c| (c.to_string(), "bulk".to_string()))
+            .collect();
+        let body = assemble_paper_holdings(&balances, 50000.0, &prices, &sources, &[]);
         let assets: Vec<&str> = body["holdings"]
             .as_array()
             .unwrap()
@@ -1338,7 +1406,101 @@ mod assemble_tests {
         assert_eq!(myst["current_price_usd"], 0.0);
         assert_eq!(myst["usd_value"], 0.0);
         assert_eq!(myst["btc_value"], 0.0);
+        assert_eq!(myst["price_source"], "none");
         assert_eq!(body["holdings_count"], 4);
+        assert_eq!(body["fallback_priced_symbols"], json!([]));
+    }
+
+    #[test]
+    fn paper_holdings_carry_price_source_labels_and_fallback_list() {
+        // Python-verified vectors (paper_valuation_service, decision 29):
+        // BTC is "exchange", stables are "bulk", altcoins take the source
+        // map; fallback_priced_symbols lists the exchange-priced symbols.
+        let balances = vec![
+            ("BTC".to_string(), 0.5),
+            ("USDC".to_string(), 100.0),
+            ("ETH".to_string(), 2.0),
+            ("XYZCOIN".to_string(), 10.0),
+            ("RONIN".to_string(), 5.0),
+        ];
+        let mut prices = HashMap::new();
+        prices.insert("ETH".to_string(), 3000.0);
+        prices.insert("XYZCOIN".to_string(), 2.5);
+        let mut sources = HashMap::new();
+        sources.insert("ETH".to_string(), "bulk".to_string());
+        sources.insert("XYZCOIN".to_string(), "exchange".to_string());
+        sources.insert("RONIN".to_string(), "none".to_string());
+        let fallback = vec!["XYZCOIN".to_string()];
+        let body = assemble_paper_holdings(&balances, 100000.0, &prices, &sources, &fallback);
+        let labels: Vec<(&str, &str)> = body["holdings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| {
+                (
+                    h["asset"].as_str().unwrap(),
+                    h["price_source"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            vec![
+                ("BTC", "exchange"),
+                ("USDC", "bulk"),
+                ("ETH", "bulk"),
+                ("XYZCOIN", "exchange"),
+                ("RONIN", "none"),
+            ]
+        );
+        assert_eq!(body["fallback_priced_symbols"], json!(["XYZCOIN"]));
+        assert_eq!(body["total_usd_value"], 56125.0);
+        let xyz = &body["holdings"][3];
+        assert_eq!(xyz["current_price_usd"], 2.5);
+        assert_eq!(xyz["usd_value"], 25.0);
+    }
+
+    #[tokio::test]
+    async fn paper_pricing_exchange_fallback_labels_bulk_missing() {
+        // Decision 29: a symbol missing from BOTH bulk hops is priced from
+        // the per-product exchange feed and labeled "exchange"; a failed
+        // feed leaves it unpriced with source "none". Bulk-priced symbols
+        // never touch the exchange feed.
+        use std::sync::{Arc, Mutex};
+        let catalog = vec![json!({"product_id": "ETH-USD", "price": 3000.0})];
+        let altcoins = vec![
+            "ETH".to_string(),
+            "XYZCOIN".to_string(),
+            "RONIN".to_string(),
+        ];
+        let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        let (prices, sources, fallback) = price_altcoins_usd(
+            &altcoins,
+            100000.0,
+            || async move { Ok(catalog) },
+            move |pid: String| {
+                seen2.lock().unwrap().push(pid.clone());
+                async move {
+                    if pid == "XYZCOIN-USD" {
+                        Ok(2.5)
+                    } else {
+                        Err(ApiError::internal("no price"))
+                    }
+                }
+            },
+        )
+        .await;
+        assert_eq!(prices["ETH"], 3000.0);
+        assert_eq!(prices["XYZCOIN"], 2.5);
+        assert!(!prices.contains_key("RONIN"));
+        assert_eq!(sources["ETH"], "bulk");
+        assert_eq!(sources["XYZCOIN"], "exchange");
+        assert_eq!(sources["RONIN"], "none");
+        assert_eq!(fallback, vec!["XYZCOIN".to_string()]);
+        let mut calls = seen.lock().unwrap().clone();
+        calls.sort();
+        assert_eq!(calls, vec!["RONIN-USD", "XYZCOIN-USD"]);
     }
 
     #[test]
@@ -1391,14 +1553,23 @@ mod assemble_tests {
         let mut altcoins: Vec<String> = (0..290).map(|i| format!("C{i:03}")).collect();
         altcoins.extend((0..10).map(|i| format!("B{i:02}")));
         altcoins.push("MYST".to_string());
-        let map = price_altcoins_usd(&altcoins, 100000.0, || {
-            calls.fetch_add(1, Ordering::SeqCst);
-            let catalog = catalog.clone();
-            async move { Ok(catalog) }
-        })
+        let (map, sources, fallback) = price_altcoins_usd(
+            &altcoins,
+            100000.0,
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let catalog = catalog.clone();
+                async move { Ok(catalog) }
+            },
+            |_pid: String| async move { Err(ApiError::internal("no price")) },
+        )
         .await;
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(map.len(), 300);
+        // The one bulk-missing coin fell through to the exchange feed,
+        // failed there too, and is labeled "none" (never fallback-priced).
+        assert_eq!(sources["MYST"], "none");
+        assert!(fallback.is_empty());
         assert_eq!(map["C000"], 2.0);
         assert_eq!(map["B00"], 100.0);
         assert!(!map.contains_key("MYST"));

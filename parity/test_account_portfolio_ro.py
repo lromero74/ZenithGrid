@@ -125,6 +125,97 @@ def test_paper_account_offline_fails_identically(pair):
     assert r.py.status == 500
 
 
+# --- Decision 29: price_source labels + fallback_priced_symbols --------------
+#
+# A dedicated paper account (id 40, admin-owned) holding BTC, a stable, a
+# bulk-priced altcoin (ETH), a bulk-missing altcoin the exchange feed can
+# price (XYZCOIN), and a bulk-missing altcoin it cannot (RONIN). Python runs
+# in-process, so its api_cache can be seeded with the exact prices the live
+# feeds would return: BTC ticker 100000, a valuation catalog carrying only
+# ETH-USD, and an exchange-feed price for XYZCOIN-USD. RONIN-USD is left
+# unseeded, so its exchange fetch fails on the blocked network exactly like
+# a delisted coin's would.
+LABELS_ACCOUNT = 40
+LABELS_BALANCES = {"BTC": 0.5, "USDC": 100.0, "ETH": 2.0, "XYZCOIN": 10.0, "RONIN": 5.0}
+LABELS_SQL = (
+    "INSERT INTO trading.accounts (id, user_id, name, type, is_default, is_active, exchange, "
+    "created_at, updated_at, is_paper_trading, paper_balances) VALUES "
+    f"({LABELS_ACCOUNT}, {seed.ADMIN_ID}, 'Labels Paper', 'cex', false, true, 'paper', "
+    f"'2026-09-01 12:00:00', '2026-09-01 12:00:00', true, "
+    f"'{json.dumps(LABELS_BALANCES)}')"
+)
+LABELS_CACHE_KEYS = ("price_BTC-USD", "public_all_products_valuation", "price_XYZCOIN-USD")
+
+
+@pytest.fixture
+def paper_labels(pair, monkeypatch):
+    import pgcluster
+    from app.cache import api_cache
+
+    reset = pair.reset
+
+    def reset_with_labels_account():
+        reset()
+        pgcluster.psql(LABELS_SQL, pair.run_db)
+
+    monkeypatch.setattr(pair, "reset", reset_with_labels_account)
+
+    async def _seed():
+        await api_cache.set("price_BTC-USD", 100000.0, 3600)
+        await api_cache.set(
+            "public_all_products_valuation",
+            [{"product_id": "ETH-USD", "price": "3000"}],
+            3600,
+        )
+        await api_cache.set("price_XYZCOIN-USD", 2.5, 3600)
+
+    pair.loop.run_until_complete(_seed())
+    yield
+
+    async def _clear():
+        for key in LABELS_CACHE_KEYS:
+            await api_cache.delete(key)
+
+    pair.loop.run_until_complete(_clear())
+
+
+@pytest.mark.covers(ROUTE)
+def test_paper_price_source_labels_and_fallback_list(pair, paper_labels):
+    # NOT assert_same, deliberately: the seeded prices live in Python's
+    # in-process api_cache, which only the Python backend can see. The Rust
+    # subprocess has no seedable price cache, so in this offline sandbox it
+    # fails its BTC ticker fetch exactly like the unseeded paper account
+    # above (500, generic body) — that shape is pinned here so the sandbox
+    # limit cannot silently change. The Rust success shape (labels +
+    # fallback list, same vectors) is pinned by the unit tests in
+    # backend-rs/src/routes/account_portfolio.rs
+    # (paper_pricing_exchange_fallback_labels_bulk_missing,
+    # paper_holdings_carry_price_source_labels_and_fallback_list), and live
+    # equivalence by the fedora live smoke, per this file's header.
+    r = get(pair, f"/api/accounts/{LABELS_ACCOUNT}/portfolio", user_id=seed.ADMIN_ID)
+    assert r.rs.status == 500
+    assert r.rs.json == {"detail": "An internal error occurred"}
+    assert r.py.status == 200
+    body = r.py.json
+    sources = {h["asset"]: h["price_source"] for h in body["holdings"]}
+    assert sources == {
+        "BTC": "exchange",
+        "USDC": "bulk",
+        "ETH": "bulk",
+        "XYZCOIN": "exchange",
+        "RONIN": "none",
+    }
+    assert body["fallback_priced_symbols"] == ["XYZCOIN"]
+    xyz = next(h for h in body["holdings"] if h["asset"] == "XYZCOIN")
+    assert xyz["current_price_usd"] == 2.5
+    assert xyz["usd_value"] == 25.0
+    ronin = next(h for h in body["holdings"] if h["asset"] == "RONIN")
+    assert ronin["current_price_usd"] == 0.0
+    assert ronin["usd_value"] == 0.0
+    assert body["total_usd_value"] == pytest.approx(56125.0)
+    assert body["holdings_count"] == 5
+
+
 # NOTE: no offline DEX parity case on purpose. Delegation needs the live
 # Python backend over HTTP, which the sandbox cannot provide (py_app is
 # ASGI-only); the live smoke on fedora proves verbatim pass-through there,
