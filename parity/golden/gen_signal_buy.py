@@ -195,6 +195,9 @@ def ctx_for(bot, strategy, product_id="AERO-USDC", current_price=100.0,
         db=db, exchange=exchange, trading_client=trading_client, bot=bot,
         product_id=product_id, current_price=current_price, strategy=strategy,
         entry_authorization=None, budget_note=None,
+        # Mirrors TradeContext.sizing_max_deals (Step 1c): None until
+        # calculate_soft_ceiling records the pre-exchange sizing max.
+        sizing_max_deals=None,
     )
 
 
@@ -499,18 +502,28 @@ def calculate_soft_ceiling_cases():
     ]
     for enabled, cfg, total, max_min, dynamic, note in setups:
         bot = StubBot(reserved=total, cfg=cfg)
+        if isinstance(dynamic, tuple):
+            # The dynamic cases simulate an enabled dynamic ceiling: the
+            # counting path reads the toggle via apply_stored_dynamic_cap.
+            bot.dynamic_soft_ceiling = True
         strategy = SimpleNamespace(config=cfg)
         ctx = ctx_for(bot, strategy, exchange=StubExchange())
 
         async def _dyn(_db, _bot, effective, _user_max, _d=dynamic):
             # the real apply_dynamic_ceiling: an error is caught by the caller;
             # a None dynamic cap (toggle off / short history) keeps effective_max.
+            # It also PERSISTS the cap on bot.soft_ceiling_dynamic_max, and
+            # Step 1c's counting path applies that stored cap read-side, so
+            # the stub must persist too or counting would see no cap.
             if _d == "keep":
                 return effective
             kind, value = _d
             if kind == "err":
                 raise RuntimeError("dynamic boom")
-            return effective if value is None else min(int(effective), max(1, value))
+            if value is None:
+                return effective
+            _bot.soft_ceiling_dynamic_max = value
+            return min(int(effective), max(1, value))
 
         # `_shared` binds these names at import; the real
         # `get_configured_max_concurrent_deals` / `soft_ceiling_max` are used.
