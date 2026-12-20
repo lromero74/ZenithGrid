@@ -217,6 +217,10 @@ async def run_adaptive_budget_pass(db: Any, exchange: Any, account_id: int, base
     group = await get_bot_rebalancer_group(db, account_id, base_currency)
     if group is None or not getattr(group, "enabled", True):
         return 0
+    if getattr(group, "deal_exchange_enabled", False):
+        # Mutual exclusion (deal-exchange synthesis): an exchange group
+        # never receives adaptive treatment; the exchange pass owns it.
+        return 0
     if not getattr(group, "adaptive_enabled", False):
         return 0
     # Extract plain values up front: a mid-pass recovery rollback expires
@@ -404,7 +408,7 @@ async def run_due_adaptive_passes(
     passes to one per interval. Never raises — returns the number of groups
     whose computed allocations moved (nothing is persisted to bot rows).
     """
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from app.models.trading import BotRebalancerGroup
 
@@ -417,7 +421,10 @@ async def run_due_adaptive_passes(
         result = await db.execute(
             select(BotRebalancerGroup).where(
                 BotRebalancerGroup.enabled.is_(True),
-                BotRebalancerGroup.adaptive_enabled.is_(True),
+                or_(
+                    BotRebalancerGroup.adaptive_enabled.is_(True),
+                    BotRebalancerGroup.deal_exchange_enabled.is_(True),
+                ),
             )
         )
         groups = result.scalars().all()
@@ -436,7 +443,23 @@ async def run_due_adaptive_passes(
             exchange = await exchange_factory(account_id)
             if exchange is None:
                 continue
-            if await run_adaptive_budget_pass(db, exchange, account_id, currency):
+            if getattr(group, "deal_exchange_enabled", False):
+                # Mutual exclusion (deal-exchange synthesis): an
+                # exchange-enabled group runs the exchange pass INSTEAD
+                # of the adaptive pass; adaptive_enabled is ignored for
+                # it. A disabled group (enabled = false) never reaches
+                # here — the scan filters it out — so its open loans
+                # simply freeze while disabled.
+                from app.services.rebalance.deal_exchange_pass import (
+                    _default_cycle_id,
+                    run_deal_exchange_pass,
+                )
+
+                outcome = await run_deal_exchange_pass(
+                    db, exchange, account_id, currency, cycle_id=_default_cycle_id())
+                if outcome.get("events"):
+                    moved_groups += 1
+            elif await run_adaptive_budget_pass(db, exchange, account_id, currency):
                 moved_groups += 1
         except Exception as exc:
             logger.warning(
