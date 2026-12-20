@@ -113,6 +113,224 @@ section below and `docs/planning/QUEUE.md` item 2):
 4. Run `bench_routes.py` on the production host for the new tag and
    commit `docs/rust_perf/<tag>.json` plus the regenerated
    `docs/RUST_PERF.md` (the PR #70 bench-branch pattern).
+## Update 2026-12-20 (deal-exchange Step 1f in this PR: the flag toggle — the deal-exchange build is COMPLETE)
+
+The final slice of the deal-exchange build. Steps 0, 1a, 1b,
+1c, the external-review fixes, 1d, 1e, the pass-test flake fix,
+step 2, and this step 1f are all merged; the build commissioned
+Dec 19, 2026 is complete. The group flag has stayed OFF
+throughout — nothing is deployed, and two acts remain
+owner-directed and outside the build: flagging a first group
+on, and running the step-2 force-compliance tool against a
+real account.
+
+What landed:
+- Backend: `BotRebalancerSaveRequest` gains
+  `deal_exchange_enabled: Optional[bool] = None`, and
+  `save_rebalancer` assigns it only when the payload carries
+  it (`if payload.deal_exchange_enabled is not None`) — the
+  exact absent-vs-explicit pattern of `adaptive_enabled` and
+  the dynamic-max fields. Absent leaves the stored flag
+  unchanged in both stored states; explicit true sets it;
+  explicit false clears it; the rebalancer GET reflects the
+  saved value. No Rust change: the rebalancer PUT is
+  Python-served by design (see the step-1d entry).
+- Frontend: the read-only mode strip from step 1e is now a
+  real switch (`DealExchangeToggle`, `role="switch"`, labelled
+  per group currency) in the DealExchange component file —
+  `BotBudgetRebalancer.tsx` stays under the 1,200-line ratchet
+  (1,198) because all new UI lives in the component file. The
+  toggle rides the normal Save payload like every other group
+  field.
+- Downstream invariant: the save path needs nothing extra for
+  mutual exclusion — the adaptive pass returns immediately for
+  a flagged group, the exchange pass runs only for flagged
+  groups, and the counting resolver requires the flag strictly
+  true, so a group saved with both toggles on is safe (adaptive
+  simply never runs on it). No new trading behavior.
+
+Tests (red first: the new backend test failed pre-fix — a PUT
+carrying the flag left the stored flag False, the field was
+silently dropped): absent-on-fresh stays off, true sets and
+GET reflects, omitted preserves a stored True, false clears,
+cross-account save carrying the flag is refused; frontend
+payload tests pin the toggle (flagged save sends true,
+toggle-off sends false, an unflagged group toggled on from the
+panel saves true), replacing the step-1e test that pinned the
+flag's absence from payloads.
+
+Gate evidence: integrated-tree targeted suites (both
+rebalancer router suites, the deal-exchange router suite, the
+rebalance service directory, file sizes) 340 passed, 0 failed;
+frontend `tsc --noEmit` clean and the four BotBudgetRebalancer
+vitest suites 40 passed; flake8 clean; symbol registry
+unchanged (no app functions added or renamed).
+
+## Update 2026-12-20 (deal-exchange Step 2 in this PR: Q3 force-compliance mechanism, built and tested only)
+
+The last build-order slice of the deal-exchange build. The
+mechanism was NEVER run against production — tests run on the
+SQLite test DB only, and running it against any real account
+remains a separate owner-directed act.
+
+What landed:
+- `backend/app/services/rebalance/force_compliance.py`:
+  `force_rebalancer_compliance(db, account_id, apply=False)`
+  brings every rebalancer PARTICIPANT bot of the given account
+  (the codebase's existing participant definition: account-scoped,
+  rebalancer enabled, target > 0, strategy not grid/bull_flag,
+  quote currency has a group row in that account) into
+  compliance: it sets both `bot_rebalancer_target_pct` and
+  `Bot.budget_percentage` to the bot's prescribed value. Setting
+  `budget_percentage` here is the one sanctioned exception to
+  step 0's rule — a deliberate operator-invoked compliance
+  action, not a background pass. Open positions are never
+  touched (planes in flight); the exchange ledger is never
+  written (this is a config action, not an exchange event).
+- PRESCRIBED VALUE = each bot's own stored rebalancer target
+  ("reset-to-target per bot", SYNTHESIS §10's name for the Q3
+  mechanism) — NOT an equal split of the group max. The record
+  is explicit: DECISIONS.md Q3 defines forced compliance as
+  setting bots to what the new setting would be instead of
+  trusting values the old rebalancer may have written (the
+  untrusted value was always `budget_percentage`, the old
+  adaptive pass's output); SYNTHESIS §1 keeps each bot's
+  user-configured allocation; and queue item 12 settles Louis's
+  case — his group's configured targets were already the equal
+  share, the inequality lived entirely in the engine-rewritten
+  `budget_percentage`. An equal-split recompute would erase
+  configured unequal targets, contradicting Q3's "individual
+  control preserved going forward". A regression test pins a
+  50/10 split staying 50/10.
+- Entry point: `scripts/force_rebalancer_compliance.py` (the
+  `scripts/purge_account.py` precedent — operator action, thin
+  CLI over the service). `account_id` is a required positional
+  (no all-accounts default); dry-run report by default; `--yes`
+  applies and prints the same report from the written values.
+- Audit: no repo admin-log table fits operator config actions,
+  so the service emits one structured log line per run
+  (account, applied flag, counts, per-changed-bot before/after)
+  and returns the full per-bot report. No new table/migration.
+- Tests (8, TDD): participants aligned (both fields), unequal
+  targets preserved, non-participants untouched (disabled /
+  grid / bull_flag / zero target / no-group currency),
+  other-account bot untouched, second apply a no-op
+  (changed_count 0), dry-run writes nothing (verified by
+  re-reading stored values), zero ledger rows and an open
+  position byte-identical after apply, audit log content.
+
+Gate evidence: integrated-tree targeted suites (rebalance
+directory incl. the new file, both rebalancer router suites,
+registry) 322 passed, 0 failed; flake8 clean; registry
+regenerated + verified.
+
+BUILD STATUS: steps 0, 1a, 1b, 1c, 1d, 1e and 2 are all
+merged or in this PR; the external-review (GPT) fixes are in
+PR #129 and the pass-test flake fix in PR #135. The one
+remaining slice is step 1f (the flag-toggle backend slice —
+the rebalancer PUT does not yet accept deal_exchange_enabled,
+so no group can be flagged on through the UI yet). Nothing in
+the build is deployed; it rides a later release train (which
+also owns the step-1d route-ledger regeneration). Running
+force-compliance against Louis's account and flagging a first
+group on are both owner-directed acts that come after.
+
+## Update 2026-12-20 (deal-exchange: MissingGreenlet flake in the step-1b pass test fixed in this PR)
+
+Test-only fix. `test_deal_exchange_pass.py`'s `_events()` helper
+queried `DealExchangeEvent` with no eager loading, then tests
+asserted synchronously on `event.legs` — a default-lazy
+relationship. It passed only by an identity-map accident (the
+query usually returned the instance the pass had just created,
+whose legs were still in memory); under xdist load the instance
+came back fresh and the lazy load raised MissingGreenlet
+(flaked twice: a local combined run and a CI full-suite run;
+deterministically reproduced by expunging the session before
+re-querying). The helper now uses
+`selectinload(DealExchangeEvent.legs)` — the same pattern
+production `deal_exchange_db.load_exchange_events` already
+uses; the pass code was never defective. No assertion was
+weakened. Evidence: 5 consecutive `-n auto` full-file runs
+green (16 passed each), rebalance directory 295 passed.
+
+## Update 2026-12-20 (deal-exchange Step 1e in this PR: slot-first tick UI + group audit panel)
+
+Sixth slice of the deal-exchange build (synthesis §9 is the UI
+spec; member-c §4 the field shapes). Frontend only — no Python,
+no Rust. Still dormant: no group is flagged on, and unflagged
+groups render exactly as before (verified by test: the ledger
+endpoint is never called for them).
+
+What landed (all in the existing BotBudgetRebalancer surface):
+- Slot-first block per bot in flagged groups
+  (`DealExchangeBotLines.tsx`): configured % and configured max
+  shown read-only; `{open} open / {effective} allowed`; a signed
+  chip when net slots != 0 (`+2 deals borrowed` / `-2 deals
+  lent`, text + sign, never colour-only). The row headline % and
+  the slider tick marker use the server-derived
+  `deal_exchange_effective_pct`; the adaptive live tick is
+  suppressed for flagged groups (the engines never co-own a
+  group, mirroring the backend mutual exclusion from step 1b).
+- Effective % WITH its derivation, e.g. `Effective 16.4% =
+  10 configured + 6.4 pts gained - 0 pts surrendered - Dust:
+  0 pts` — dust is displayed beside the derivation, not added
+  into it, because `derive_state` defines effective % = target
+  + gained - surrendered (dust enters group conservation, not
+  the bot's own %). Every displayed figure is recomputable from
+  the displayed inputs.
+- Relationship lines derived client-side by replaying the
+  group's COMPLETE ledger from the 1d endpoint (borrow legs
+  add, give-back legs subtract — the same replay as
+  `derive_state`): `borrowed 2 slots from NightOwl` / `lent 2
+  slots to Alpha`. Pages load at limit=200 until `total` is
+  covered; if history exceeds 1000 events or a page comes back
+  short, lines are omitted rather than shown from a partial
+  replay. No server change was needed.
+- Group audit panel (`DealExchangeAuditPanel.tsx`): newest-first
+  events, page size 25 with Load-more (`{fetched} of {total}
+  events loaded`), kind, borrower, cycle key, timestamp,
+  borrower points, dust after, `Reverses event #N` linkage, and
+  per-leg lender / slots / points / dust spent / dust created.
+  Caveat: the endpoint has no currency filter and the
+  rebalancer GET exposes no group id, so the panel pages the
+  account ledger and matches rows to the group by
+  `base_currency` client-side; a page can contribute zero rows
+  to a quiet group while Load-more remains available.
+- Nullability: any null derived figure renders `Deal exchange
+  figures not computable` / `Effective % not computable` with a
+  `-` headline and no slider marker — never 0, never the
+  configured value.
+- FLAG TOGGLE FINDING: the Python-pinned PUT does NOT accept
+  `deal_exchange_enabled` (`BotRebalancerSaveRequest` has no such
+  field; `save_rebalancer` never assigns it), so per the slice's
+  scope rule no backend change was made here: flagged groups
+  show a read-only `Deal exchange` badge + mode strip, and a
+  test pins that Save payloads never contain the flag. The
+  toggle is a small backend slice (schema field + assignment +
+  UI wiring) — queued below as step 1f. Flagging a group on in
+  production remains an owner-directed act regardless.
+- NOT done, coordinator concurred: member-c §4.2's suggested
+  soft-block label rename (`runs {n}` -> `soft-block runs {n}`)
+  — existing tests pin the current strings and the rename was
+  outside this slice's scope list; it stays a separate call.
+
+Gate evidence: tsc clean; eslint clean on touched files;
+touched-area vitest 48 tests passed on the worker tree and 35
+passed on the integrated tree (deal-exchange suite + main
+rebalancer suite + fileSizes ratchet — the worker's split kept
+BotBudgetRebalancer.tsx at 1196 lines, under the 1200 cap,
+rather than raising it). Full frontend suite on the worker
+tree: 2784 passed / 2 failed, of which one was the ratchet
+(fixed by the split) and one (`PnLChart.softBlock`) reproduced
+identically on pristine origin/main — pre-existing, not this
+slice.
+
+Remaining in queue item 12: step 1f (flag-toggle backend
+slice), step 2 (Q3 force-compliance mechanism, built/tested
+only). Nothing in steps 0-1e is deployed yet; the build rides
+a later release train, and the route-ledger regeneration from
+step 1d is part of that train's work.
+
 ## Update 2026-12-19 (ship chain: Rust port of pnl-timeseries `range_stats` — in PR, not merged)
 
 `GET /api/positions/pnl-timeseries` is Rust-served in production.

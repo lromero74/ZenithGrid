@@ -415,7 +415,7 @@ evidence.
 - **S3 off-site backups: ON HOLD** (maintainer, cost). Do not
   re-propose as urgent.
 
-## 12. Deal-exchange rebalancing — design FINAL; build COMMISSIONED, steps 0 + 1a + 1b + 1c merged (PRs #104, #123, #125, #128), external-review fixes merged (PR #129), step 1d in this PR, steps 1e–2 building
+## 12. Deal-exchange rebalancing — design FINAL; build COMPLETE (steps 0, 1a–1f and 2 all merged: PRs #104, #123, #125, #128, #129, #131, #134, #135, #136, and step 1f in this PR); flag still OFF, nothing deployed
 
 Commissioned by Louis Dec 19, 2026 (voice call): replace
 percent-first bot-group rebalancing with a deal-slot exchange
@@ -459,9 +459,21 @@ source in the pass; the zero counting max and the resolver's
 fail-closed reversal in counting — see the top HANDOFF.md entry.
 Step 1d (Rust mirror of the derivation + the rebalancer GET
 exchange fields in both stacks + the dual-stack ledger GET
-endpoint) is in this PR — see the top HANDOFF.md entry,
-including the route-ledger regeneration caveat for the ship
-chain. The Q3
+endpoint) MERGED as PR #131 — see its HANDOFF entry, including
+the route-ledger regeneration caveat for the ship chain.
+Step 1e (slot-first tick UI + group audit panel, frontend
+only) MERGED as PR #134. Step 2 (the Q3 force-compliance
+mechanism — reset-to-target per bot, dry-run by default,
+account-scoped, built and tested only, never run against
+production) MERGED as PR #136. Step 1f (the flag toggle: the
+rebalancer PUT now accepts deal_exchange_enabled with
+absent = unchanged semantics, and the panel's mode strip is a
+real switch) is in this PR and completes the build. What
+remains is outside the build: the release train that carries
+it (including the step-1d route-ledger regeneration), and
+two owner-directed acts — flagging a first group on, and
+running the step-2 force-compliance tool against a real
+account. The Q3
 equal-share reset of Louis's own bots was attempted as a
 standalone action and STOPPED with no writes: the live adaptive
 pass would have overwritten any set value within minutes, and

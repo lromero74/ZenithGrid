@@ -13,6 +13,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { ChevronDown, ChevronUp, AlertTriangle, Save, RefreshCw, Lock, LockOpen, Link, Link2 } from 'lucide-react'
 import {
   ADAPTIVE_INTENSITIES,
+  getRebalancerLedger,
   getRebalancerState,
   normalizeAdaptiveIntensity,
   saveRebalancerGroup,
@@ -20,6 +21,9 @@ import {
   type RebalancerCurrencyGroup,
   type RebalancerBot,
 } from '../../services/botRebalancerApi'
+import { fetchGroupRelationships } from './dealExchange'
+import { DealExchangeAuditPanel } from './DealExchangeAuditPanel'
+import { DealExchangeBotLines, DealExchangeToggle } from './DealExchangeBotLines'
 
 const ADAPTIVE_INTENSITY_HINTS: Record<AdaptiveIntensity, string> = {
   light: 'Gentle: borrowers ask one deal per pass, lenders keep a two-deal reserve.',
@@ -50,6 +54,8 @@ interface GroupState {
   overweight_tolerance_pct: number
   enabled: boolean
   adaptiveEnabled: boolean
+  // Deal exchange: toggle staged here, carried in the save payload (step 1f).
+  dealExchangeEnabled: boolean
   adaptiveIntensity: AdaptiveIntensity
   bots: RebalancerBot[]
   slots: BotSlotState[]
@@ -110,6 +116,13 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
   const [groups, setGroups] = useState<GroupState[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Open lender/borrower relationship lines per currency, replayed from
+  // the group's full ledger; null = replay unavailable, lines omitted.
+  // Only loaded for deal-exchange groups (unflagged: no ledger calls).
+  const [relationships, setRelationships] = useState<
+    Record<string, Map<number, string[]> | null>
+  >({})
+  const relationshipsRequested = useRef<Set<string>>(new Set())
   const fetchGeneration = useRef(0)
   const currentScope = `${accountId}:${botsRevision ?? ''}`
   const currentScopeRef = useRef(currentScope)
@@ -126,6 +139,8 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
         generation !== fetchGeneration.current ||
         currentScopeRef.current !== requestScope
       ) return
+      relationshipsRequested.current = new Set()
+      setRelationships({})
       setGroups(
         res.map((g) => {
           const floor =
@@ -138,6 +153,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
             overweight_tolerance_pct: g.overweight_tolerance_pct,
             enabled: g.enabled,
             adaptiveEnabled: g.adaptive_enabled ?? false,
+            dealExchangeEnabled: g.deal_exchange_enabled ?? false,
             adaptiveIntensity: normalizeAdaptiveIntensity(g.adaptive_intensity),
             bots: g.bots,
             slots: buildSlots(g),
@@ -178,10 +194,39 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
     fetchState()
   }, [botsRevision, fetchState])
 
+  const loadRelationships = useCallback(
+    async (currency: string, bots: RebalancerBot[]) => {
+      if (relationshipsRequested.current.has(currency)) return
+      relationshipsRequested.current.add(currency)
+      const scope = currentScope
+      const nameOf = (botId: number) =>
+        bots.find((b) => b.id === botId)?.name ?? `Bot #${botId}`
+      try {
+        const lines = await fetchGroupRelationships(
+          (limit, offset) => getRebalancerLedger(accountId, limit, offset),
+          currency,
+          nameOf
+        )
+        if (currentScopeRef.current !== scope) return
+        setRelationships((prev) => ({ ...prev, [currency]: lines }))
+      } catch (err) {
+        if (currentScopeRef.current !== scope) return
+        console.error(err)
+        relationshipsRequested.current.delete(currency)
+        setRelationships((prev) => ({ ...prev, [currency]: null }))
+      }
+    },
+    [accountId, currentScope]
+  )
+
   function toggleExpand(idx: number) {
+    const group = groups[idx]
     setGroups((prev) =>
       prev.map((g, i) => (i === idx ? { ...g, expanded: !g.expanded } : g))
     )
+    if (group && !group.expanded && group.dealExchangeEnabled) {
+      void loadRelationships(group.base_currency, group.bots)
+    }
   }
 
   function updateDraft(idx: number, field: 'maxTotalDraft' | 'toleranceDraft' | 'floorDraft', raw: string) {
@@ -270,6 +315,11 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
         return { ...g, adaptiveEnabled: !g.adaptiveEnabled }
       })
     )
+  }
+
+  function toggleDealExchange(groupIdx: number) {
+    if (!canWrite) return
+    setGroups((prev) => prev.map((g, i) => (i === groupIdx ? { ...g, dealExchangeEnabled: !g.dealExchangeEnabled } : g)))
   }
 
   function setAdaptiveIntensity(groupIdx: number, intensity: AdaptiveIntensity) {
@@ -436,6 +486,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
         max_total_pct: g.max_total_pct,
         overweight_tolerance_pct: g.overweight_tolerance_pct,
         adaptive_enabled: g.adaptiveEnabled,
+        deal_exchange_enabled: g.dealExchangeEnabled,
         adaptive_intensity: g.adaptiveIntensity,
         max_floor_pct: g.max_floor_pct,
         dynamic_max_enabled: g.dynamicMaxEnabled,
@@ -586,6 +637,14 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                       }
                     >
                       Adaptive{adaptiveLive ? ' • live' : ''}
+                    </span>
+                  )}
+                  {group.dealExchangeEnabled && (
+                    <span
+                      className="text-xs px-2 py-0.5 rounded-full bg-emerald-900/40 text-emerald-300 border border-emerald-700/50"
+                      title="Deal exchange is on for this group: bots borrow and lend deal slots, percentages follow the slots. The exchange never edits configured % or max deals."
+                    >
+                      Deal exchange
                     </span>
                   )}
                 </div>
@@ -874,13 +933,26 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                     </div>
                   )}
 
+                  <DealExchangeToggle enabled={group.dealExchangeEnabled} baseCurrency={group.base_currency} onToggle={() => toggleDealExchange(groupIdx)} />
+
                   {/* Per-bot rows */}
                   <div className="space-y-3">
                     {group.bots.map((bot) => {
                       const slot = group.slots.find((s) => s.bot_id === bot.id)
                       if (!slot) return null
                       const delta = group.adaptiveEnabled ? liveDelta(bot, slot) : 0
-                      const showLive = Math.abs(delta) >= LIVE_DELTA_THRESHOLD
+                      // Deal-exchange groups are slot-first (§9): the
+                      // headline % is the server-derived effective % and
+                      // the adaptive live tick does not apply (the two
+                      // engines never co-own a group).
+                      const dxEffectivePct =
+                        group.dealExchangeEnabled &&
+                        typeof bot.deal_exchange_effective_pct === 'number'
+                          ? bot.deal_exchange_effective_pct
+                          : null
+                      const showLive =
+                        !group.dealExchangeEnabled &&
+                        Math.abs(delta) >= LIVE_DELTA_THRESHOLD
                       // Server-mirrored effective size (soft-block v1.1). Shown
                       // only when it differs from the slider target; the UI
                       // performs no redistribution math of its own.
@@ -891,9 +963,20 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                         effectivePct !== null &&
                         Math.abs(effectivePct - slot.target_pct) >= LIVE_DELTA_THRESHOLD
                       const livePct = bot.budget_percentage
-                      const markerLeft = Math.min(
-                        100, Math.max(0, pctOfMax(livePct, group.max_total_pct))
-                      )
+                      // Slider tick marker: the exchange effective % for
+                      // flagged groups, the adaptive live % otherwise.
+                      const markerPct = group.dealExchangeEnabled
+                        ? dxEffectivePct
+                        : showLive
+                        ? livePct
+                        : null
+                      const markerLeft =
+                        markerPct !== null
+                          ? Math.min(
+                              100,
+                              Math.max(0, pctOfMax(markerPct, group.max_total_pct))
+                            )
+                          : 0
                       return (
                         <div
                           key={bot.id}
@@ -957,9 +1040,21 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                                 className={`text-sm font-mono ${
                                   slot.enabled ? 'text-emerald-400' : 'text-slate-500'
                                 }`}
-                                title={showLive ? `Live ${livePct.toFixed(1)}% (target ${slot.target_pct.toFixed(1)}%)` : undefined}
+                                title={
+                                  group.dealExchangeEnabled
+                                    ? dxEffectivePct !== null
+                                      ? `Deal-exchange effective ${dxEffectivePct.toFixed(1)}% (configured ${slot.target_pct.toFixed(1)}%)`
+                                      : 'Deal-exchange effective % not computable'
+                                    : showLive
+                                    ? `Live ${livePct.toFixed(1)}% (target ${slot.target_pct.toFixed(1)}%)`
+                                    : undefined
+                                }
                               >
-                                {showLive ? livePct.toFixed(1) : slot.target_pct.toFixed(1)}%
+                                {group.dealExchangeEnabled
+                                  ? dxEffectivePct !== null
+                                    ? `${dxEffectivePct.toFixed(1)}%`
+                                    : '—'
+                                  : `${showLive ? livePct.toFixed(1) : slot.target_pct.toFixed(1)}%`}
                               </span>
                               {showLive && (
                                 <span className="text-xs font-mono text-slate-500">
@@ -976,6 +1071,15 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                               )}
                             </span>
                           </div>
+                          {group.dealExchangeEnabled && (
+                            <DealExchangeBotLines
+                              bot={bot}
+                              targetPct={slot.target_pct}
+                              relationshipLines={
+                                relationships[group.base_currency]?.get(bot.id)
+                              }
+                            />
+                          )}
                           <div className="flex items-center gap-2">
                             <div className="relative flex-1">
                               <input
@@ -998,9 +1102,13 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                                     : 'cursor-pointer accent-emerald-500'
                                 }`}
                               />
-                              {showLive && (
+                              {markerPct !== null && (
                                 <span
-                                  title={`Live allocation ${livePct.toFixed(1)}%`}
+                                  title={
+                                    group.dealExchangeEnabled
+                                      ? `Deal-exchange effective ${markerPct.toFixed(1)}%`
+                                      : `Live allocation ${markerPct.toFixed(1)}%`
+                                  }
                                   className="pointer-events-none absolute top-1/2 h-3 w-0.5 -translate-y-1/2 rounded bg-white/80"
                                   style={{ left: `${markerLeft}%` }}
                                 />
@@ -1045,6 +1153,17 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                       )
                     })}
                   </div>
+
+                  {/* Group audit panel (flagged groups only; the panel
+                      fetches the ledger itself, so unflagged groups make
+                      no ledger requests) */}
+                  {group.dealExchangeEnabled && (
+                    <DealExchangeAuditPanel
+                      accountId={accountId}
+                      baseCurrency={group.base_currency}
+                      bots={group.bots}
+                    />
+                  )}
 
                   {/* Save button */}
                   <div className="flex justify-end pt-1">

@@ -370,6 +370,8 @@ async def save_rebalancer(
     group.enabled = True
     if payload.adaptive_enabled is not None:
         group.adaptive_enabled = payload.adaptive_enabled
+    if payload.deal_exchange_enabled is not None:
+        group.deal_exchange_enabled = payload.deal_exchange_enabled
     if payload.adaptive_intensity is not None:
         intensity = payload.adaptive_intensity.strip().lower()
         if intensity not in ADAPTIVE_INTENSITIES:

@@ -157,3 +157,25 @@ class TestSaveRebalancerValidation:
         with pytest.raises(HTTPException) as exc_info:
             await save_rebalancer(payload=payload, db=db_session, current_user=attacker)
         assert exc_info.value.status_code == 403
+
+    @pytest.mark.asyncio
+    async def test_save_deal_exchange_flag_rejects_other_users_account(self, db_session):
+        """Step 1f: the flag rides the same account scoping — no cross-account set."""
+        owner = _make_user(db_session, email="dx-owner@example.com")
+        attacker = _make_user(db_session, email="dx-attacker@example.com")
+        await db_session.flush()
+        account = await _make_account(db_session, owner, name="Owner Account")
+        bot = await _make_bot(db_session, owner, account.id, name="OwnerBot")
+
+        payload = BotRebalancerSaveRequest(
+            account_id=account.id,
+            base_currency="USD",
+            max_total_pct=100.0,
+            overweight_tolerance_pct=5.0,
+            deal_exchange_enabled=True,
+            bots=[{"bot_id": bot.id, "enabled": True, "target_pct": 100.0}],
+        )
+
+        with pytest.raises(HTTPException) as exc_info:
+            await save_rebalancer(payload=payload, db=db_session, current_user=attacker)
+        assert exc_info.value.status_code == 403
