@@ -15,6 +15,17 @@ export interface RebalancerBot {
   // nothing extra and never re-derives the value itself.
   soft_blocked?: boolean
   effective_pct?: number | null
+  // Deal exchange (step 1d GET): the user's configured max deals plus the
+  // server-derived exchange figures. A null derived figure means "not
+  // computable" (synthesis §9) — never render it as 0 or as the
+  // configured value. Absent on older backends.
+  configured_max_deals?: number | null
+  effective_max_deals?: number | null
+  deal_exchange_net_slots?: number | null
+  deal_exchange_points_gained?: number | null
+  deal_exchange_points_surrendered?: number | null
+  deal_exchange_dust_balance?: number | null
+  deal_exchange_effective_pct?: number | null
 }
 
 export type AdaptiveIntensity = 'light' | 'medium' | 'heavy'
@@ -34,6 +45,10 @@ export interface RebalancerCurrencyGroup {
   overweight_tolerance_pct: number
   enabled: boolean
   adaptive_enabled: boolean
+  // Deal exchange opt-in for this group (step 1d GET). Read-only in the
+  // UI: the save payload has no such field yet, so the toggle awaits a
+  // backend slice.
+  deal_exchange_enabled?: boolean
   adaptive_intensity?: string
   max_floor_pct?: number
   dynamic_max_enabled?: boolean
@@ -61,6 +76,47 @@ export interface RebalancerSavePayload {
 export const getRebalancerState = async (accountId: number): Promise<RebalancerCurrencyGroup[]> => {
   const r = await authFetch(`/api/bots/rebalancer?account_id=${accountId}`)
   if (!r.ok) throw new Error(`Failed to load rebalancer state (${r.status})`)
+  return r.json()
+}
+
+export interface DealExchangeLedgerLeg {
+  lender_bot_id: number
+  slots: number
+  points: number
+  dust_spent: number
+  dust_created: number
+}
+
+export interface DealExchangeLedgerEvent {
+  id: number
+  group_id: number
+  base_currency: string | null
+  kind: string // 'borrow' | 'giveback_reversal'
+  cycle_key: string
+  borrower_bot_id: number
+  borrower_points: number
+  dust_after: number | null
+  reverses_event_id: number | null
+  created_at: string | null
+  legs: DealExchangeLedgerLeg[]
+}
+
+export interface DealExchangeLedgerPage {
+  events: DealExchangeLedgerEvent[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export const getRebalancerLedger = async (
+  accountId: number,
+  limit: number,
+  offset: number
+): Promise<DealExchangeLedgerPage> => {
+  const r = await authFetch(
+    `/api/bots/rebalancer/ledger?account_id=${accountId}&limit=${limit}&offset=${offset}`
+  )
+  if (!r.ok) throw new Error(`Failed to load deal-exchange ledger (${r.status})`)
   return r.json()
 }
 
