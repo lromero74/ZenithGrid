@@ -847,10 +847,26 @@ class IndicatorBasedStrategy(
         if spec is not None:
             return spec
 
-        # Calculate current profit (direction-aware). Longs profit as price rises;
-        # shorts sold base for quote up front and profit by buying it back cheaper, so
-        # they use the short_total_sold_* fields (the long fields are 0 for shorts —
-        # using them gave a constant 0% and a divide-by-zero). Guard zero cost basis.
+        profit_pct, direction = self._profit_and_track(position, current_price)
+
+        pattern = self._check_pattern_exit(position, current_price, avg_price, profit_pct)
+        if pattern is not None:
+            return pattern
+
+        return self._check_percentage_exit(
+            position, current_price, avg_price, profit_pct, direction, take_profit_signal
+        )
+
+    def _profit_and_track(self, position: Any, current_price: float) -> Tuple[float, str]:
+        """Direction-aware profit % at current_price; also advances the
+        position's trailing extreme (highest price for longs, lowest for
+        shorts — a short's gains grow as price falls).
+
+        Longs profit as price rises; shorts sold base for quote up front and
+        profit by buying it back cheaper, so they use the short_total_sold_*
+        fields (the long fields are 0 for shorts — using them gave a constant
+        0% and a divide-by-zero). Guards zero cost basis.
+        """
         direction = getattr(position, "direction", "long")
         if direction == "short":
             sold_quote = position.short_total_sold_quote or 0.0
@@ -864,8 +880,6 @@ class IndicatorBasedStrategy(
             profit_amount = current_value - spent
             profit_pct = (profit_amount / spent * 100.0) if spent > 0 else 0.0
 
-        # Track the most-favorable price since entry for trailing: the highest price for
-        # longs, the lowest for shorts (a short's gains grow as price falls).
         if not hasattr(position, "highest_price_since_entry") or position.highest_price_since_entry is None:
             position.highest_price_since_entry = current_price
         elif direction == "short":
@@ -874,12 +888,38 @@ class IndicatorBasedStrategy(
         elif current_price > position.highest_price_since_entry:
             position.highest_price_since_entry = current_price
 
-        pattern = self._check_pattern_exit(position, current_price, avg_price, profit_pct)
+        return profit_pct, direction
+
+    async def should_sell_protective(
+        self, signal_data: Dict[str, Any], position: Any,
+        current_price: float,
+        market_context: Optional[Dict[str, Any]] = None
+    ) -> Tuple[bool, str]:
+        """Price-based exits only, for cycles where an indicator calculation
+        faulted (the caller's M2 fail-fast skips the full evaluation then).
+
+        The speculative max-hold (time-based), pattern TSL/TTP and the
+        percentage trailing/fixed stops read only price, position and time
+        fields, so a faulted indicator must never disable them.
+        Indicator-driven exits stay skipped: take_profit_signal is forced
+        off, so condition-based (minimum-mode) TP cannot fire on untrusted
+        inputs.
+        """
+        spec = self._check_speculative_max_hold(position)
+        if spec is not None:
+            return spec
+
+        profit_pct, direction = self._profit_and_track(position, current_price)
+
+        pattern = self._check_pattern_exit(
+            position, current_price, position.average_buy_price, profit_pct
+        )
         if pattern is not None:
             return pattern
 
         return self._check_percentage_exit(
-            position, current_price, avg_price, profit_pct, direction, take_profit_signal
+            position, current_price, position.average_buy_price,
+            profit_pct, direction, take_profit_signal=False
         )
 
     def _check_speculative_max_hold(self, position: Any) -> Optional[Tuple[bool, str]]:
