@@ -1,5 +1,41 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (snapshot-vintage stack rebased over #107: parity cases restored, latest-capture query scoped)
+
+PR #132's stack (PR #92's migration 120 + Python append-only snapshot
+vintages, plus the Rust latest-capture mirror) is rebased onto main
+`adb689460` (post-#107) as branch `fix/vintage-latest-capture-rebased`,
+superseding PR #132; #92/#132 stay open for the coordinator to close.
+Rebase conflicts were in the Python half only (Rust merged clean):
+`report_data_service` (H2's account-less early return now returns the
+vintage triple `(0.0, None, None)`), `goal_snapshot_service` (latest-
+per-account values kept, H1's no-cross-account-total rule kept — the
+pre-#107 total fallback was NOT restored), `reports_generation_router`
+(both the vintage delegate and #107's `account_id`-scoped annual-return
+helper kept), one stale mock stub dropped from `test_reports_router`
+(the H2 early return makes it dead code), HANDOFF kept both sides.
+Verified during the rebase: the F4 average-balance read is unfiltered
+by vintage on BOTH Python and Rust (the old rebase warning's claim
+that Python dedupes before averaging does not match the code), so it
+was left identical on both sides.
+
+Parity: the expense-coverage case trimmed in `15b08e6a9` is restored
+verbatim and passes; the goal-trend case is restored as an
+`assert_same` check with its exact-value assertion documented as
+unreachable over HTTP — the trend route runs on the read-only session,
+so both backends 500 identically on the backfill insert (Rust mirrors
+by design). Full vintage file: 6 passed.
+
+Query cost, settled by measurement (synthetic snapshots, prod
+indexes): the unscoped `LATEST_CAPTURE_IDS` fragment seq-scanned the
+whole table on every narrow read (43,800 rows: 634 buffers; 584,400
+rows: 15,880 buffers / 696 ms). The fragment is now scoped per call
+site to the outer query's user/account/date window in both Rust files
+(13-23 buffers, ~0.2-1.6 ms, flat with table size); result sets
+verified identical (counts and sums) on the synthetic data before the
+change shipped. Migration 120 still must not run anywhere until this
+stack merges.
+
 ## Update 2026-12-19 (Phase 0 pair completed on this branch: Rust latest-capture fix stacked)
 
 PR #92's branch now carries BOTH halves of the Phase 0 vintage pair.

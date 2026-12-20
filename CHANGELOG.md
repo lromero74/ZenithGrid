@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Balance snapshots are now append-only: capturing an account's value more than once on the same day keeps every capture, and every balance read (account-value history and latest totals, expense coverage, goal progress) counts only the day's latest capture for each account instead of adding the captures together. A re-captured day no longer inflates reported balances. (Migration 120; must not be run until this change has merged.)
+
 ### Fixed
 - The trader no longer fails its bot cycle with a detached-instance error when it reads rebalancer group settings. The per-cycle group cache now keeps a plain snapshot of the group's settings instead of the database record itself, so the settings stay readable after the short-lived database session that loaded them has closed. This affected every bot in a rebalancer group, including groups with deal exchange switched off.
 
