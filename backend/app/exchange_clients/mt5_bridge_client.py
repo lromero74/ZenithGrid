@@ -11,11 +11,13 @@ Sends JSON payloads via HTTP to an MT5 EA listener on a Windows VPS.
 """
 
 import logging
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 import httpx
 
 from app.exchange_clients.base import ExchangeClient
+from app.utils.timeutil import utcnow
 from app.exchange_clients.usd_convenience_orders import (
     buy_eth_with_btc,
     buy_with_usd,
@@ -77,6 +79,10 @@ class MT5BridgeClient(ExchangeClient):
         self._timeout = timeout
         self._client = httpx.AsyncClient(timeout=timeout)
         self._last_equity: float = account_balance
+        # L1: freshness tracking for the stale-equity fallback. The
+        # seeded balance has never been read live, so it starts stale.
+        self._last_equity_at: Optional[datetime] = None
+        self._equity_stale: bool = True
         logger.info(
             f"MT5BridgeClient initialized "
             f"(bridge={bridge_url}, magic={magic_number})"
@@ -86,6 +92,39 @@ class MT5BridgeClient(ExchangeClient):
         """Close the underlying httpx client to release connections."""
         if self._client:
             await self._client.aclose()
+
+    def _record_equity(self, equity: float) -> None:
+        """Record a live equity read: value + freshness (L1)."""
+        self._last_equity = equity
+        self._last_equity_at = utcnow()
+        self._equity_stale = False
+
+    def _record_equity_failure(self) -> None:
+        """Mark equity stale: readers keep the last value, but the
+        fallback is now visible via equity_staleness() (L1)."""
+        self._equity_stale = True
+        logger.error(
+            "MT5 bridge equity read failed — serving last known equity "
+            f"{self._last_equity} (stale since {self._last_equity_at})"
+        )
+
+    def equity_staleness(self) -> Dict[str, Any]:
+        """Freshness of the equity this client would serve (L1).
+
+        The float-returning equity methods keep their contract (the
+        last known value on failure); this accessor lets any caller
+        distinguish a live read from the stale fallback.
+        """
+        age = None
+        if self._last_equity_at is not None:
+            age = (utcnow() - self._last_equity_at).total_seconds()
+        return {
+            "is_stale": self._equity_stale,
+            "last_fresh_at": (
+                self._last_equity_at.isoformat() if self._last_equity_at else None
+            ),
+            "age_seconds": age,
+        }
 
     async def _request(
         self, method: str, path: str, **kwargs
@@ -157,7 +196,7 @@ class MT5BridgeClient(ExchangeClient):
         try:
             status = await self._get_status()
             equity = float(status.get("equity", self._account_balance))
-            self._last_equity = equity
+            self._record_equity(equity)
             return [{
                 "uuid": f"mt5-{self._magic_number}",
                 "currency": "USD",
@@ -221,9 +260,10 @@ class MT5BridgeClient(ExchangeClient):
         try:
             status = await self._get_status()
             equity = float(status.get("equity", self._last_equity))
-            self._last_equity = equity
+            self._record_equity(equity)
             return equity
         except (ConnectionError, ValueError, RuntimeError):
+            self._record_equity_failure()
             return self._last_equity
 
     async def calculate_market_budget(
@@ -577,9 +617,10 @@ class MT5BridgeClient(ExchangeClient):
         try:
             status = await self._get_status()
             equity = float(status.get("equity", 0))
-            self._last_equity = equity
+            self._record_equity(equity)
             return equity
         except (ConnectionError, ValueError, RuntimeError):
+            self._record_equity_failure()
             return self._last_equity
 
     async def close_all_positions(self):

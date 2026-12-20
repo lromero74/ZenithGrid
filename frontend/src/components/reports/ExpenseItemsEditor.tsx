@@ -19,8 +19,8 @@ import {
   sortableKeyboardCoordinates,
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable'
-import { SortableExpenseRow } from './SortableExpenseRow'
-import { FREQUENCY_PILLS, FREQ_LABELS, DAY_OF_WEEK, MONTH_NAMES, formatDueBadge, isPercentOfIncomeCategory } from './ExpenseItemsEditor.helpers'
+import { SortableExpenseRow, ExpenseRowDisplay } from './SortableExpenseRow'
+import { FREQUENCY_PILLS, DAY_OF_WEEK, MONTH_NAMES, isPercentOfIncomeCategory } from './ExpenseItemsEditor.helpers'
 
 interface ExpenseItemsEditorProps {
   goalId: number
@@ -751,109 +751,14 @@ export function ExpenseItemsEditor({ goalId, expensePeriod, currency, onClose, r
     </form>
   )
 
-  const readOnlyRow = (item: ExpenseItem, index: number) => {
-    const badge = formatDueBadge(item)
-    const isSavingsItem = item.item_type === 'savings_target'
-    return (
-      <div key={item.id} className="flex items-center gap-2 p-3 bg-slate-700/50 rounded-lg border border-slate-600">
-        <span className="text-[10px] font-mono text-slate-500 shrink-0 w-10 text-center">
-          #{index + 1}/{displayItems.length}
-        </span>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            {isSavingsItem ? (
-              <span className="text-xs px-2 py-0.5 rounded bg-emerald-900/60 border border-emerald-700/50 text-emerald-300 flex items-center gap-1">
-                <PiggyBank className="w-3 h-3" /> Savings
-              </span>
-            ) : (
-              <span className="text-xs px-2 py-0.5 rounded bg-slate-600 text-slate-300">
-                {item.category}
-              </span>
-            )}
-            <span className="font-medium text-white truncate">{item.name}</span>
-          </div>
-          <div className="flex items-center gap-3 mt-1 text-xs text-slate-400 flex-wrap">
-            {isSavingsItem ? (
-              <>
-                <span>
-                  Spend: {prefix}{(item.savings_target_amount || 0).toLocaleString()}
-                  {item.gross_target != null && item.gross_target > (item.savings_target_amount || 0) + 0.01 && (
-                    <span className="text-slate-500"> → accumulate: {prefix}{item.gross_target.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
-                  )}
-                  {' '}by {item.savings_target_date || '?'}
-                </span>
-                {item.capital_required != null ? (
-                  item.capital_gap === 0 ? (
-                    <span className="text-emerald-400 font-medium">
-                      {item.dynamic_reserved != null
-                        ? `Reserved: ${prefix}${(item.dynamic_reserved).toLocaleString(undefined, { maximumFractionDigits: 0 })} ✓`
-                        : 'Funded by growth'}
-                    </span>
-                  ) : (
-                    <>
-                      <span className="text-slate-500">|</span>
-                      <span>Need: {prefix}{(item.capital_required).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
-                      {item.dynamic_reserved != null && item.dynamic_reserved > 0 && (
-                        <span className="text-slate-400">
-                          reserved: {prefix}{(item.dynamic_reserved).toLocaleString(undefined, { maximumFractionDigits: 0 })}
-                        </span>
-                      )}
-                      <span className="text-amber-400">gap: {prefix}{(item.capital_gap ?? 0).toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
-                    </>
-                  )
-                ) : (
-                  item.savings_current_balance != null && item.savings_target_amount != null && item.savings_target_amount > 0 && (
-                    <span className="text-emerald-400">
-                      {Math.round((item.savings_current_balance / item.savings_target_amount) * 100)}% saved
-                    </span>
-                  )
-                )}
-                {item.effective_growth_rate_pct != null && item.effective_growth_rate_pct > 0 && (
-                  <span className="text-[10px] text-slate-500">
-                    @ {item.effective_growth_rate_pct.toFixed(1)}%/yr
-                    {item.growth_rate_source === 'account' && <span className="text-emerald-500/70"> (auto)</span>}
-                  </span>
-                )}
-              </>
-            ) : (
-              <>
-                {item.amount_mode === 'percent_of_income' ? (
-                  <span>
-                    {item.percent_of_income}% {item.percent_basis === 'post_tax' ? 'post-tax' : 'pre-tax'}
-                  </span>
-                ) : (
-                  <>
-                    <span>
-                      {prefix}{item.amount.toLocaleString()}{FREQ_LABELS[item.frequency] || ''}
-                    </span>
-                    {item.frequency === 'every_n_days' && item.frequency_n && (
-                      <span>(every {item.frequency_n} days)</span>
-                    )}
-                  </>
-                )}
-                {badge && (
-                  <span className="px-1.5 py-0.5 rounded bg-slate-600/50 text-slate-300 text-[10px]">
-                    {badge}
-                  </span>
-                )}
-                <span className="text-slate-500">|</span>
-                <span className="text-blue-400">
-                  {prefix}{(item.normalized_amount || 0).toLocaleString(
-                    undefined, { maximumFractionDigits: 2 }
-                  )}{periodLabel}
-                </span>
-              </>
-            )}
-          </div>
-        </div>
-      </div>
-    )
-  }
-
   const itemsList = (
     <div className="space-y-2">
       {readOnly ? (
-        displayItems.map((item, index) => readOnlyRow(item, index))
+        displayItems.map((item, index) => (
+          <div key={item.id} className="flex items-center gap-2 p-3 bg-slate-700/50 rounded-lg border border-slate-600">
+            <ExpenseRowDisplay item={item} index={index} total={displayItems.length} prefix={prefix} periodLabel={periodLabel} />
+          </div>
+        ))
       ) : (
         displayItems.map((item, index) => (
           <SortableExpenseRow

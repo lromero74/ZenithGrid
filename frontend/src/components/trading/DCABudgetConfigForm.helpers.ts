@@ -6,6 +6,7 @@ import {
 } from './AdvancedConditionBuilder'
 import { createEmptyExpression } from './advancedConditionHelpers'
 import { ConditionType } from './PhaseConditionSelector'
+import { getDCAMultiplier } from '../bots/botUtils'
 
 // Safe number parsing that returns undefined for invalid input (instead of NaN)
 export const safeParseFloat = (value: string): number | undefined => {
@@ -75,8 +76,14 @@ export function calculateDCABudget(
   exchangeMinimum: number,
   safetyOrderPercentage = 50.0,
   safetyOrderType = 'percentage_of_base'
-): DCABudgetBreakdown {
+): DCABudgetBreakdown | null {
   const totalBudget = (aggregateValue * budgetPercentage) / 100
+
+  // L2: no budget → not computable, like calculateSoftCeiling's null
+  // contract. A minimum-enforced breakdown against a zero budget
+  // would fabricate order sizes (and the auto-calc effect would
+  // write them into the bot config).
+  if (!(totalBudget > 0)) return null
 
   // Budget per deal (divided by max concurrent deals)
   // NOTE: We divide by maxConcurrentDeals, NOT numPairs
@@ -93,14 +100,17 @@ export function calculateDCABudget(
         ? 1.0
         : 0.5
 
-  // Total capital ratio: base order (1.0) + sum of coefficient * scale^i.
-  const baseOrderSizeRatio = 1.0
-  let totalRatio = baseOrderSizeRatio
-
-  for (let i = 0; i < maxSafetyOrders; i++) {
-    const soRatio = soCoefficient * Math.pow(safetyOrderVolumeScale, i)
-    totalRatio += soRatio
-  }
+  // M5: the ladder total comes from the ONE multiplier implementation
+  // (botUtils.getDCAMultiplier, the closed form of the loop this
+  // replaces; parity pinned by tests). Note the unknown-type case now
+  // follows getDCAMultiplier/backend (1 + n * 0.5, unscaled) where the
+  // old loop scaled the 0.5 coefficient — the two disagreed there.
+  const totalRatio = getDCAMultiplier({
+    max_safety_orders: maxSafetyOrders,
+    safety_order_volume_scale: safetyOrderVolumeScale,
+    safety_order_type: safetyOrderType,
+    safety_order_percentage: safetyOrderPercentage,
+  })
 
   let baseOrderSize = budgetPerDeal / totalRatio
   let minimumEnforced = false

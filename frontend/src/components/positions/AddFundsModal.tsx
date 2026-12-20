@@ -10,6 +10,7 @@ import { AlertTriangle, Info } from 'lucide-react'
 import { ModalClose } from '../shared/ModalClose'
 import { accountApi, positionsApi } from '../../services/api'
 import { getApiErrorMessage } from '../../utils/apiError'
+import { formatUsd } from '../../utils/numberFormat'
 import type { Position } from '../../types'
 
 // Exchange minimums (from backend/app/order_validation.py)
@@ -145,7 +146,7 @@ export function AddFundsModal({ position, isOpen, onClose, onSuccess, readOnly =
 
   const formatAmount = (value: number) => {
     if (isUsdPair) {
-      return `$${value.toFixed(2)}`
+      return formatUsd(value)
     }
     return `${value.toFixed(8)} BTC`
   }

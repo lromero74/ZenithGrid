@@ -4,6 +4,7 @@ import { Account } from '../../../contexts/AccountContext'
 import { Edit, Eye, Trash2, Copy, Brain, MoreVertical, BarChart2, XCircle, DollarSign, ScanLine, ArrowRightLeft, ChevronDown, ChevronUp, Download, Clipboard, Link2, RefreshCw, Unlink } from 'lucide-react'
 import { botUsesAIIndicators, botUsesBullFlagIndicator, botUsesNonAIIndicators } from '../helpers'
 import { botsApi } from '../../../services/api'
+import { formatUsd } from '../../../utils/numberFormat'
 import { BotLinkBadge } from './BotLinkModals'
 import { isBotLinked } from './botLinkUtils'
 import { useNotifications } from '../../../contexts/NotificationContext'
@@ -341,10 +342,10 @@ export const BotListItem = memo(function BotListItem({
           return (
             <div className="flex flex-col items-end text-xs">
               <span className={colorClass}>
-                {isUsd ? `$${pnlUsd.toFixed(2)}` : `${pnlBtc.toFixed(8)} BTC`}
+                {isUsd ? formatUsd(pnlUsd) : `${pnlBtc.toFixed(8)} BTC`}
               </span>
               <span className={`${colorClass} opacity-60 text-[10px]`}>
-                {isUsd ? `${pnlBtc.toFixed(8)} BTC` : `$${pnlUsd.toFixed(2)}`}
+                {isUsd ? `${pnlBtc.toFixed(8)} BTC` : formatUsd(pnlUsd)}
               </span>
               <span className={colorClass}>
                 {pnlPct >= 0 ? '+' : ''}{pnlPct.toFixed(2)}%
@@ -397,10 +398,10 @@ export const BotListItem = memo(function BotListItem({
             <div className={`${colorClass} ${projection.bg} rounded px-2 py-0.5 border ${projection.border} ${projection.opacity}`}>
               <div className="font-medium text-slate-300 whitespace-nowrap">{projection.label}:</div>
               <div className="whitespace-nowrap">
-                {isUsd ? `$${projection.data.usd.toFixed(2)}` : `${projection.data.btc.toFixed(8)} BTC`}
+                {isUsd ? formatUsd(projection.data.usd) : `${projection.data.btc.toFixed(8)} BTC`}
               </div>
               <div className="whitespace-nowrap opacity-60">
-                {isUsd ? `${projection.data.btc.toFixed(8)} BTC` : `$${projection.data.usd.toFixed(2)}`}
+                {isUsd ? `${projection.data.btc.toFixed(8)} BTC` : formatUsd(projection.data.usd)}
               </div>
             </div>
           )

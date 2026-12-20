@@ -1,4 +1,6 @@
 /** Projected PnL rate (%) basis. Single source of truth for the Dashboard rate math. */
+import { formatUsd as defaultFormatUsd } from './numberFormat'
+
 export type RateBasis = 'net_deposits' | 'current_value'
 
 export const RATE_BASIS_STORAGE_KEY = 'zenith-projected-rate-basis'
@@ -72,7 +74,7 @@ export interface CapitalBasisParts {
 export function rateUnavailableReason(
   basis: RateBasis,
   parts?: CapitalBasisParts,
-  formatUsd: (n: number) => string = (n) => `$${n.toFixed(2)}`,
+  formatUsd: (n: number) => string = defaultFormatUsd,
 ): string {
   if (basis === 'current_value') return 'Not computable: current account value is not loaded yet'
   if (!parts || typeof parts.basisUsd !== 'number' || !Number.isFinite(parts.basisUsd)) {
