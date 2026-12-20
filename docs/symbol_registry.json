@@ -5544,6 +5544,55 @@
       "run_due_adaptive_passes"
     ]
   },
+  "backend/app/services/rebalance/deal_exchange.py": {
+    "classes": {
+      "BorrowLeg": [
+        "__post_init__",
+        "contribution"
+      ],
+      "BorrowPlan": [
+        "__post_init__",
+        "dust_created_total",
+        "to_event"
+      ],
+      "GiveBackLeg": [
+        "__post_init__"
+      ],
+      "GiveBackPlan": [
+        "__post_init__",
+        "to_event"
+      ],
+      "LedgerEvent": [
+        "__post_init__"
+      ],
+      "LedgerLeg": [
+        "__post_init__"
+      ],
+      "Participant": [
+        "__post_init__",
+        "effective_allowance"
+      ]
+    },
+    "functions": [
+      "_ceil_div",
+      "_frac",
+      "_full_leg",
+      "_solo_leg",
+      "_spare_slots",
+      "derive_state",
+      "plan_borrow",
+      "plan_giveback",
+      "slice_points"
+    ]
+  },
+  "backend/app/services/rebalance/deal_exchange_db.py": {
+    "classes": {},
+    "functions": [
+      "_to_ledger_event",
+      "load_derived_state",
+      "load_exchange_events"
+    ]
+  },
   "backend/app/services/rebalance/dynamic_max.py": {
     "classes": {},
     "functions": [
