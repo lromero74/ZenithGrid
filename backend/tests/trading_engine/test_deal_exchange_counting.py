@@ -213,3 +213,101 @@ async def test_buy_decision_preflight_blocks_at_configured_without_loan(
     )
     assert blocked is True
     assert "reached (5/5)" in reason
+
+
+async def _setup_fully_lent(db, email="dx-fully-lent@example.com"):
+    """Borrower A (50%/max5, slice 10) borrows lender B's ONLY slot.
+
+    B: target 10 / max 1 -> slice 10; one leg of 1 slot / 10 points makes
+    B's net -1, so B's counting max is max(0, 1 - 1) = 0 while its sizing
+    basis stays the configured 1.
+    """
+    user = User(email=email, hashed_password="x", is_active=True,
+                is_superuser=True, created_at=utcnow())
+    db.add(user)
+    await db.flush()
+    account = Account(user_id=user.id, name="A", type="cex", exchange="coinbase", is_active=True)
+    db.add(account)
+    await db.flush()
+    group = BotRebalancerGroup(
+        account_id=account.id, base_currency="USD", max_total_pct=100.0,
+        enabled=True, adaptive_enabled=False, deal_exchange_enabled=True,
+    )
+    db.add(group)
+    await db.flush()
+    a = await _make_bot(db, user, account, "A", 50.0, 5)
+    b = await _make_bot(db, user, account, "B", 10.0, 1)
+    event = DealExchangeEvent(
+        account_id=account.id, group_id=group.id, cycle_key="c1:borrow",
+        kind="borrow", borrower_bot_id=a.id, borrower_points=Decimal("10"),
+    )
+    event.legs = [DealExchangeLeg(
+        lender_bot_id=b.id, slots=1, points=Decimal("10"),
+        dust_spent=Decimal("0"), dust_created=Decimal("0"),
+    )]
+    db.add(event)
+    await db.commit()
+    return a, b
+
+
+@pytest.mark.asyncio
+async def test_soft_ceiling_fully_lent_bot_counting_zero_sizing_unchanged(
+    db_session, _clean_state, _stub_minimum,
+):
+    _a, b = await _setup_fully_lent(db_session)
+    ctx = _ctx(db_session, b)
+    counting = await calculate_soft_ceiling(ctx, 10000.0)
+    assert counting == 0
+    # Sizing invariant (T2): the exchange contributes nothing to sizing.
+    assert ctx.sizing_max_deals == 1
+
+
+@pytest.mark.asyncio
+async def test_soft_ceiling_fully_lent_dynamic_cap_cannot_raise_zero(
+    db_session, _clean_state, _stub_minimum,
+):
+    _a, b = await _setup_fully_lent(db_session, email="dx-fully-lent-dyn@example.com")
+    b.strategy_config = {**b.strategy_config, "dynamic_soft_ceiling": True}
+    b.soft_ceiling_dynamic_max = 5
+    ctx = _ctx(db_session, b)
+    counting = await calculate_soft_ceiling(ctx, 10000.0)
+    assert counting == 0
+    assert ctx.sizing_max_deals == 1
+
+
+@pytest.mark.asyncio
+async def test_soft_ceiling_fully_lent_gated_anchor_cannot_raise_zero(
+    db_session, _clean_state, _stub_minimum,
+):
+    _a, b = await _setup_fully_lent(db_session, email="dx-fully-lent-gated@example.com")
+    gates_mod.mark_gated(b.id)
+    shared._soft_ceiling_committed[b.id] = 2
+    try:
+        ctx = _ctx(db_session, b)
+        counting = await calculate_soft_ceiling(ctx, 10000.0)
+    finally:
+        gates_mod.clear_gated(b.id)
+    assert counting == 0
+    assert ctx.sizing_max_deals == 1
+
+
+@pytest.mark.asyncio
+async def test_buy_decision_preflight_blocks_fully_lent_bot_zero_of_zero(
+    db_session, _clean_state, _stub_minimum, monkeypatch,
+):
+    _a, b = await _setup_fully_lent(db_session, email="dx-fully-lent-admit@example.com")
+    monkeypatch.setattr(
+        buy_decision, "get_open_positions_count", AsyncMock(return_value=0),
+    )
+    monkeypatch.setattr(
+        "app.utils.entry_gates.evaluate_entry_volume_gate",
+        AsyncMock(return_value=(False, "", {})),
+    )
+    ctx = _ctx(db_session, b)
+    blocked, reason, _count = await buy_decision._run_new_position_preflight(
+        ctx, 10000.0, 0, max_deals=None,
+    )
+    assert blocked is True
+    assert "(0/0)" in reason
+    # Persisted sizing/display column stays on the pre-exchange basis.
+    assert b.soft_ceiling_effective_max == 1

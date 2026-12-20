@@ -54,15 +54,23 @@ def _is_participant(bot) -> bool:
     return callable(getattr(bot, "get_quote_currency", None))
 
 
-async def load_bot_derived_state(db, bot) -> Optional[DerivedState]:
-    """The bot's derived exchange state, or None when it does not participate.
+class _LedgerReadFailed(Exception):
+    """The ledger load/derivation failed for a bot in a FLAGGED group.
 
-    None covers every non-participant case (flag off, no group, excluded
-    strategy, rebalancer off / zero target): callers treat None as "no
-    exchange effect" and fall back to configured values. The derivation
-    is fed ONLY this bot as a participant — derive_state accumulates net
-    slots from every ledger event regardless of the participant list, so
-    the bot's own net is exact without loading the group's other bots.
+    Raised only after the flagged-group determination succeeded, so
+    callers can distinguish "not an exchange participant" (None) from
+    "participant whose ledger could not be read" (this).
+    """
+
+
+async def _load_state(db, bot) -> Optional[DerivedState]:
+    """Derived state, None for non-participants; raises _LedgerReadFailed.
+
+    The group determination failing (or the bot not participating) is a
+    non-participant outcome: None, fail-soft with a warning. Once the bot
+    is known to be in a flagged (deal_exchange_enabled) group, a ledger
+    load/derivation failure raises _LedgerReadFailed instead — what the
+    caller does with that is its own fail-mode decision.
     """
     if not _is_participant(bot):
         return None
@@ -71,10 +79,17 @@ async def load_bot_derived_state(db, bot) -> Optional[DerivedState]:
 
     try:
         group = await get_bot_rebalancer_group(db, bot.account_id, bot.get_quote_currency())
-        if group is None or not getattr(group, "enabled", True):
-            return None
-        if not getattr(group, "deal_exchange_enabled", False):
-            return None
+    except Exception as exc:
+        logger.warning(
+            "Deal-exchange resolver fell back to configured values for bot %s: %s",
+            getattr(bot, "id", None), exc,
+        )
+        return None
+    if group is None or not getattr(group, "enabled", True):
+        return None
+    if not getattr(group, "deal_exchange_enabled", False):
+        return None
+    try:
         participant = Participant(
             bot_id=bot.id,
             target_pct=Fraction(str(float(bot.bot_rebalancer_target_pct))),
@@ -84,9 +99,27 @@ async def load_bot_derived_state(db, bot) -> Optional[DerivedState]:
         events = await load_exchange_events(db, bot.account_id, group.id)
         return derive_state(events, [participant])[bot.id]
     except Exception as exc:
-        # Fail soft to the configured basis (pre-exchange behavior): a
-        # counting read must never break a trading cycle. The exchange
-        # pass itself remains fail-closed where it writes the ledger.
+        raise _LedgerReadFailed(str(exc)) from exc
+
+
+async def load_bot_derived_state(db, bot) -> Optional[DerivedState]:
+    """The bot's derived exchange state, or None when it does not participate.
+
+    None covers every non-participant case (flag off, no group, excluded
+    strategy, rebalancer off / zero target): callers treat None as "no
+    exchange effect" and fall back to configured values. The derivation
+    is fed ONLY this bot as a participant — derive_state accumulates net
+    slots from every ledger event regardless of the participant list, so
+    the bot's own net is exact without loading the group's other bots.
+
+    A flagged-group ledger failure also returns None here (the overweight
+    gates that read through this helper keep their pre-existing soft
+    behavior); the COUNTING path (``effective_counting_max``) is the one
+    that fails closed on that failure — see its docstring.
+    """
+    try:
+        return await _load_state(db, bot)
+    except _LedgerReadFailed as exc:
         logger.warning(
             "Deal-exchange resolver fell back to configured values for bot %s: %s",
             getattr(bot, "id", None), exc,
@@ -101,8 +134,25 @@ async def effective_counting_max(db, bot, configured_max: int) -> int:
     A lender's net is negative, so its counting max drops by the slots it
     surrendered; a borrower's rises by the slots it holds. Floored at 0
     (a bot that lent every slot admits nothing new until a give-back).
+
+    FAIL-CLOSED on a flagged-group ledger failure (coordinator decision,
+    GPT review fix 2 — this REVERSES Step 1c's fail-soft-to-configured
+    reading): if the bot is in a deal_exchange_enabled group and the
+    ledger load/derivation raises, return 0 and log at ERROR. Failing
+    soft to the configured max would resurrect a lender's lent slots and
+    over-admit; 0 pauses new admissions only — open deals and sizing
+    (which never reads here) are untouched. Bots not in flagged groups
+    never consult the ledger and are unaffected.
     """
-    state = await load_bot_derived_state(db, bot)
+    try:
+        state = await _load_state(db, bot)
+    except _LedgerReadFailed as exc:
+        logger.error(
+            "Deal-exchange counting FAIL-CLOSED for bot %s: ledger read "
+            "failed for a deal_exchange_enabled group, returning 0: %s",
+            getattr(bot, "id", None), exc,
+        )
+        return 0
     if state is None:
         return int(configured_max)
     return max(0, int(configured_max) + state.net_borrowed_slots)
