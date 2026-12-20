@@ -1,5 +1,28 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (Phase 0 pair completed on this branch: Rust latest-capture fix stacked)
+
+PR #92's branch now carries BOTH halves of the Phase 0 vintage pair.
+The Python half (this branch's original work) makes snapshot captures
+append-only and reads the latest capture (max id) per (account, day);
+the stacked commit `fix(rust): latest-capture semantics for snapshot
+vintages` makes the Rust reads do the same. Before that fix the Rust
+side SUMmed every same-day capture (expense-coverage balance in
+`reports.rs` `user_trading_metrics`, goal-snapshot backfill sums, and
+the `system.rs` account-value history/latest aggregates), so once
+migration 120 lands, a re-captured day would be double-counted in
+Rust-served reads. Parity coverage: `parity/test_snapshot_vintages.py`
+(repeated same-day captures across two accounts AND two users, exact
+deduped totals asserted). Migration 120 must not run anywhere until
+this branch — both halves together — has merged.
+
+Rebase warning: when this branch rebases over the F1–F7 reports.rs
+port (PR #107), the `user_trading_metrics` hunk must be re-applied
+onto the ported file — in the ported version the snapshot SUM is the
+F4 average-balance SUM over the lookback, where duplicate vintages
+would double-weight a day; the Python side there dedupes before
+averaging.
+
 ## Update 2026-12-16 (sync agreement + deselection memory, v5.0.13 prep)
 
 v5.0.10 deployed live Dec 16 ~05:50 PT (both roles v5.0.10; warmup
