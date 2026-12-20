@@ -47,6 +47,457 @@ do NOT revert:
   stream_* golden tests fail in the local sandbox on pristine main
   too — their generators exit non-zero in this environment; CI is
   the arbiter for those, they are untouched here.)
+## Update 2026-12-19 (F1–F7 Rust reports port + route ledger regeneration — in PR, not merged)
+
+The Rust reports route now mirrors Python's Phase 1 F1–F7 expense
+coverage semantics (PR #91's `backend/app/services/expense_service.py`
+is the source of truth). This change is on branch
+`fix/reports-rs-f1f7-parity` as an open PR; it is NOT merged, tagged,
+or deployed, and production still runs the pre-port Rust binary.
+
+What landed in the PR:
+
+- `backend-rs/src/routes/reports.rs`: the coverage waterfall no
+  longer zero-clamps or "blocks" — negative income flows through
+  (`income_after_tax`, `shortfall`, `income_earmarked` can be
+  negative, exactly as Python); a savings target with a capital gap
+  now gates items below it with a `gated_by_savings_gap` marker
+  while their own income-basis verdicts still run (F2); savings
+  reservations are balance-basis facts clamped at >= 0 regardless
+  of uncovered expenses above (F1/F6); one status vocabulary
+  (funded/partial/uncovered) applies at every numeric balance,
+  across the zero boundary (F5); the coverage result discloses its
+  balance basis as `account_balance` (F4). No Rust caller supplies
+  settled payments, so the F3 "paid" branch has no input on this
+  route; the payment-adjusted basis is the raw balance.
+- Projected income for the list-expenses route is now the
+  realized-profit run-rate from closed-position history
+  (`total_profit / 30 * period_days`), never balance x growth rate,
+  and the annual return is derived from the same history relative
+  to the AVERAGE snapshot balance over the lookback, never a point
+  balance or the old compound annualization (F4).
+- The coverage function takes an optional balance: the
+  list-expenses route passes its numeric balance; the goal-snapshot
+  backfill passes none, keeping the income-fallback path the Python
+  snapshot services use.
+- `parity/route_ledger.json` regenerated with the suite's own
+  `--write-ledger` mechanism: 416 routes (was 415), adding
+  `GET /api/system/maintenance-window` (Python-only, `rust: false`,
+  from PR #94). Not hand-edited.
+- Gates on the PR branch: `parity/test_reports.py` and
+  `parity/test_ledger.py` green; cargo fmt, clippy (`-D warnings`),
+  and cargo test green; `scripts/select_tests.py --run` green.
+
+What remains in the ship chain (unchanged from the rust-0.9.92
+section below and `docs/planning/QUEUE.md` item 2):
+
+1. Merge this PR, then cut the NEXT rust tag from the fixed main —
+   never activate the rust-0.9.92 binaries (they embody the old
+   math). Rebuild via `deployment/rust/ship-rust.sh` gates 1–3, 5–6.
+2. Re-run gate 4 (full parity suite, route (b): serial run in a
+   test-user-owned checkout with a free `/tmp`) on the tagged SHA;
+   require 0 failures.
+3. Deploy the Python side of v5.0.20 first (zgctl), because the
+   activation script requires the Rust and Python `/api/health`
+   versions to match; then upload and activate the new Rust release
+   with `deployment/rust/activate-rust-release.sh`.
+4. Run `bench_routes.py` on the production host for the new tag and
+   commit `docs/rust_perf/<tag>.json` plus the regenerated
+   `docs/RUST_PERF.md` (the PR #70 bench-branch pattern).
+## Update 2026-12-19 (ship chain: Rust port of pnl-timeseries `range_stats` — in PR, not merged)
+
+`GET /api/positions/pnl-timeseries` is Rust-served in production.
+PR #108 (wave 2, step 6) added a `range_stats` block to the Python
+response (`pnl_service.build_range_stats`, scoped by the `range_key`
+query param: 7d/14d/30d/3m/6m/1y/all), but the Rust handler never
+emitted it — the last unowned divergence blocking the ship chain's
+parity gate (all five `test_pnl_timeseries` cases differed by
+exactly this one key and nothing else; verified by JSON-walking the
+CI diff bodies). This PR ports it in
+`backend-rs/src/routes/positions.rs`: `pnl_range_cutoff`,
+`empty_range_stats`, and `build_range_stats` mirror the Python
+functions over the already-built summary rows (whose profit fields
+are the rounded per-position values — the same rows Python
+aggregates), and all three response shapes (no accessible accounts,
+no positions, main) now carry the block. PnLChart's client-side
+fallback (`PnLChart.stats.ts`) can be removed in a follow-up once
+the ported binary is live; QUEUE item 6 step 6 records the same.
+## Update 2026-12-20 (deal-exchange Step 1d in this PR: rebalancer GET exchange fields in both stacks + ledger GET endpoint)
+
+Fifth slice of the deal-exchange build (design of record:
+`docs/planning/deal-exchange-rebalancing/`; member-c §3.2/§4
+pinned the field shapes). Still dormant: no group is flagged on.
+
+What landed:
+- GET /api/bots/rebalancer gains, per group,
+  `deal_exchange_enabled`, and per bot: `configured_max_deals`,
+  `effective_max_deals` (configured + net borrowed slots,
+  floored at 0), `deal_exchange_net_slots` (signed),
+  `deal_exchange_points_gained`,
+  `deal_exchange_points_surrendered`,
+  `deal_exchange_dust_balance`, and `deal_exchange_effective_pct`
+  (shown with its derivation inputs, per synthesis §9). Python
+  derives through the ONE `derive_state` (via
+  `deal_exchange_db.load_derived_state`); no second derivation.
+  No group / no activity is the identity (net 0, effective =
+  configured, dust 0). If a group's derivation raises, the GET
+  still serves with every derived figure null ("not
+  computable", §9) — the DISPLAY path fails soft to null; the
+  ADMISSION counting path remains fail-closed per the GPT-fix
+  reversal in PR #129. Different surfaces, different fail modes,
+  deliberately.
+- Rust mirror (`backend-rs/src/routes/bots.rs`):
+  `derive_exchange_states` replays the full ledger exactly like
+  `derive_state` (borrows add, giveback_reversal subtracts what
+  its legs record, unknown kinds ignored). Exactness: the
+  numeric(12,6) ledger columns are cast ::text in SQL and parsed
+  into rust_decimal::Decimal, so Rust sums are exact decimal
+  arithmetic equal to Python's Fraction replay of the same
+  stored values; targets go through Python-repr float formatting
+  like the counting resolver. No float math in the derivation.
+- CI also caught a Rust-mirror gap left by step 1c:
+  `calculate_soft_ceiling`'s disabled branch in the Rust port
+  still returned the RAW config value after 1c changed Python
+  to `int(config max or 1)`. The ship chain fixed the port
+  independently in PR #130 (same semantics: falsy -> 1, then
+  `py_int`); this PR's duplicate fix was dropped in the merge
+  with main in favor of PR #130's version.
+- New endpoint GET /api/bots/rebalancer/ledger (paginated,
+  newest first, optional group filter): events with their legs,
+  account-scoped through the same account-access check as the
+  rebalancer GET (inaccessible account -> 404; the group join is
+  account-matched so a poison row cannot leak across accounts —
+  pinned by tests on both the Python side and the parity suite).
+  SERVING DECISION: born DUAL-STACK (Python + Rust together),
+  not Python-pinned. It is a pure read with no Python-process
+  state and no permission gate beyond the rebalancer GET's own
+  account check, so the reason the PUT stays pinned (the missing
+  BOTS_WRITE gate in Rust) does not apply, and member-c §3.2(2)
+  allows either classification when conscious.
+  CAVEAT for the ship chain: the nginx map is generated from
+  `parity/route_ledger.json`, which can only be regenerated by
+  probing a built Rust server (`pytest parity --write-ledger`) —
+  impossible on the build VM (no cargo). Until that regen lands,
+  the new route defaults to the Python upstream in production,
+  which is safe because both stacks serve the identical shape;
+  the regen is also where the known stale-ledger failures get
+  resolved. `open_deals` and `exchange_relationships` from
+  member-c §4 were deliberately NOT added here — they belong to
+  step 1e, which now has this ledger endpoint to source
+  relationships from.
+
+Gate evidence: integrated-tree targeted suites (new router
+tests 11 incl. the 44/6/10 worked example, give-back identity,
+over-cover dust, derivation-failure nulls, ledger pagination /
+group filter / cross-account poison row; existing rebalancer
+router tests; rebalance services; symbol registry; deployment
+pin tests) 475 passed, 0 failed. flake8 clean; registry
+regenerated + verified. Rust compile/fmt/clippy and the parity
+suite's Rust side ride this PR's CI (no cargo on the build VM);
+the new parity file `parity/test_deal_exchange_rebalancer.py`
+seeds the worked example plus an admin-account group and a
+poison row and asserts both sides.
+
+Next slices (queue item 12): 1e the slot-first tick UI + ledger
+audit panel (consumes the ledger endpoint above); step 2 (Q3
+force-compliance mechanism) after that. Flagging a first group
+on in production remains a separate owner-directed act.
+
+## Update 2026-12-19 (update hold: Rust mirror of the stable-channel cap — QUEUE item 14 landed, pending merge)
+
+The Rust mirror owed by item 14 is built on branch
+`fix/update-hold-rust-mirror`, mirroring the Python semantics in
+`backend/app/routers/system_router.py` exactly (DECISIONS.md §3/§5):
+
+- `backend-rs/src/version.rs`: `read_release_channel()` runs
+  `git show origin/main:deployment/release-channel.json` inside
+  `latest_release_tag()`'s existing 30s-TTL computation (no new lock
+  domain, no per-request network). Three states — Absent (git-level
+  failure, nothing verified earlier → legacy newest-tag), Broken
+  (read succeeded, content invalid → offer nothing, latest =
+  current, warning logged), Ok (valid pointer → cap). The cap is
+  EXACT-match (`cap_latest_tag`): only the pointer's named app tag
+  may be offered, and only when the install has fetched it; never a
+  greatest-at-or-below fallback. Read-failure policy: the last
+  verified Ok/Broken state is retained in-process
+  (`channel_sticky`) after a first verified read; before first
+  sight, Absent → legacy (documented residual risk).
+- `backend-rs/src/routes/system.rs`: the changelog-rebuild fetch
+  gains the explicit refspec
+  `+refs/heads/main:refs/remotes/origin/main`, and both changelog
+  `latest_tag` sites now go through `effective_latest_tag()`, so
+  root and changelog agree. The changelog version LIST still shows
+  all tags — only the offer is capped.
+- Tests: the Python `TestReleaseChannel` case table is ported to
+  `version.rs` unit tests (pure cap/classifier functions over
+  (tags, channel-state) inputs, plus real temp-git-repo read tests
+  for the retention policy), including the held-version-skip
+  regression and both retain-on-read-failure tests. Red-first:
+  `latest_tag_applies_channel_cap` failed against the uncapped code
+  (got v5.0.20, expected v5.0.19).
+- Gates on this branch: `cargo fmt` clean on touched files;
+  `cargo clippy --all-targets -- -D warnings` clean; lib suite
+  462 passed / 0 failed (version module 21/21, incl. all 15 ported
+  channel cases). Integration targets: the PG-backed HTTP targets
+  that fail as root (initdb refuses root) pass when run as the
+  unprivileged parity user; `golden_signal_sell` has 2 failures
+  that reproduce identically on pristine origin/main (verified by
+  stash + rebuild), i.e. pre-existing and unrelated.
+  `trader_runtime_dispatch` / `trader_state_loaders` showed
+  PG-cluster-start failures in the batch run and a clean sequential
+  rerun was cut off by a VM restart; the full parity suite on the
+  release SHA (gate 4) remains the coordinator's check. QUEUE item
+  14 is landed-pending-merge; QUEUE.md itself is updated by the
+  coordinator at merge. No CHANGELOG entry (maintainer cuts it at
+  release).
+## Update 2026-12-19 (wave-1 Rust parity mirrors: bot-stats budget markers + aggregate partial/errors)
+
+The Dec 19 code-quality wave-1 Python changes (commit `3769cf224`,
+PR #101: fail-open reporting surfaces mark unknown instead of
+healthy) changed responses on two Rust-served routes without Rust
+mirrors; the reports-port PR's full-parity CI caught them as the
+only 9 failures in an otherwise green run (9 failed / 3159 passed).
+Both mirrors are now landed in `backend-rs`:
+
+- **Bot stats** (`GET /api/bots/{id}/stats`,
+  `backend-rs/src/routes/bots.rs`): the response now always carries
+  `budget_data_available`. When no budget can be computed (no
+  exchange client for the bot's account — live/no-account bots, or a
+  failed paper aggregate), the budget fields are UNKNOWN, mirroring
+  Python's endpoint fallback: `budget_utilization_percentage: null`,
+  `insufficient_funds: null`, `budget_data_available: false`. Only a
+  resolved paper aggregate reaches the shared
+  `calculate_budget_utilization`, whose own unavailable result keeps
+  the concrete `0.0`/`false` values with
+  `budget_data_available: false`, and whose success result reports
+  `budget_data_available: true`. (The one pre-existing
+  `budget_data_available` mention in bots.rs was in the list/detail
+  `bot_response` path, which is why the stats route never emitted it.)
+- **Aggregate value** (`GET /api/account/aggregate-value`,
+  `backend-rs/src/routes/accounts.rs`): the no-client payload
+  (`empty_aggregate_response`) now carries `partial: true` and
+  `errors: {"client": "no exchange client available"}`, and
+  `build_aggregate_response` mirrors Python's `_safe_call` markers:
+  every failed sub-call (quote discovery, per-quote market budgets,
+  BTC/USD aggregates, BTC/ETH prices) keeps its `0.0` fallback value
+  but is named in `errors` (`quote_discovery`,
+  `market_values.<QUOTE>`, `aggregate_btc_value`,
+  `aggregate_usd_value`, `btc_usd_price`, `eth_usd_price`) with
+  `partial: true`; a clean run returns `partial: false`,
+  `errors: {}`.
+
+Verified locally: the two affected parity files
+(`parity/test_bots_detail.py`, `parity/test_exchange_reads.py`) went
+from exactly those 9 failures (250 passed) to fully green; cargo
+fmt/clippy/test gates pass on the final SHA (see the commit/PR for
+the run record). No Python files changed. These mirrors were the
+last known blockers between the reports port and a green gate-4
+full-parity run; gate 4 itself is re-run separately by the
+coordinator on the integrated SHA.
+## Update 2026-12-19 (ship chain: Rust mirror of the step-1c soft-ceiling disabled-path coercion — main's golden_signal_buy fixed)
+
+PR #128 (deal-exchange step 1c) changed the Python disabled branch
+of `calculate_soft_ceiling` (`signal_processor/_shared.py`) from
+returning the raw `max_concurrent_deals` config value to
+`int(config.get("max_concurrent_deals", 1) or 1)`, and regenerated
+`parity/golden/signal_buy.json` from the new Python. The Rust port
+(`backend-rs/src/engine/signal/soft_ceiling.rs`) still mirrored the
+old raw return, so `cargo test --test golden_signal_buy` failed on
+main itself (4 mismatches: disabled_str / disabled_null /
+disabled_float / disabled_bool) — proven byte-identical on pristine
+origin/main before this change; it surfaced in the ship chain when
+PR #122's CI selected the Rust golden tests.
+
+This PR updates the Rust disabled branch to the new Python
+semantics: a falsy raw value (missing, null, 0, "") takes the `1`
+fallback first, the rest is `py_int`-coerced (string "5" → 5,
+2.5 → 2, true → 1). Step 1c's counting resolver stays at the
+Python boundary (the golden harness models the no-DB path, which
+returns this configured value unchanged). Gates on the fix SHA:
+golden_signal_buy 17/17 locally (was 16/17 on main), cargo fmt
+clean, clippy `-D warnings` clean.
+## Update 2026-12-20 (deal-exchange: external-review (GPT) fixes for steps 1b + 1c in this PR)
+
+Two findings from an external read-only review of PRs #125/#128,
+both fixed here TDD red-first (red logs in the coordinator's gate
+logs). The group flag stays off; nothing here changes behavior
+for any bot outside a flagged group.
+
+Finding 1 (step 1b, `deal_exchange_pass.py`):
+- (a) The append path returned `already_done` for EVERY
+  IntegrityError, so an unrelated failure (e.g. an FK failure
+  during a concurrent bot deletion) was falsely logged as a
+  recorded cycle. A new `_is_cycle_key_conflict` helper now
+  identifies ONLY the `uq_deal_exchange_events_cycle_key` unique
+  conflict (PostgreSQL: constraint name via driver diag/attrs or
+  message; SQLite: "UNIQUE constraint failed" naming the
+  cycle_key column). Only that conflict maps to `already_done`;
+  every other IntegrityError is rolled back and RE-RAISED.
+  Tests pin both paths, including a genuine raced SQLite conflict.
+- (b) The pass replayed each plan's exact Fractions while the
+  writer stored per-field Numeric(12,6)-rounded values, so the
+  pass's derived state could disagree with a derivation over the
+  persisted rows. The replay now rebuilds each event from the
+  STORED row via the existing `_to_ledger_event` converter in
+  `deal_exchange_db.py` — stored values are the single source.
+  A replay-equality test with a non-terminating slice (10/3)
+  failed before (40/3 vs 13333333/1000000) and passes now.
+
+Finding 2 (step 1c, `_shared.calculate_soft_ceiling` +
+`deal_exchange_resolver.py`):
+- A fully lent lender (configured 1, 0 open, 1 lent) has counting
+  max 0, but `soft_ceiling_max` clamped it back to 1, so the bot
+  could still admit a deal. The counting pipeline now preserves
+  zero: the counting call site bypasses the >=1 clamp when the
+  counting user max is 0, the no-budget early return honors a
+  zero counting max, and the value is re-asserted after the
+  dynamic-cap and hysteresis steps. `soft_ceiling_max` itself is
+  unchanged (its floor of 1 is correct for sizing), and
+  `ctx.sizing_max_deals` for the fully lent bot stays exactly the
+  pre-exchange value in every variant. Admission test: the
+  preflight blocks the fully lent bot at (0/0).
+- RESOLVER REVERSAL: step 1c's HANDOFF recorded the resolver as
+  fail-soft to configured values on a ledger-read error. That
+  fallback can resurrect a lender's lent slots, so it is REVERSED
+  here (coordinator decision on the reviewer's question): for a
+  bot in a deal_exchange_enabled group, a ledger load/derivation
+  failure now returns counting max 0 with an ERROR log
+  (fail-closed — new admissions pause; open deals and sizing are
+  untouched). Implementation: the resolver split into `_load_state`
+  (raises `_LedgerReadFailed` only after flagged-group membership
+  is established; non-participant outcomes still return None) —
+  `effective_counting_max` fails closed, while
+  `load_bot_derived_state` keeps its soft None for the overweight
+  gates, which are not admission counting. Tests pin fail-closed
+  for lender and borrower, and that flag-off bots are unaffected.
+
+Gate evidence: combined targeted suites (rebalance +
+trading_engine + the two monitor deal-exchange files) 1,109
+passed, 0 failed, on the integrated tree; per-worker red->green
+logs preserved in the deploy workspace gate-logs. flake8 clean;
+symbol registry regenerated and verified (both workers' new
+symbols); function cap respected (run_deal_exchange_pass 218).
+Remaining build: step 1d (Rust mirror + ledger GET endpoint,
+in flight), 1e (UI), step 2 (Q3 force-compliance mechanism).
+
+
+## Update 2026-12-19 (deal-exchange Step 1c in this PR: effective-max counting resolver at every cap site + overweight-gate remedy)
+
+Fourth slice of the deal-exchange rebalancing build (design of
+record: `docs/planning/deal-exchange-rebalancing/` — DECISIONS.md
+governs; consumer-trace items B1/B2 and traps T1/T2 are this
+slice's spec). Still dormant in production: no group is flagged
+on, and for every bot without open loans the resolver returns
+exactly the configured max, so behavior is unchanged until the
+exchange is switched on for a group.
+
+What landed:
+- The resolver (`backend/app/services/rebalance/deal_exchange_resolver.py`):
+  `effective_counting_max(db, bot, configured_max)` = configured
+  max + net borrowed slots from `derive_state` (the ONE
+  derivation, fed by the scoped ledger read) for exchange
+  participants in flagged groups; configured unchanged otherwise
+  (flag off, no group, non-participant, grid/bull-flag). A
+  lender's net is negative, so its counting max drops by the
+  slots it surrendered. The group row is read through the
+  existing 60s TTL rebalancer-gates cache (flag-off bots pay no
+  ledger read); flagged groups get a fresh ledger load per cap
+  check deliberately — a counting read must see the latest
+  give-back. The resolver fails soft to configured values with a
+  warning log if its read errors (a counting read must never
+  break a trading cycle; the writing pass stays fail-closed).
+- Counting sites wired (consumer-trace B1 / adversarial-on-c
+  Attack 2): the soft-ceiling funnel in `signal_processor/_shared.py`
+  now returns the counting max while the sizing twin is computed
+  in the same pass and carried on `TradeContext.sizing_max_deals`
+  (the ceiling-off early return, the dynamic-cap clamp — counting
+  applies the stored read-side cap so the sizing recompute runs
+  once — and the rebalancer-gated hysteresis anchor all use the
+  counting value); `buy_decision.py` admission consumes the
+  counting return while the persisted `bot.soft_ceiling_effective_max`
+  now stores the SIZING value; the `signal_processor` preflight
+  passes counting to the buy decision while its budget divisor
+  and the persisted column use sizing; `batch_analyzer.py`
+  resolves counting for capacity and a separate sizing field for
+  `min_per_position` and the SPLIT divisor; `bot_runner.py`,
+  `shadow_evaluator.py`, and `bull_flag_processor.py` (count
+  gate + opportunities slicing; bull-flag bots are
+  non-participants so they resolve to configured) use the
+  resolver; `bot_stats_service.calculate_budget_utilization`
+  takes an optional counting max that gates only WHETHER the
+  insufficient-funds verdict is evaluated (divisor stays
+  configured); `speculative_bucket_service` sums counting maxes
+  for its slot count. Two checklist entries needed no change,
+  with evidence: the monitor preflight's other max read feeds a
+  wall-clock task timeout, not a deal-count cap; and the adaptive
+  pass's own soft-ceiling clamp only ever serves
+  non-participants (mutual exclusion), for whom counting ==
+  configured.
+- Sizing never reads the resolver (trap T1) and the SPLIT-mode
+  per-position divisor is bit-identical with and without a
+  borrowed slot (trap T2, guarded by test): divisors read the
+  sizing twin / persisted sizing column only.
+- Overweight-gate remedy (B2) at both sites, sharing one basis
+  in `rebalancer_gates.py`: allowance = configured % + net
+  borrowed slots × configured slice (`bot_overweight_allowance_pct`);
+  the measured actual % is untouched (raise the limit, never
+  corrupt the measurement). Exemption
+  (`borrowed_slot_exempt_actual_pct`): when a bot holds borrowed
+  slots and open count exceeds configured max, the actual % is
+  recomputed over only the oldest configured-max positions —
+  the excess newest positions are the borrowed-slot ones and
+  are exempt. The bull-flag gate site now uses the same shared
+  configured basis (it previously compared on target-only,
+  the divergence the tracer flagged); bull-flag bots are
+  non-participants (net always 0), so there the remedy is the
+  basis unification.
+
+Adjudicated readings (coordinator-confirmed): (1) bot_stats —
+counting gates the verdict only, divisor configured (the
+narrowest reading satisfying both the trace's "Stays" and
+Attack 2's listing). (2) Speculative bucket — its per-slot
+budget figure is advisory (a rebalance-floor warning threshold
+and a status field), not order sizing, so the counting wiring
+stands as the site list directed. (3) Exemption identity —
+no schema field marks borrowed-slot positions; "newest beyond
+configured max" is the operationalization (post-1c those
+positions could only have been admitted via borrowed slots);
+a recorded marker is a future schema question if ever needed.
+(4) Hysteresis anchor fallback — when no in-memory anchor
+exists it falls back to the persisted column, which now holds
+the sizing value while the anchor holds counting; that rare
+fallback is conservative (never exceeds the sizing basis) and
+self-corrects on the next committed anchor.
+
+Gate evidence: 31 new tests (resolver 11, funnel counting 6,
+counting sites 8, gates 6); rebalance directory 288 passed;
+touched files' existing suites 1,352 passed / 13 skipped /
+3 xfailed, zero failures; coordinator re-ran the guard set
+(file sizes, import graph, rebalance, new counting/gate tests:
+315 passed). flake8 clean; function cap respected; registry
+current; no new deferred-import cycles.
+
+Fixup (Dec 20): the signal_buy golden fixture was regenerated
+after the funnel change; the generator's duck-typed context now
+mirrors `TradeContext.sizing_max_deals`, and its dynamic-ceiling
+stub now persists the cap like the real `apply_dynamic_ceiling`
+(the counting path applies the stored cap read-side, so the
+recompute runs once), so the fixture diff is only the four
+ceiling-off int normalizations. The remaining CI parity failures
+on this PR are the pre-existing main-borne divergences
+classified on PR #123 (PR #101 fail-open fields, Python-only
+range_stats, the F1-F7 reports divergence, the stale route
+ledger, latest_version) plus the strategy-decisions fixture
+independently recorded stale on main; none are in this slice's
+diff (the first CI run's golden fast-fail had masked them).
+
+Next slices (queue item 12): 1d Rust mirror + parity (the GET
+rebalancer response gains the exchange fields in both stacks
+together, plus a consciously classified ledger GET endpoint);
+1e the slot-first tick UI + ledger audit panel. Step 2 (Q3
+force-compliance mechanism) after Step 1. Flagging a first
+group on in production is a separate owner-directed act.
+
 ## Update 2026-12-19 (Rust port: indicators_valid guard + protective-exit evaluation)
 
 The Rust signal engine now mirrors post-#121 Python semantics for the
@@ -431,6 +882,44 @@ notice — delete or retitle it when v5.0.20 is promoted or superseded.
 (Restored verbatim by the verification PR above after PR #117's
 docs commit dropped this section; the "immediately following PR"
 for the Rust mirror did not land — it is queue item 14 now.)
+
+## Update 2026-12-19 (CI note: Rust golden failures on the L2 PR are the M2 mirror gap)
+
+**CI note on this PR:** the Rust golden tests
+`build_market_context_matches_python` /
+`prepare_market_context_matches_python` fail — a pre-existing
+divergence from PR #111 (Python M2), whose
+`{timeframe}_indicators_valid` markers the Rust mirror does not
+yet emit. This PR is the first since #111 whose selector set
+runs the Rust leg (it regenerates news_static.rs). The L2 diff
+itself is news-data only; its backend selector set passed in
+full (4,516 tests). Unblocking needs the Rust stream to port
+the markers + sell-gate skip (QUEUE item 6 follow-up, next to
+the range_stats port).
+
+**Resolution (Dec 19, ship chain):** the port landed as PR #126
+(indicators_valid guard + protective-exit evaluation in the Rust
+signal engine; `golden_signal_sell` green on main). This PR was
+then rebased onto current main by the ship chain, preserving
+QUEUE items 13/14 and both update-hold HANDOFF sections
+alongside the L2 sections below (the pre-rebase branch had
+dropped them, the PR #117 clobber pattern); a base-to-head
+heading check confirmed no HANDOFF/QUEUE heading disappeared.
+
+## Update 2026-12-19 (code-quality wave 2: Python L2 — news_sources split; wave 2 complete)
+
+The 1,329-line `news_data/news_sources.py` is split by source
+family: `news_categories.py` (NEWS_CATEGORIES), `news_sources.py`
+(NEWS_SOURCES only, 902 lines), `video_sources.py`
+(VIDEO_SOURCES). Data verified identical (12 / 110 / 43, key
+order preserved); consumers import from the owning modules, no
+re-export shims; the file-size exemption for the old module is
+retired. The generated `backend-rs/src/routes/news_static.rs`
+was regenerated via `scripts/gen_news_static.py` — header
+comment only, data blob byte-identical. With this, every
+step-6/step-7 wave-2 finding is merged or explicitly deferred
+in QUEUE item 6 (rebalancer_gates M1 site, M4 function splits,
+Rust-owned R-7/R-9–R-12 + range_stats port, FE L3 watch list).
 
 ## Update 2026-12-19 (code-quality wave 2: FE L1 — USD display routes through formatUsd)
 

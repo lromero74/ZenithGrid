@@ -166,16 +166,23 @@ async def process_signal(
     max_deals = await calculate_soft_ceiling(ctx, aggregate_value_for_ceiling or 0.0)
     logger.info(f"  📊 Soft ceiling: max_deals={max_deals} (raw={bot.strategy_config.get('max_concurrent_deals', 1)})")
 
+    # Step 1c (T2): max_deals is the COUNTING max (admission only). The
+    # persisted column and the split divisor keep the pre-exchange SIZING
+    # max the ceiling computation recorded on the context — borrowed
+    # slots must never shrink a deal's budget or rewrite the displayed
+    # sizing basis.
+    sizing_max_deals = ctx.sizing_max_deals if ctx.sizing_max_deals is not None else max_deals
+
     # Persist the computed value so the bot list can display it
     if is_soft_ceiling_enabled(bot):
-        bot.soft_ceiling_effective_max = max_deals
+        bot.soft_ceiling_effective_max = sizing_max_deals
         await db.commit()
 
-    # 4. Calculate budget (uses max_deals for split division)
+    # 4. Calculate budget (uses the SIZING max for split division)
     aggregate_value = aggregate_value_for_ceiling
     quote_balance, aggregate_value = await _calculate_budget(
         ctx, position, quote_currency, aggregate_value,
-        effective_max_deals=max_deals,
+        effective_max_deals=sizing_max_deals,
     )
 
     # 5. Log AI thinking immediately after analysis (if AI bot and not already logged in batch mode)

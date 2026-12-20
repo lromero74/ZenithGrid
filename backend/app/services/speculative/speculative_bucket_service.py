@@ -311,10 +311,16 @@ async def get_speculative_bucket_info(
     )
     available_usd = max(0.0, bucket_usd - deployed_cost_basis_usd)
 
+    # Step 1c (B1): group slot accounting counts each bot's deal-exchange
+    # counting max (configured + net borrowed slots), not the raw config
+    # max — a borrowed slot is a real slot in the bucket's accounting.
+    from app.services.rebalance.deal_exchange_resolver import effective_counting_max
     max_concurrent_slots = 0
     for bot in bots:
         cfg = bot.strategy_config or {}
-        max_concurrent_slots += int(cfg.get("max_concurrent_deals", 1) or 1)
+        max_concurrent_slots += await effective_counting_max(
+            db, bot, int(cfg.get("max_concurrent_deals", 1) or 1),
+        )
 
     remaining_slots = max(1, max_concurrent_slots - len(positions))
     per_slot_budget_usd = available_usd / remaining_slots if remaining_slots > 0 else 0.0

@@ -65,8 +65,14 @@ Design: `trade-hold/FINAL-SYNTHESIS.md` + `FINAL-SYNTHESIS-ADDENDUM.md`
   Python coverage semantics must be ported to the Rust route before
   the train ships (the Dec 19 code-quality review's top finding —
   the live Rust-served expenses route still runs the pre-F1–F7
-  math). Rust builds run on the maintainer's Mac; there is no cargo
-  toolchain on the build VM.
+  math). **The port has landed** in the F1–F7 parity PR (branch
+  `fix/reports-rs-f1f7-parity`): `backend-rs/src/routes/reports.rs`
+  now mirrors the Python waterfall (negative values flow through,
+  gated-not-blocked cascade, one status vocabulary across the zero
+  balance boundary, F4 run-rate income and average-balance return),
+  and `parity/route_ledger.json` was regenerated in the same change.
+  What remains is the ship chain in item 2 (merge, new rust tag,
+  gate-4 full parity rerun, Python deploy, Rust activation, bench).
 - **The Python train is frozen as one train.** Any Python deploy
   restarts web+trader onto current main, which contains Phase 1's
   math (needs Phase 0's migration + the Rust parity above) and
@@ -133,7 +139,7 @@ side of v5.0.20 must deploy first (the normal zgctl step for the
 tag) before any activation of a v5.0.20-line Rust binary.
 
 *Unblock order:*
-1. Port the F1–F7 coverage semantics to
+1. ~~Port the F1–F7 coverage semantics to
    `backend-rs/src/routes/reports.rs` (mirror
    `backend/app/services/expense_service.py` as merged in PR #91;
    parity scenarios are the spec) AND regenerate
@@ -146,7 +152,18 @@ tag) before any activation of a v5.0.20-line Rust binary.
    `partial`/`errors` markers in `backend-rs/src/routes/accounts.rs`
    and the `budget_data_available` bot-stats fields — whose absence
    surfaced as 9 parity failures on PR #107's CI run (pre-existing
-   drift from PR #101, not caused by #107).
+   drift from PR #101, not caused by #107). **Update (Dec 19,
+   ship chain): the (b) mirrors are now FIXED in
+   `backend-rs/src/routes/bots.rs` / `accounts.rs` (branch
+   `fix/wave1-rust-parity-mirrors`); the two affected parity files
+   (`parity/test_bots_detail.py`, `parity/test_exchange_reads.py`)
+   are fully green locally (259 passed).** (c) the Rust mirror of
+   step 1c's soft-ceiling disabled-path `int(... or 1)` coercion
+   (`backend-rs/src/engine/signal/soft_ceiling.rs`) — main's
+   `golden_signal_buy` failed on it after PR #128 regenerated the
+   fixture from the new Python; FIXED by PR #130 (ship chain),
+   proven pre-existing on pristine main first. **Update (Dec 19, ship chain): PR #122 (the (b) mirrors) has MERGED; the F1–F7 port itself is this PR (#107), landing with this merge.**
+
 2. Cut the NEXT rust tag from the fixed main (never activate the
    0.9.92 binaries) and rebuild via `deployment/rust/ship-rust.sh`
    gates 1–3, 5–6.
@@ -233,7 +250,15 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   pnl-timeseries from Rust, which does not emit `range_stats`
   yet; PnLChart falls back to its client computation (now in
   `PnLChart.stats.ts`) until the Rust port lands — port
-  `range_stats` there and the fallback can go.
+  `range_stats` there and the fallback can go. **Update (Dec 19,
+  ship chain): the Rust port has LANDED in the ship chain's
+  range-stats PR (`backend-rs/src/routes/positions.rs` mirrors
+  `pnl_service.build_range_stats` / `empty_range_stats` /
+  `pnl_range_cutoff` over the summary rows, all three response
+  shapes); the five `test_pnl_timeseries` parity cases that were
+  red on every in-flight ship-chain branch go green with it. The
+  PnLChart client fallback can go in a follow-up once the ported
+  binary is live.**
 - **Step 7 hygiene: IN FLIGHT** (wave 2), small PRs in findings
   order: R-6 catalog guard **DONE** (generator
   `scripts/gen_bot_strategy_data.py` + freshness test, the PR #93
@@ -286,8 +311,11 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   across 10 files; compact-axis, sub-cent-tier, 0-decimal-target,
   and sign-prefix sites deliberately kept and documented on the
   PR); Python L2
-  (news_sources.py split) **IN FLIGHT** (PR #119, open as of the
-  Dec 19, 2026 records audit).
+  (news_sources.py split) **DONE** (per-family modules
+  news_categories / news_sources / video_sources, data identical,
+  file-size exemption retired, generated catalog header-only
+  diff). **Wave 2's findings are now all merged or explicitly
+  deferred above.**
 - **M2 follow-up (protective-exit regression) DONE in Python:**
   the M2 skip also blocked the price-based protective exits inside
   `should_sell` (pattern TSL, percentage trailing/fixed stops), so
@@ -301,7 +329,16 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   `backend-rs/src/engine/signal/sell_decision.rs` has no
   `indicators_valid` guard at all — Rust still evaluates fully on a
   faulted cycle; port the guard and the protective-only evaluation
-  together for parity.
+  together for parity. **Resolved (Dec 19, ship chain):** the port
+  landed as PR #126 (merged); `golden_signal_sell` is green on
+  main. The divergence was first surfaced by PR #119's CI
+  (2026-12-19): the Python M2 change (PR #111) emits
+  `{timeframe}_indicators_valid` markers the Rust mirror did not
+  emit, failing the Rust golden tests on any PR whose selector
+  set runs the Rust leg (PR #119 was the first — it touches the
+  generated news_static.rs); PR #119's own diff is news-data
+  only and its backend selector set passed in full (4,516
+  tests). With the port merged, PR #119 is unblocked.
 - **Deferred, deliberately:** Python M1's second site
   (`services/rebalance/rebalancer_gates.py`) - the rebalance
   package is owned by the deal-exchange build (item 12), whose
@@ -378,7 +415,7 @@ evidence.
 - **S3 off-site backups: ON HOLD** (maintainer, cost). Do not
   re-propose as urgent.
 
-## 12. Deal-exchange rebalancing — design FINAL; build COMMISSIONED, steps 0 + 1a merged (PRs #104, #123), step 1b in PR, steps 1c–2 building
+## 12. Deal-exchange rebalancing — design FINAL; build COMMISSIONED, steps 0 + 1a + 1b + 1c merged (PRs #104, #123, #125, #128), external-review fixes merged (PR #129), step 1d in this PR, steps 1e–2 building
 
 Commissioned by Louis Dec 19, 2026 (voice call): replace
 percent-first bot-group rebalancing with a deal-slot exchange
@@ -408,11 +445,23 @@ the single derivation, flag off, nothing wired) MERGED as
 PR #123. **Step 1b (the exchange pass on the existing group
 tick — give-backs then borrows, fail-closed eligibility,
 cycle-key idempotency, mutual exclusion with the adaptive pass)
-is in PR** — see the top HANDOFF.md entry for its gate evidence
-and the coordinator-confirmed pass-level borrower-candidacy
-reading (open >= configured max; no lend-then-reborrow churn);
-no group is flagged on yet and no
-deploy yet — the build rides a later release train. The Q3
+MERGED as PR #125. **Step 1c (the effective-max counting
+resolver at every cap site + the overweight-gate remedy at both
+gate sites, sizing untouched per traps T1/T2) MERGED as
+PR #128** — see
+the top HANDOFF.md entry for its site-by-site record, gate
+evidence, and four coordinator-confirmed readings; no group is
+flagged on yet and no
+deploy yet — the build rides a later release train. Two
+external-review (GPT) findings against steps 1b/1c are fixed in
+this PR — ledger IntegrityError conflation and rounding/replay
+source in the pass; the zero counting max and the resolver's
+fail-closed reversal in counting — see the top HANDOFF.md entry.
+Step 1d (Rust mirror of the derivation + the rebalancer GET
+exchange fields in both stacks + the dual-stack ledger GET
+endpoint) is in this PR — see the top HANDOFF.md entry,
+including the route-ledger regeneration caveat for the ship
+chain. The Q3
 equal-share reset of Louis's own bots was attempted as a
 standalone action and STOPPED with no writes: the live adaptive
 pass would have overwritten any set value within minutes, and

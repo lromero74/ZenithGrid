@@ -205,6 +205,7 @@ def calculate_budget_utilization(
     open_positions: List,
     position_prices: Dict[str, float],
     market_budgets_by_quote: Optional[Dict[str, Optional[float]]],
+    counting_max_deals: Optional[int] = None,
 ) -> dict:
     """
     Calculate budget utilization % and insufficient_funds flag for a bot.
@@ -212,6 +213,12 @@ def calculate_budget_utilization(
     Returns dict with: budget_utilization_percentage, insufficient_funds,
     budget_data_available (False when aggregate/client data is missing so the
     UI can show "unavailable" instead of a fake 0%).
+
+    Step 1c: ``counting_max_deals`` is the deal-exchange counting max
+    (configured + net borrowed slots) resolved by the caller — it decides
+    only WHETHER the bot still has a slot to fund. The min-per-position
+    divisor stays on the configured max (trap T2: sizing basis never
+    moves with the exchange).
     """
     insufficient_funds = False
     budget_utilization_percentage = 0.0
@@ -251,7 +258,10 @@ def calculate_budget_utilization(
         if reserved_balance > 0:
             budget_utilization_percentage = (total_in_positions_value / reserved_balance) * 100
 
-        if len(open_positions) < max_concurrent_deals:
+        effective_counting_max = (
+            counting_max_deals if counting_max_deals is not None else max_concurrent_deals
+        )
+        if len(open_positions) < effective_counting_max:
             available_budget = reserved_balance - total_in_positions_value
             min_per_position = reserved_balance / max(max_concurrent_deals, 1)
             insufficient_funds = available_budget < min_per_position

@@ -67,7 +67,9 @@ from .news_models import (
     VideoItem,
     VideoResponse,
 )
-from .news_sources import NEWS_CATEGORIES, NEWS_SOURCES, VIDEO_SOURCES
+from .news_categories import NEWS_CATEGORIES
+from .news_sources import NEWS_SOURCES
+from .video_sources import VIDEO_SOURCES
 
 __all__ = [
     # Data

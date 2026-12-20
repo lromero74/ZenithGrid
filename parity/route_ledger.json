@@ -1,12 +1,12 @@
 {
  "summary": {
-  "routes": 415,
+  "routes": 416,
   "rust": 324,
   "verified": 324,
-  "api_routes": 414,
+  "api_routes": 415,
   "nginx_served": 1,
   "retires_with_python_trader": 9,
-  "portable_remaining": 81
+  "portable_remaining": 82
  },
  "routes": [
   {
@@ -3694,6 +3694,16 @@
    "covered": false,
    "pinned": false,
    "retires_with": "python-trader"
+  },
+  {
+   "method": "GET",
+   "path": "/api/system/maintenance-window",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
   },
   {
    "method": "GET",

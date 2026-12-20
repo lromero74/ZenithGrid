@@ -15,7 +15,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
-use chrono::{Datelike, NaiveDateTime};
+use chrono::{Datelike, Months, NaiveDate, NaiveDateTime};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -1766,13 +1766,16 @@ async fn get_pnl_timeseries(
 ) -> ApiResult<Json<Value>> {
     let mut p = Params::new(query.as_deref());
     let account_id = p.query_opt_int("account_id");
+    // Python treats an empty range_key exactly like an absent one.
+    let range_key = p.query_opt_str("range_key").filter(|s| !s.is_empty());
     p.finish()?;
 
     let user_account_ids = accessible_account_ids(&state.db, user.user.id).await?;
     if user_account_ids.is_empty() {
         return Ok(Json(
             json!({"summary": [], "by_day": [], "by_pair": [], "active_trades": 0,
-                   "most_profitable_bot": Value::Null}),
+                   "most_profitable_bot": Value::Null,
+                   "range_stats": empty_range_stats(range_key.as_deref())}),
         ));
     }
     let pinned: Option<i32> = match account_id {
@@ -1795,7 +1798,8 @@ async fn get_pnl_timeseries(
     }
     let positions = q.fetch_all(&state.db).await?;
     if positions.is_empty() {
-        return Ok(Json(json!({"summary": [], "by_day": [], "by_pair": []})));
+        return Ok(Json(json!({"summary": [], "by_day": [], "by_pair": [],
+                   "range_stats": empty_range_stats(range_key.as_deref())})));
     }
 
     let bot_ids: Vec<i32> = positions.iter().filter_map(|r| r.bot_id).collect();
@@ -1948,13 +1952,139 @@ async fn get_pnl_timeseries(
         None => Value::Null,
     };
 
+    let range_stats = build_range_stats(&summary, range_key.as_deref());
     Ok(Json(json!({
         "summary": summary,
         "by_day": by_day,
         "by_pair": by_pair,
         "active_trades": active_trades,
         "most_profitable_bot": most_profitable_bot,
+        "range_stats": range_stats,
     })))
+}
+
+/// Mirrors `pnl_service.pnl_range_cutoff`: None means all time; an
+/// unknown key also falls back to all time rather than failing.
+fn pnl_range_cutoff(range_key: Option<&str>, now: NaiveDateTime) -> Option<NaiveDateTime> {
+    match range_key {
+        Some("7d") => Some(now - chrono::Duration::days(7)),
+        Some("14d") => Some(now - chrono::Duration::days(14)),
+        Some("30d") => Some(now - chrono::Duration::days(30)),
+        Some("3m") => now.checked_sub_months(Months::new(3)),
+        Some("6m") => now.checked_sub_months(Months::new(6)),
+        Some("1y") => now.checked_sub_months(Months::new(12)),
+        _ => None,
+    }
+}
+
+/// Mirrors `pnl_service.empty_range_stats`.
+fn empty_range_stats(range_key: Option<&str>) -> Value {
+    json!({
+        "range": range_key.unwrap_or("all"),
+        "total_pnl_usd": 0.0,
+        "total_pnl_btc": 0.0,
+        "closed_trades": 0,
+        "by_pair": [],
+        "most_profitable_bot": Value::Null,
+    })
+}
+
+/// Mirrors `pnl_service.build_range_stats`: range-scoped aggregates over
+/// the summary rows (whose profit fields are the rounded per-position
+/// values — the same rows Python aggregates, so the range view cannot
+/// disagree with the series it summarizes). A row counts when its close
+/// date's UTC midnight is at or after the cutoff.
+fn build_range_stats(summary: &[Value], range_key: Option<&str>) -> Value {
+    let cutoff = pnl_range_cutoff(range_key, utcnow());
+    let mut closed_trades: i64 = 0;
+    let mut total_usd = 0.0f64;
+    let mut total_btc = 0.0f64;
+    let mut pair_order: Vec<String> = Vec::new();
+    let mut pair_totals: HashMap<String, (f64, f64)> = HashMap::new();
+    let mut bot_order: Vec<i64> = Vec::new();
+    let mut bot_totals: HashMap<i64, (String, f64, f64)> = HashMap::new();
+    for item in summary {
+        if let Some(cutoff) = cutoff {
+            let day = item["date"]
+                .as_str()
+                .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
+                .and_then(|d| d.and_hms_opt(0, 0, 0));
+            if let Some(day) = day
+                && day < cutoff
+            {
+                continue;
+            }
+        }
+        closed_trades += 1;
+        let profit_usd = item["profit_usd"].as_f64().unwrap_or(0.0);
+        let profit_btc = item["profit_btc"].as_f64().unwrap_or(0.0);
+        total_usd += profit_usd;
+        total_btc += profit_btc;
+        if let Some(pair) = item["product_id"].as_str().filter(|s| !s.is_empty()) {
+            if let std::collections::hash_map::Entry::Vacant(e) =
+                pair_totals.entry(pair.to_string())
+            {
+                pair_order.push(pair.to_string());
+                e.insert((0.0, 0.0));
+            }
+            let e = pair_totals.get_mut(pair).unwrap();
+            e.0 += profit_usd;
+            e.1 += profit_btc;
+        }
+        if let Some(bot_id) = item["bot_id"].as_i64().filter(|&id| id != 0) {
+            if let std::collections::hash_map::Entry::Vacant(e) = bot_totals.entry(bot_id) {
+                bot_order.push(bot_id);
+                e.insert((
+                    item["bot_name"].as_str().unwrap_or("Unknown").to_string(),
+                    0.0,
+                    0.0,
+                ));
+            }
+            let e = bot_totals.get_mut(&bot_id).unwrap();
+            e.1 += profit_usd;
+            e.2 += profit_btc;
+        }
+    }
+    // Python sorts on the unrounded totals (stable: ties keep first-seen
+    // order) and rounds only for output.
+    let mut pairs: Vec<(String, f64, f64)> = pair_order
+        .into_iter()
+        .map(|pair| {
+            let (usd, btc) = pair_totals[&pair];
+            (pair, usd, btc)
+        })
+        .collect();
+    pairs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    let by_pair: Vec<Value> = pairs
+        .into_iter()
+        .map(|(pair, usd, btc)| {
+            json!({"pair": pair, "total_pnl_usd": py_round(usd, 2),
+                   "total_pnl_btc": py_round(btc, 8)})
+        })
+        .collect();
+    let most_profitable_bot = if bot_order.is_empty() {
+        Value::Null
+    } else {
+        let mut bots: Vec<(i64, String, f64, f64)> = bot_order
+            .into_iter()
+            .map(|id| {
+                let (name, usd, btc) = &bot_totals[&id];
+                (id, name.clone(), *usd, *btc)
+            })
+            .collect();
+        bots.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+        let (bot_id, bot_name, usd, btc) = bots.into_iter().next().unwrap();
+        json!({"bot_id": bot_id, "bot_name": bot_name,
+               "total_pnl_usd": py_round(usd, 2), "total_pnl_btc": py_round(btc, 8)})
+    };
+    json!({
+        "range": range_key.unwrap_or("all"),
+        "total_pnl_usd": py_round(total_usd, 2),
+        "total_pnl_btc": py_round(total_btc, 8),
+        "closed_trades": closed_trades,
+        "by_pair": by_pair,
+        "most_profitable_bot": most_profitable_bot,
+    })
 }
 
 fn empty_stats() -> Value {

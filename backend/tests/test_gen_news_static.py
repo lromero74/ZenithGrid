@@ -10,7 +10,9 @@ import sys
 from pathlib import Path
 
 from app.news_data.debt_ceiling_data import DEBT_CEILING_HISTORY
-from app.news_data.news_sources import NEWS_CATEGORIES, NEWS_SOURCES, VIDEO_SOURCES
+from app.news_data.news_categories import NEWS_CATEGORIES
+from app.news_data.news_sources import NEWS_SOURCES
+from app.news_data.video_sources import VIDEO_SOURCES
 from app.news_routers.news_tts_router import _CHILD_VOICE_IDS, _MALE_VOICE_IDS, TTS_VOICES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

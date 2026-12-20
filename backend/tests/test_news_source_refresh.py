@@ -24,7 +24,9 @@ import os
 
 import pytest
 
-from app.news_data.news_sources import NEWS_CATEGORIES, NEWS_SOURCES, VIDEO_SOURCES
+from app.news_data.news_categories import NEWS_CATEGORIES
+from app.news_data.news_sources import NEWS_SOURCES
+from app.news_data.video_sources import VIDEO_SOURCES
 from app.seeds.content_sources import (
     DEAD_SOURCES,
     DEFAULT_CONTENT_SOURCES,
