@@ -92,7 +92,12 @@ What landed in the PR:
 - `parity/route_ledger.json` regenerated with the suite's own
   `--write-ledger` mechanism: 416 routes (was 415), adding
   `GET /api/system/maintenance-window` (Python-only, `rust: false`,
-  from PR #94). Not hand-edited.
+  from PR #94). Not hand-edited. Addendum (Dec 20, ship chain):
+  PR #127 merged into this branch and the ledger was regenerated
+  again on the combined tree — 417 routes, adding
+  `GET /api/bots/rebalancer/ledger` (deal-exchange step 1d,
+  PR #131; `rust: true`, covered); current main through PR #137
+  merged in. This PR is the ship chain's next merge to main.
 - Gates on the PR branch: `parity/test_reports.py` and
   `parity/test_ledger.py` green; cargo fmt, clippy (`-D warnings`),
   and cargo test green; `scripts/select_tests.py --run` green.

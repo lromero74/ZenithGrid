@@ -483,7 +483,7 @@ until then; its configured targets were already the equal share —
 the inequality lived entirely in the engine-rewritten
 `budget_percentage`).
 
-## 13. Update hold (release promotion) — mechanism BUILT (Python/installer/zgctl), rides the next train; Rust mirror owed (item 14)
+## 13. Update hold (release promotion) — mechanism BUILT (Python/installer/zgctl + Rust mirror, item 14), rides the next train
 
 Design + decision of record: `update-hold/DECISIONS.md` in this
 directory (committee + adversarial round, Dec 19, 2026). Problem: a
@@ -494,7 +494,7 @@ Decision: a stable-channel pointer, `deployment/release-channel.json`
 on main, naming the newest PROMOTED release; the Python backend,
 the installer, and zgctl cap their offers at it (asymmetric zgctl
 guard: deploying an unpromoted candidate for verification stays
-allowed); the Rust mirror is still owed (item 14).
+allowed); the Rust mirror landed as PR #124 (item 14).
 The pointer currently promotes app **v5.0.19** / installer
 **installer-v5.0.18** — v5.0.20 is not promoted. Built Dec 19, 2026;
 **no production deploy** — it rides the next routine release train,
@@ -513,29 +513,20 @@ is one reviewed commit advancing the pointer file.
 commit; restored, with the "both backends" wording corrected, by
 the Dec 19, 2026 verification PR.)
 
-## 14. Update hold — Rust mirror of the stable-channel cap (OWED)
+## 14. Update hold — Rust mirror of the stable-channel cap (DONE, PR #124)
 
 PR #114 landed the channel cap in the Python backend, the
-installer, and zgctl only; `backend-rs` has no channel code
-(verified Dec 19, 2026 against origin/main `efdc063c1`):
-`version.rs` `latest_release_tag()` is still the uncapped
-newest-tag computation, and both changelog `latest_tag` sites in
-`routes/system.rs` still take the newest tag directly. `GET /api/`
-and `GET /api/changelog` are `rust: true` in
-`parity/route_ledger.json` — the production-served update
-surfaces — so the hold is not enforced on the production path
-until this lands; it is a prerequisite for calling the mechanism
-complete. Build spec: `update-hold/DECISIONS.md` §3 (the decision)
-and §5 (the corrected build record) — exact-match cap inside
-`latest_release_tag()`'s existing cache lock, three-state channel
-read with the §3 read-failure retention rule, the changelog
-fetch's explicit main refspec, the cap applied at both changelog
-`latest_tag` sites, and unit tests mirroring the Python
-`TestReleaseChannel` case table (the held-version-skip regression
-and both retain-on-read-failure tests included). Gates: cargo
-test + the full parity suite on the release SHA, per the ship
-chain's standing Rust process (Mac toolchain). Owner: the ship
-chain, to schedule with its next Rust release work.
+installer, and zgctl only. The Rust mirror was built to the
+`update-hold/DECISIONS.md` §3/§5 spec (exact-match cap inside
+`latest_release_tag()`'s cache lock, three-state channel read
+with the §3 read-failure retention rule, the changelog fetch's
+explicit main refspec, the cap applied at both changelog
+`latest_tag` sites, unit tests mirroring the Python
+`TestReleaseChannel` case table) and merged as PR #124
+(Dec 20, 2026). It ships live with the v5.0.21 / rust-0.9.93
+train; until that train deploys, the production-served update
+surfaces (`GET /api/`, `GET /api/changelog`, both `rust: true`)
+still run the uncapped rust-0.9.91 code.
 
 ## Closed (so nobody re-opens them)
 
