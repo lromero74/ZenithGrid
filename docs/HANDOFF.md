@@ -1,5 +1,74 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (deal-exchange Step 2 in this PR: Q3 force-compliance mechanism, built and tested only)
+
+The last build-order slice of the deal-exchange build. The
+mechanism was NEVER run against production — tests run on the
+SQLite test DB only, and running it against any real account
+remains a separate owner-directed act.
+
+What landed:
+- `backend/app/services/rebalance/force_compliance.py`:
+  `force_rebalancer_compliance(db, account_id, apply=False)`
+  brings every rebalancer PARTICIPANT bot of the given account
+  (the codebase's existing participant definition: account-scoped,
+  rebalancer enabled, target > 0, strategy not grid/bull_flag,
+  quote currency has a group row in that account) into
+  compliance: it sets both `bot_rebalancer_target_pct` and
+  `Bot.budget_percentage` to the bot's prescribed value. Setting
+  `budget_percentage` here is the one sanctioned exception to
+  step 0's rule — a deliberate operator-invoked compliance
+  action, not a background pass. Open positions are never
+  touched (planes in flight); the exchange ledger is never
+  written (this is a config action, not an exchange event).
+- PRESCRIBED VALUE = each bot's own stored rebalancer target
+  ("reset-to-target per bot", SYNTHESIS §10's name for the Q3
+  mechanism) — NOT an equal split of the group max. The record
+  is explicit: DECISIONS.md Q3 defines forced compliance as
+  setting bots to what the new setting would be instead of
+  trusting values the old rebalancer may have written (the
+  untrusted value was always `budget_percentage`, the old
+  adaptive pass's output); SYNTHESIS §1 keeps each bot's
+  user-configured allocation; and queue item 12 settles Louis's
+  case — his group's configured targets were already the equal
+  share, the inequality lived entirely in the engine-rewritten
+  `budget_percentage`. An equal-split recompute would erase
+  configured unequal targets, contradicting Q3's "individual
+  control preserved going forward". A regression test pins a
+  50/10 split staying 50/10.
+- Entry point: `scripts/force_rebalancer_compliance.py` (the
+  `scripts/purge_account.py` precedent — operator action, thin
+  CLI over the service). `account_id` is a required positional
+  (no all-accounts default); dry-run report by default; `--yes`
+  applies and prints the same report from the written values.
+- Audit: no repo admin-log table fits operator config actions,
+  so the service emits one structured log line per run
+  (account, applied flag, counts, per-changed-bot before/after)
+  and returns the full per-bot report. No new table/migration.
+- Tests (8, TDD): participants aligned (both fields), unequal
+  targets preserved, non-participants untouched (disabled /
+  grid / bull_flag / zero target / no-group currency),
+  other-account bot untouched, second apply a no-op
+  (changed_count 0), dry-run writes nothing (verified by
+  re-reading stored values), zero ledger rows and an open
+  position byte-identical after apply, audit log content.
+
+Gate evidence: integrated-tree targeted suites (rebalance
+directory incl. the new file, both rebalancer router suites,
+registry) 322 passed, 0 failed; flake8 clean; registry
+regenerated + verified.
+
+BUILD STATUS: steps 0, 1a, 1b, 1c, 1d, 1e and 2 are all
+merged or in this PR; the external-review (GPT) fixes are in
+PR #129 and the pass-test flake fix in PR #135. The one
+remaining slice is step 1f (the flag-toggle backend slice —
+the rebalancer PUT does not yet accept deal_exchange_enabled,
+so no group can be flagged on through the UI yet). Nothing in
+the build is deployed; it rides a later release train (which
+also owns the step-1d route-ledger regeneration). Running
+force-compliance against Louis's account and flagging a first
+group on are both owner-directed acts that come after.
+
 ## Update 2026-12-20 (deal-exchange: MissingGreenlet flake in the step-1b pass test fixed in this PR)
 
 Test-only fix. `test_deal_exchange_pass.py`'s `_events()` helper
