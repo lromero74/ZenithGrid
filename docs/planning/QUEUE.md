@@ -65,8 +65,14 @@ Design: `trade-hold/FINAL-SYNTHESIS.md` + `FINAL-SYNTHESIS-ADDENDUM.md`
   Python coverage semantics must be ported to the Rust route before
   the train ships (the Dec 19 code-quality review's top finding —
   the live Rust-served expenses route still runs the pre-F1–F7
-  math). Rust builds run on the maintainer's Mac; there is no cargo
-  toolchain on the build VM.
+  math). **The port has landed** in the F1–F7 parity PR (branch
+  `fix/reports-rs-f1f7-parity`): `backend-rs/src/routes/reports.rs`
+  now mirrors the Python waterfall (negative values flow through,
+  gated-not-blocked cascade, one status vocabulary across the zero
+  balance boundary, F4 run-rate income and average-balance return),
+  and `parity/route_ledger.json` was regenerated in the same change.
+  What remains is the ship chain in item 2 (merge, new rust tag,
+  gate-4 full parity rerun, Python deploy, Rust activation, bench).
 - **The Python train is frozen as one train.** Any Python deploy
   restarts web+trader onto current main, which contains Phase 1's
   math (needs Phase 0's migration + the Rust parity above) and
@@ -133,7 +139,7 @@ side of v5.0.20 must deploy first (the normal zgctl step for the
 tag) before any activation of a v5.0.20-line Rust binary.
 
 *Unblock order:*
-1. Port the F1–F7 coverage semantics to
+1. ~~Port the F1–F7 coverage semantics to
    `backend-rs/src/routes/reports.rs` (mirror
    `backend/app/services/expense_service.py` as merged in PR #91;
    parity scenarios are the spec) AND regenerate
@@ -156,7 +162,8 @@ tag) before any activation of a v5.0.20-line Rust binary.
    (`backend-rs/src/engine/signal/soft_ceiling.rs`) — main's
    `golden_signal_buy` failed on it after PR #128 regenerated the
    fixture from the new Python; FIXED by PR #130 (ship chain),
-   proven pre-existing on pristine main first.
+   proven pre-existing on pristine main first. **Update (Dec 19, ship chain): PR #122 (the (b) mirrors) has MERGED; the F1–F7 port itself is this PR (#107), landing with this merge.**
+
 2. Cut the NEXT rust tag from the fixed main (never activate the
    0.9.92 binaries) and rebuild via `deployment/rust/ship-rust.sh`
    gates 1–3, 5–6.
@@ -476,7 +483,7 @@ until then; its configured targets were already the equal share —
 the inequality lived entirely in the engine-rewritten
 `budget_percentage`).
 
-## 13. Update hold (release promotion) — mechanism BUILT (Python/installer/zgctl), rides the next train; Rust mirror owed (item 14)
+## 13. Update hold (release promotion) — mechanism BUILT (Python/installer/zgctl + Rust mirror, item 14), rides the next train
 
 Design + decision of record: `update-hold/DECISIONS.md` in this
 directory (committee + adversarial round, Dec 19, 2026). Problem: a
@@ -487,7 +494,7 @@ Decision: a stable-channel pointer, `deployment/release-channel.json`
 on main, naming the newest PROMOTED release; the Python backend,
 the installer, and zgctl cap their offers at it (asymmetric zgctl
 guard: deploying an unpromoted candidate for verification stays
-allowed); the Rust mirror is still owed (item 14).
+allowed); the Rust mirror landed as PR #124 (item 14).
 The pointer currently promotes app **v5.0.19** / installer
 **installer-v5.0.18** — v5.0.20 is not promoted. Built Dec 19, 2026;
 **no production deploy** — it rides the next routine release train,
@@ -506,29 +513,20 @@ is one reviewed commit advancing the pointer file.
 commit; restored, with the "both backends" wording corrected, by
 the Dec 19, 2026 verification PR.)
 
-## 14. Update hold — Rust mirror of the stable-channel cap (OWED)
+## 14. Update hold — Rust mirror of the stable-channel cap (DONE, PR #124)
 
 PR #114 landed the channel cap in the Python backend, the
-installer, and zgctl only; `backend-rs` has no channel code
-(verified Dec 19, 2026 against origin/main `efdc063c1`):
-`version.rs` `latest_release_tag()` is still the uncapped
-newest-tag computation, and both changelog `latest_tag` sites in
-`routes/system.rs` still take the newest tag directly. `GET /api/`
-and `GET /api/changelog` are `rust: true` in
-`parity/route_ledger.json` — the production-served update
-surfaces — so the hold is not enforced on the production path
-until this lands; it is a prerequisite for calling the mechanism
-complete. Build spec: `update-hold/DECISIONS.md` §3 (the decision)
-and §5 (the corrected build record) — exact-match cap inside
-`latest_release_tag()`'s existing cache lock, three-state channel
-read with the §3 read-failure retention rule, the changelog
-fetch's explicit main refspec, the cap applied at both changelog
-`latest_tag` sites, and unit tests mirroring the Python
-`TestReleaseChannel` case table (the held-version-skip regression
-and both retain-on-read-failure tests included). Gates: cargo
-test + the full parity suite on the release SHA, per the ship
-chain's standing Rust process (Mac toolchain). Owner: the ship
-chain, to schedule with its next Rust release work.
+installer, and zgctl only. The Rust mirror was built to the
+`update-hold/DECISIONS.md` §3/§5 spec (exact-match cap inside
+`latest_release_tag()`'s cache lock, three-state channel read
+with the §3 read-failure retention rule, the changelog fetch's
+explicit main refspec, the cap applied at both changelog
+`latest_tag` sites, unit tests mirroring the Python
+`TestReleaseChannel` case table) and merged as PR #124
+(Dec 20, 2026). It ships live with the v5.0.21 / rust-0.9.93
+train; until that train deploys, the production-served update
+surfaces (`GET /api/`, `GET /api/changelog`, both `rust: true`)
+still run the uncapped rust-0.9.91 code.
 
 ## Closed (so nobody re-opens them)
 

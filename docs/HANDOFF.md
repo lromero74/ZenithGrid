@@ -1,5 +1,123 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (golden fixture drift resolved: strategy_decisions regenerated + Rust M1 mirror)
+
+`parity/golden/strategy_decisions.json` was stale on main: regenerating
+it produced 4,521,554 bytes against the committed 4,522,272 (first
+semantic diffs in `bidirectional_amount` / `base_order`), failing
+`parity/test_golden_fixtures.py::test_strategy_decisions_fixture_is_current_and_hash_seed_independent`
+and blocking the ship chain's gate-4 full-parity run. Root cause,
+bisect-proven: regeneration reproduces the committed bytes exactly at
+PR #104's merge (`63eedabee`) and flips at PR #109's merge
+(`7ac0c23f1`, cq-python-m1-budget). PR #109's M1 fix removed the
+strategy config's `budget_percentage` derivation (stale copy +
+invented 10.0 default) from `_calculate_bidirectional_order_amount`:
+the budget total is now resolved by the caller from the Bot row
+(`Bot.get_reserved_balance`) and passed in as `bot_total_budget`,
+failing closed at 0.0 when unresolved. The change was intended and
+reviewed; the fixture simply was not regenerated (that PR's CI never
+selected the golden fixtures), and PR #121 deliberately did not
+regenerate it inside a stop-loss fix. Resolution here — regenerate,
+do NOT revert:
+
+- `parity/golden/gen_strategy_decisions.py`: the generator now
+  simulates the production caller. `caller_bot_total_budget()` resolves
+  the total exactly as `Bot.get_reserved_balance` does (aggregate x
+  budget_percentage / 100 when positive, else the legacy reserved
+  balances — 0 for a harness bot) and the bidirectional/base_order
+  cases record it in their inputs. 24 new unresolved-budget cases
+  (aggregate present, no kwarg) pin the fail-closed 0.0.
+- Review evidence: across the 240 pre-existing bidirectional cases,
+  every config carrying a real budget_percentage reproduces its old
+  expected amount EXACTLY through the new path (212/212) — the sizing
+  math never changed. The only expected-value changes are the
+  intended M1 ones: 28 bidirectional + 18 base_order cases whose old
+  values rested on the invented 10% default for percentage-less
+  configs now fail closed.
+- `backend-rs/src/engine/strategy/entry.rs`: the Rust M1 mirror owed
+  since PR #109 — `calculate_bidirectional_order_amount` reads
+  `bot_total_budget` from the inputs and fails closed at 0.0 when it
+  is absent/null/non-positive, instead of deriving the total from
+  the config copy with a 10.0 default. The inputs map flows through
+  `check_base_order_conditions` exactly as Python's kwargs do.
+- Gates: `parity/test_golden_fixtures.py` strategy_decisions test
+  green (fixture current + hash-seed independent); cargo
+  `golden_strategy_decisions` 16/16, `strategy_intent_dispatch`
+  14/14, `trader_decision_slice` 11/11; fmt/clippy clean. (The
+  stream_* golden tests fail in the local sandbox on pristine main
+  too — their generators exit non-zero in this environment; CI is
+  the arbiter for those, they are untouched here.)
+- Addendum (Dec 20): `parity/route_ledger.json` regenerated on this
+  PR's tree (ship chain, local parity run with `--write-ledger`, 13
+  ledger tests passed): 417 routes / 416 api_routes. The one added
+  route is `GET /api/bots/rebalancer/ledger` (deal-exchange step 1d,
+  PR #131; `rust: true`, covered) — the regeneration PR #107's ledger
+  update predated. No routes removed, no other entries changed. This
+  closes the last two red tests on this PR
+  (`test_committed_ledger_is_current`,
+  `test_retires_with_does_not_change_existing_counts_or_nginx_map`).
+## Update 2026-12-19 (F1–F7 Rust reports port + route ledger regeneration — in PR, not merged)
+
+The Rust reports route now mirrors Python's Phase 1 F1–F7 expense
+coverage semantics (PR #91's `backend/app/services/expense_service.py`
+is the source of truth). This change is on branch
+`fix/reports-rs-f1f7-parity` as an open PR; it is NOT merged, tagged,
+or deployed, and production still runs the pre-port Rust binary.
+
+What landed in the PR:
+
+- `backend-rs/src/routes/reports.rs`: the coverage waterfall no
+  longer zero-clamps or "blocks" — negative income flows through
+  (`income_after_tax`, `shortfall`, `income_earmarked` can be
+  negative, exactly as Python); a savings target with a capital gap
+  now gates items below it with a `gated_by_savings_gap` marker
+  while their own income-basis verdicts still run (F2); savings
+  reservations are balance-basis facts clamped at >= 0 regardless
+  of uncovered expenses above (F1/F6); one status vocabulary
+  (funded/partial/uncovered) applies at every numeric balance,
+  across the zero boundary (F5); the coverage result discloses its
+  balance basis as `account_balance` (F4). No Rust caller supplies
+  settled payments, so the F3 "paid" branch has no input on this
+  route; the payment-adjusted basis is the raw balance.
+- Projected income for the list-expenses route is now the
+  realized-profit run-rate from closed-position history
+  (`total_profit / 30 * period_days`), never balance x growth rate,
+  and the annual return is derived from the same history relative
+  to the AVERAGE snapshot balance over the lookback, never a point
+  balance or the old compound annualization (F4).
+- The coverage function takes an optional balance: the
+  list-expenses route passes its numeric balance; the goal-snapshot
+  backfill passes none, keeping the income-fallback path the Python
+  snapshot services use.
+- `parity/route_ledger.json` regenerated with the suite's own
+  `--write-ledger` mechanism: 416 routes (was 415), adding
+  `GET /api/system/maintenance-window` (Python-only, `rust: false`,
+  from PR #94). Not hand-edited. Addendum (Dec 20, ship chain):
+  PR #127 merged into this branch and the ledger was regenerated
+  again on the combined tree — 417 routes, adding
+  `GET /api/bots/rebalancer/ledger` (deal-exchange step 1d,
+  PR #131; `rust: true`, covered); current main through PR #137
+  merged in. This PR is the ship chain's next merge to main.
+- Gates on the PR branch: `parity/test_reports.py` and
+  `parity/test_ledger.py` green; cargo fmt, clippy (`-D warnings`),
+  and cargo test green; `scripts/select_tests.py --run` green.
+
+What remains in the ship chain (unchanged from the rust-0.9.92
+section below and `docs/planning/QUEUE.md` item 2):
+
+1. Merge this PR, then cut the NEXT rust tag from the fixed main —
+   never activate the rust-0.9.92 binaries (they embody the old
+   math). Rebuild via `deployment/rust/ship-rust.sh` gates 1–3, 5–6.
+2. Re-run gate 4 (full parity suite, route (b): serial run in a
+   test-user-owned checkout with a free `/tmp`) on the tagged SHA;
+   require 0 failures.
+3. Deploy the Python side of v5.0.20 first (zgctl), because the
+   activation script requires the Rust and Python `/api/health`
+   versions to match; then upload and activate the new Rust release
+   with `deployment/rust/activate-rust-release.sh`.
+4. Run `bench_routes.py` on the production host for the new tag and
+   commit `docs/rust_perf/<tag>.json` plus the regenerated
+   `docs/RUST_PERF.md` (the PR #70 bench-branch pattern).
 ## Update 2026-12-20 (deal-exchange Step 1f in this PR: the flag toggle — the deal-exchange build is COMPLETE)
 
 The final slice of the deal-exchange build. Steps 0, 1a, 1b,

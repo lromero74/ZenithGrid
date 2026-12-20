@@ -55,8 +55,19 @@ pub fn calculate_bidirectional_order_amount(
     if aggregate <= 0.0 {
         return calculate_base_order_size(&c, balance);
     }
-    let bot_budget_pct = c.num("budget_percentage", Num::Float(10.0))?.f();
-    let bot_total_budget = aggregate * (bot_budget_pct / 100.0);
+    // Finding M1 mirror: the budget TOTAL is the Bot row's, resolved by the
+    // caller via Bot.get_reserved_balance and passed in as bot_total_budget.
+    // The strategy config's budget_percentage is a stale copy and is never
+    // consulted here; with no positive resolved budget there is no sizing —
+    // fail closed rather than deriving one from config or an invented
+    // default (Python _calculate_bidirectional_order_amount).
+    let bot_total_budget = match get("bot_total_budget") {
+        Some(v) if !v.is_null() => as_num(v, "bot_total_budget")?.f(),
+        _ => return Ok(0.0),
+    };
+    if bot_total_budget <= 0.0 {
+        return Ok(0.0);
+    }
     let long_pct = c.num("long_budget_percentage", Num::Float(50.0))?.f();
     let short_pct = c.num("short_budget_percentage", Num::Float(50.0))?.f();
     let mut per_position_budget = if direction == "long" {

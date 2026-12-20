@@ -1,12 +1,12 @@
 {
  "summary": {
-  "routes": 415,
-  "rust": 324,
-  "verified": 324,
-  "api_routes": 414,
+  "routes": 417,
+  "rust": 325,
+  "verified": 325,
+  "api_routes": 416,
   "nginx_served": 1,
   "retires_with_python_trader": 9,
-  "portable_remaining": 81
+  "portable_remaining": 82
  },
  "routes": [
   {
@@ -1326,6 +1326,16 @@
    "rust": false,
    "covered": true,
    "pinned": true
+  },
+  {
+   "method": "GET",
+   "path": "/api/bots/rebalancer/ledger",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": true,
+   "covered": true,
+   "pinned": false
   },
   {
    "method": "POST",
@@ -3694,6 +3704,16 @@
    "covered": false,
    "pinned": false,
    "retires_with": "python-trader"
+  },
+  {
+   "method": "GET",
+   "path": "/api/system/maintenance-window",
+   "auth": [
+    "get_current_user"
+   ],
+   "rust": false,
+   "covered": false,
+   "pinned": false
   },
   {
    "method": "GET",
