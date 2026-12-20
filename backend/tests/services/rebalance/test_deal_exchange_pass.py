@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import selectinload
 
 from app.models import Account, Bot, BotProduct, User
 from app.models.trading import BotRebalancerGroup
@@ -104,8 +105,18 @@ async def _worked_group(db, email="dx-worked@example.com"):
 
 
 async def _events(db, account_id, group_id):
+    # Eager-load legs (mirrors production load_exchange_events): callers
+    # assert on event.legs synchronously, and a plain select leaves the
+    # relationship unloaded on any row that is not already in the
+    # session identity map with legs assigned — accessing it then
+    # raises MissingGreenlet. That identity-map accident is what made
+    # test_borrow_execution_appends_exact_planned_event flaky under
+    # parallel load: it passed only while the pass-created row survived
+    # in the identity map with its in-memory legs intact.
     result = await db.execute(
-        select(DealExchangeEvent).where(
+        select(DealExchangeEvent)
+        .options(selectinload(DealExchangeEvent.legs))
+        .where(
             DealExchangeEvent.account_id == account_id,
             DealExchangeEvent.group_id == group_id,
         ).order_by(DealExchangeEvent.id)
