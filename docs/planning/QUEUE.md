@@ -243,7 +243,15 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   pnl-timeseries from Rust, which does not emit `range_stats`
   yet; PnLChart falls back to its client computation (now in
   `PnLChart.stats.ts`) until the Rust port lands — port
-  `range_stats` there and the fallback can go.
+  `range_stats` there and the fallback can go. **Update (Dec 19,
+  ship chain): the Rust port has LANDED in the ship chain's
+  range-stats PR (`backend-rs/src/routes/positions.rs` mirrors
+  `pnl_service.build_range_stats` / `empty_range_stats` /
+  `pnl_range_cutoff` over the summary rows, all three response
+  shapes); the five `test_pnl_timeseries` parity cases that were
+  red on every in-flight ship-chain branch go green with it. The
+  PnLChart client fallback can go in a follow-up once the ported
+  binary is live.**
 - **Step 7 hygiene: IN FLIGHT** (wave 2), small PRs in findings
   order: R-6 catalog guard **DONE** (generator
   `scripts/gen_bot_strategy_data.py` + freshness test, the PR #93

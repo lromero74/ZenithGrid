@@ -1,5 +1,24 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (ship chain: Rust port of pnl-timeseries `range_stats` — in PR, not merged)
+
+`GET /api/positions/pnl-timeseries` is Rust-served in production.
+PR #108 (wave 2, step 6) added a `range_stats` block to the Python
+response (`pnl_service.build_range_stats`, scoped by the `range_key`
+query param: 7d/14d/30d/3m/6m/1y/all), but the Rust handler never
+emitted it — the last unowned divergence blocking the ship chain's
+parity gate (all five `test_pnl_timeseries` cases differed by
+exactly this one key and nothing else; verified by JSON-walking the
+CI diff bodies). This PR ports it in
+`backend-rs/src/routes/positions.rs`: `pnl_range_cutoff`,
+`empty_range_stats`, and `build_range_stats` mirror the Python
+functions over the already-built summary rows (whose profit fields
+are the rounded per-position values — the same rows Python
+aggregates), and all three response shapes (no accessible accounts,
+no positions, main) now carry the block. PnLChart's client-side
+fallback (`PnLChart.stats.ts`) can be removed in a follow-up once
+the ported binary is live; QUEUE item 6 step 6 records the same.
+
 ## Update 2026-12-19 (update hold: Rust mirror of the stable-channel cap — QUEUE item 14 landed, pending merge)
 
 The Rust mirror owed by item 14 is built on branch
