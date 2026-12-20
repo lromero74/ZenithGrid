@@ -60,7 +60,7 @@ def _day(rows, date):
 @pytest.mark.covers("GET /api/account-value/history")
 def test_history_aggregate_counts_latest_capture_only(pair, vintages):
     res = pair.call(
-        "GET", "/api/account-value/history", token=<redacted>
+        "GET", "/api/account-value/history", token=seed.token_for(USER)
     ).assert_same()
     rows = _day(res.py.json, "2026-09-03")
     assert len(rows) == 1
@@ -71,7 +71,7 @@ def test_history_aggregate_counts_latest_capture_only(pair, vintages):
 @pytest.mark.covers("GET /api/account-value/history")
 def test_history_single_account_counts_latest_capture_only(pair, vintages):
     res = pair.call(
-        "GET", "/api/account-value/history", token=<redacted>,
+        "GET", "/api/account-value/history", token=seed.token_for(USER),
         params={"account_id": seed.USER_ACCOUNT},
     ).assert_same()
     rows = _day(res.py.json, "2026-09-03")
@@ -83,7 +83,7 @@ def test_history_single_account_counts_latest_capture_only(pair, vintages):
 @pytest.mark.covers("GET /api/account-value/latest")
 def test_latest_counts_latest_capture_only(pair, vintages):
     res = pair.call(
-        "GET", "/api/account-value/latest", token=<redacted>
+        "GET", "/api/account-value/latest", token=seed.token_for(USER)
     ).assert_same()
     body = res.py.json[0] if isinstance(res.py.json, list) else res.py.json
     assert body["date"] == "2026-09-03"
@@ -95,7 +95,7 @@ def test_latest_second_user_isolated(pair, vintages):
     """User 1's aggregate sees only their own accounts' latest captures:
     account 4's superseding 210 — not 200 + 210, and none of user 2's."""
     res = pair.call(
-        "GET", "/api/account-value/latest", token=<redacted>
+        "GET", "/api/account-value/latest", token=seed.token_for(ADMIN)
     ).assert_same()
     body = res.py.json[0] if isinstance(res.py.json, list) else res.py.json
     assert body["date"] == "2026-09-03"
@@ -108,7 +108,7 @@ def test_expense_coverage_counts_latest_capture_only(pair, vintages):
     with duplicate vintages present both sides must read the deduped
     balance (110 for account 1's day), so the whole body must agree."""
     pair.call(
-        "GET", "/api/reports/goals/2/expenses", token=<redacted>
+        "GET", "/api/reports/goals/2/expenses", token=seed.token_for(USER)
     ).assert_same()
 
 
@@ -117,7 +117,7 @@ def test_goal_backfill_counts_latest_capture_only(pair, vintages):
     """Goal 9001 (balance, account 1, no progress snapshots) backfills
     from account snapshots: 2026-09-03 must carry 110, not 210."""
     res = pair.call(
-        "GET", "/api/reports/goals/9001/trend", token=<redacted>,
+        "GET", "/api/reports/goals/9001/trend", token=seed.token_for(USER),
         tables=("reporting.goal_progress_snapshots",),
         ignore_columns=["reporting.goal_progress_snapshots.created_at"],
     ).assert_same()
