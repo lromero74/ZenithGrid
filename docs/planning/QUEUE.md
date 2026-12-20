@@ -390,7 +390,7 @@ evidence.
 - **S3 off-site backups: ON HOLD** (maintainer, cost). Do not
   re-propose as urgent.
 
-## 12. Deal-exchange rebalancing — design FINAL; build COMMISSIONED, steps 0 + 1a + 1b merged (PRs #104, #123, #125), step 1c in PR, steps 1d–2 building
+## 12. Deal-exchange rebalancing — design FINAL; build COMMISSIONED, steps 0 + 1a + 1b + 1c merged (PRs #104, #123, #125, #128), external-review fixes in this PR, steps 1d–2 building
 
 Commissioned by Louis Dec 19, 2026 (voice call): replace
 percent-first bot-group rebalancing with a deal-slot exchange
@@ -422,11 +422,17 @@ tick — give-backs then borrows, fail-closed eligibility,
 cycle-key idempotency, mutual exclusion with the adaptive pass)
 MERGED as PR #125. **Step 1c (the effective-max counting
 resolver at every cap site + the overweight-gate remedy at both
-gate sites, sizing untouched per traps T1/T2) is in PR** — see
+gate sites, sizing untouched per traps T1/T2) MERGED as
+PR #128** — see
 the top HANDOFF.md entry for its site-by-site record, gate
 evidence, and four coordinator-confirmed readings; no group is
 flagged on yet and no
-deploy yet — the build rides a later release train. The Q3
+deploy yet — the build rides a later release train. Two
+external-review (GPT) findings against steps 1b/1c are fixed in
+this PR — ledger IntegrityError conflation and rounding/replay
+source in the pass; the zero counting max and the resolver's
+fail-closed reversal in counting — see the top HANDOFF.md entry.
+Step 1d (Rust mirror + ledger GET endpoint) is building. The Q3
 equal-share reset of Louis's own bots was attempted as a
 standalone action and STOPPED with no writes: the live adaptive
 pass would have overwritten any set value within minutes, and
