@@ -23,7 +23,7 @@ import {
 } from '../../services/botRebalancerApi'
 import { fetchGroupRelationships } from './dealExchange'
 import { DealExchangeAuditPanel } from './DealExchangeAuditPanel'
-import { DealExchangeBotLines, DealExchangeModeStrip } from './DealExchangeBotLines'
+import { DealExchangeBotLines, DealExchangeToggle } from './DealExchangeBotLines'
 
 const ADAPTIVE_INTENSITY_HINTS: Record<AdaptiveIntensity, string> = {
   light: 'Gentle: borrowers ask one deal per pass, lenders keep a two-deal reserve.',
@@ -54,8 +54,7 @@ interface GroupState {
   overweight_tolerance_pct: number
   enabled: boolean
   adaptiveEnabled: boolean
-  // Deal exchange (step 1e): read-only here — the save payload carries
-  // no deal_exchange_enabled yet. Flagged groups render slot-first (§9).
+  // Deal exchange: toggle staged here, carried in the save payload (step 1f).
   dealExchangeEnabled: boolean
   adaptiveIntensity: AdaptiveIntensity
   bots: RebalancerBot[]
@@ -318,6 +317,11 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
     )
   }
 
+  function toggleDealExchange(groupIdx: number) {
+    if (!canWrite) return
+    setGroups((prev) => prev.map((g, i) => (i === groupIdx ? { ...g, dealExchangeEnabled: !g.dealExchangeEnabled } : g)))
+  }
+
   function setAdaptiveIntensity(groupIdx: number, intensity: AdaptiveIntensity) {
     if (!canWrite) return
     setGroups((prev) =>
@@ -482,6 +486,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
         max_total_pct: g.max_total_pct,
         overweight_tolerance_pct: g.overweight_tolerance_pct,
         adaptive_enabled: g.adaptiveEnabled,
+        deal_exchange_enabled: g.dealExchangeEnabled,
         adaptive_intensity: g.adaptiveIntensity,
         max_floor_pct: g.max_floor_pct,
         dynamic_max_enabled: g.dynamicMaxEnabled,
@@ -928,10 +933,7 @@ export function BotBudgetRebalancer({ accountId, botsRevision }: BotBudgetRebala
                     </div>
                   )}
 
-                  {/* Deal exchange mode strip (flagged groups only; the
-                      flag itself is read-only here — the save flow does
-                      not carry it yet) */}
-                  {group.dealExchangeEnabled && <DealExchangeModeStrip />}
+                  <DealExchangeToggle enabled={group.dealExchangeEnabled} baseCurrency={group.base_currency} onToggle={() => toggleDealExchange(groupIdx)} />
 
                   {/* Per-bot rows */}
                   <div className="space-y-3">

@@ -45,9 +45,8 @@ export interface RebalancerCurrencyGroup {
   overweight_tolerance_pct: number
   enabled: boolean
   adaptive_enabled: boolean
-  // Deal exchange opt-in for this group (step 1d GET). Read-only in the
-  // UI: the save payload has no such field yet, so the toggle awaits a
-  // backend slice.
+  // Deal exchange opt-in for this group (step 1d GET, step 1f toggle):
+  // the panel switch carries it in the save payload.
   deal_exchange_enabled?: boolean
   adaptive_intensity?: string
   max_floor_pct?: number
@@ -66,6 +65,7 @@ export interface RebalancerSavePayload {
   max_total_pct: number
   overweight_tolerance_pct: number
   adaptive_enabled: boolean
+  deal_exchange_enabled: boolean
   adaptive_intensity: AdaptiveIntensity
   max_floor_pct: number
   dynamic_max_enabled: boolean
