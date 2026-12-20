@@ -1,5 +1,54 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (v5.0.22 / rust-0.9.94 close-out train — release cut)
+
+Release **v5.0.22** (Rust **rust-0.9.94**) cut from main
+`71681525a`. This train closes out the v5.0.21 rollout:
+
+- **PR #139** (merged): the DetachedInstanceError fix — the
+  rebalancer group cache now holds immutable snapshots instead of
+  live ORM rows. It was held out of v5.0.21 because the Rust
+  activator's version-equality check requires the Python and Rust
+  versions to advance together; it ships in this combined cut.
+- **PR #143** (merged): the Rust portfolio route now carries
+  PR #90's price labeling (`price_source` per holding,
+  `fallback_priced_symbols` top-level) AND the decision-29
+  exchange-feed fallback pricing itself — both were missing in
+  Rust, which is what failed rust-0.9.93's activation smoke
+  (220/224) and auto-rolled production back to rust-0.9.91.
+- **PR #142** (merged; supersedes PRs #92 and #132, both closed):
+  the Phase 0 stack — append-only snapshot vintages (migration
+  120) plus Rust latest-capture semantics, with the
+  `LATEST_CAPTURE_IDS` fragment scoped per call site after
+  synthetic-data measurement (unscoped, a narrow read's cost grew
+  with total table size; scoped, it is flat), and the expense/goal
+  parity cases trimmed at `15b08e6a9` restored.
+- **PR #141** (merged): bot deletion is refused up front, in both
+  stacks, when the bot has deal-exchange ledger history
+  (borrower or lender, even fully reversed).
+- **PR #138** (merged earlier): migration 122 (exact-fraction
+  `*_frac` columns) and the frac-writing code. v5.0.21 was cut
+  before it, so this is the first release that carries it:
+  migration 122 runs in this train, before any frac-writing
+  binary serves traffic.
+
+Deploy path (zgctl refuses migration releases, so the supervised
+manual sequence): pg_dump + restore-verify -> stop web+trader ->
+host checkout of v5.0.22 -> `update.py --migrate-only
+--no-backup` (applies migrations 120 and 122; verify the
+append-only snapshot schema and the `*_frac` columns) -> frontend
+activate -> `zgctl restart web trader --yes` -> both health
+roles report v5.0.22 -> seed `~/.zenithgrid/zgctl-deploy.json`
+-> activate rust-0.9.94 (its smoke includes the portfolio route)
+-> bench + `docs/rust_perf/rust-0.9.94.json` via docs PR ->
+verify the trader journal's DetachedInstanceError /
+shadow-evaluation failure lines stop growing. Gate 4 (full
+parity suite, serial, ship-rust's exact invocation, no waivers)
+must be green on this release SHA before the deploy starts. The
+staged rust-0.9.92 binaries remain DO NOT ACTIVATE; rust-0.9.93
+was never activated (smoke failure) and is superseded by
+rust-0.9.94.
+
 ## Update 2026-12-20 (snapshot-vintage stack rebased over #107: parity cases restored, latest-capture query scoped)
 
 PR #132's stack (PR #92's migration 120 + Python append-only snapshot

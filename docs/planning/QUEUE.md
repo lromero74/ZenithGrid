@@ -1,4 +1,4 @@
-# ZenithGrid Work Queue — canonical, as of Dec 19, 2026 (~16:00 PST; records audit)
+# ZenithGrid Work Queue — canonical, as of Dec 20, 2026 (v5.0.22 release cut)
 
 **This file is the canonical queue.** It lives in the repo so any agent
 with only GitHub access can pick the work up cold (the disaster-recovery
@@ -27,6 +27,20 @@ any local workspace, scratch directory, or staged artifact. Where
 in-flight work touches something that exists only on one machine,
 that thing is disposable, and the from-repo path (tag + repo tooling
 + repo runbook) is stated instead.
+
+
+**Release v5.0.22 / rust-0.9.94 (cut Dec 20, 2026)** closes the
+v5.0.21 rollout in one supervised train: PR #139
+(DetachedInstanceError snapshot-cache fix), PR #141 (bot-deletion
+ledger guard), PR #142 (the Phase 0 stack — migration 120 + Rust
+latest-capture semantics — superseding PRs #92/#132, both now
+closed; the item-1 Rust SUM blocker below is RESOLVED by it),
+PR #143 (Rust portfolio price labeling + fallback pricing, the
+rust-0.9.93 activation-smoke failure), and migration 122
+(PR #138) all ship together via the manual migration sequence in
+item 1, followed by rust-0.9.94 activation and bench. Full
+record: the dated v5.0.22 section at the top of
+`docs/HANDOFF.md`.
 
 ## 1. Trade-hold build train (Phases 0–7) — the main line
 

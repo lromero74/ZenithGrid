@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v5.0.22] - 2026-12-20
+
 ### Added
-- Balance snapshots are now append-only: capturing an account's value more than once on the same day keeps every capture, and every balance read (account-value history and latest totals, expense coverage, goal progress) counts only the day's latest capture for each account instead of adding the captures together. A re-captured day no longer inflates reported balances. (Migration 120; must not be run until this change has merged.)
+- Balance snapshots are now append-only: capturing an account's value more than once on the same day keeps every capture, and every balance read (account-value history and latest totals, expense coverage, goal progress) counts only the day's latest capture for each account instead of adding the captures together. A re-captured day no longer inflates reported balances. (Migration 120, applied by this release's supervised migration step.)
+
+- The deal-exchange ledger's exact-fraction storage reaches the production database with this release (migration 122, applied by the supervised migration step), so the exact dust accounting described in the v5.0.21 notes is now backed by the live schema as well as the code.
 
 ### Fixed
 - Paper account portfolios served by the Rust backend now label where each holding's price came from and list the holdings that were priced through the exchange-feed fallback, matching the Python backend. A holding the standard price list cannot price is now valued from the exchange feed instead of being silently shown at $0.
