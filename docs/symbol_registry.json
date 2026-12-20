@@ -5638,6 +5638,12 @@
       "stored_dynamic_max_status"
     ]
   },
+  "backend/app/services/rebalance/force_compliance.py": {
+    "classes": {},
+    "functions": [
+      "force_rebalancer_compliance"
+    ]
+  },
   "backend/app/services/rebalance/rebalance_basis.py": {
     "classes": {},
     "functions": [
