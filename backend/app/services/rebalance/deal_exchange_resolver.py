@@ -87,7 +87,11 @@ async def _load_state(db, bot) -> Optional[DerivedState]:
         return None
     if group is None or not getattr(group, "enabled", True):
         return None
-    if not getattr(group, "deal_exchange_enabled", False):
+    # Strict True, matching the pass driver's `.is_(True)` query: the
+    # column is a real Boolean, and anything else (a stub/mock group in
+    # unrelated tests, a truthy non-bool) is NOT a flagged group — the
+    # fail-closed path below must only trigger for genuine participants.
+    if getattr(group, "deal_exchange_enabled", False) is not True:
         return None
     try:
         participant = Participant(
@@ -96,6 +100,17 @@ async def _load_state(db, bot) -> Optional[DerivedState]:
             max_deals=get_configured_max_concurrent_deals(bot.strategy_config or {}),
             open_deals=0,  # open counts do not affect the slot derivation
         )
+    except Exception as exc:
+        # Participant construction reads the bot's own config columns,
+        # not the ledger: a bot whose config cannot be parsed is a
+        # pre-existing data problem, handled fail-soft as before. Only
+        # the ledger load/derivation below fails closed.
+        logger.warning(
+            "Deal-exchange resolver fell back to configured values for bot %s: %s",
+            getattr(bot, "id", None), exc,
+        )
+        return None
+    try:
         events = await load_exchange_events(db, bot.account_id, group.id)
         return derive_state(events, [participant])[bot.id]
     except Exception as exc:
