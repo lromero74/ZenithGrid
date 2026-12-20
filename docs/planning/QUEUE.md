@@ -384,7 +384,7 @@ evidence.
 - **S3 off-site backups: ON HOLD** (maintainer, cost). Do not
   re-propose as urgent.
 
-## 12. Deal-exchange rebalancing — design FINAL; build COMMISSIONED, step 0 merged, steps 1–2 building
+## 12. Deal-exchange rebalancing — design FINAL; build COMMISSIONED, steps 0 + 1a merged (PRs #104, #123), step 1b in PR, steps 1c–2 building
 
 Commissioned by Louis Dec 19, 2026 (voice call): replace
 percent-first bot-group rebalancing with a deal-slot exchange
@@ -408,7 +408,16 @@ Dec 19, 2026 ("you have my go on everything"). **Step 0 — stopping
 the adaptive pass's writes into `Bot.budget_percentage` (the
 config-mutation defect the archaeology proved) — is MERGED as
 PR #104.** Steps 1–2 (the deal-slot exchange itself, then the Q3
-force-compliance mechanics) are building under a coordinator; no
+force-compliance mechanics) are building under a coordinator;
+step 1a (migration 121 ledger + models + pure exchange engine +
+the single derivation, flag off, nothing wired) MERGED as
+PR #123. **Step 1b (the exchange pass on the existing group
+tick — give-backs then borrows, fail-closed eligibility,
+cycle-key idempotency, mutual exclusion with the adaptive pass)
+is in PR** — see the top HANDOFF.md entry for its gate evidence
+and the coordinator-confirmed pass-level borrower-candidacy
+reading (open >= configured max; no lend-then-reborrow churn);
+no group is flagged on yet and no
 deploy yet — the build rides a later release train. The Q3
 equal-share reset of Louis's own bots was attempted as a
 standalone action and STOPPED with no writes: the live adaptive

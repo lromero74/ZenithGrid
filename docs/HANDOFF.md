@@ -44,6 +44,229 @@ the run record). No Python files changed. These mirrors were the
 last known blockers between the reports port and a green gate-4
 full-parity run; gate 4 itself is re-run separately by the
 coordinator on the integrated SHA.
+## Update 2026-12-19 (Rust port: indicators_valid guard + protective-exit evaluation)
+
+The Rust signal engine now mirrors post-#121 Python semantics for the
+M2 indicators_valid fail-fast guard (branch `fix/rust-indicators-valid-port`,
+base `b9f594d3d`):
+
+- `backend-rs/src/engine/signal/market_context.rs`: a timeframe that
+  calculates cleanly is marked `{tf}_indicators_valid = true`; a
+  calculation fault marks it `false` and fabricates NO BB/price values
+  for that timeframe (keys assigned before the fault stay, mirroring
+  Python's sequential try block). Too-few-candles timeframes still get
+  neutral defaults and no validity marker.
+- `backend-rs/src/engine/strategy/exits.rs`: `should_sell`'s
+  direction-aware profit + trailing-extreme tracking extracted to
+  `profit_and_track` (shared), and `should_sell_protective` added —
+  speculative max-hold, pattern TSL/TTP and percentage trailing/fixed
+  stops only, with `take_profit_signal` forced off.
+- `backend-rs/src/engine/signal/sell_decision.rs`: `invalid_timeframes`
+  (keys ending `_indicators_valid` with value exactly `false`, sorted),
+  `resolve_sell_decision_with_market_context` (force sells exempt; on an
+  invalid cycle the full evaluation is skipped — a protective result is
+  honored, otherwise Python's exact skip reason; a strategy with no
+  protective evaluation gets the plain M2 skip), and
+  `decide_sell_with_market_context`, which on an invalid cycle does not
+  run the full `should_sell` at all, only `should_sell_protective`.
+  The existing `resolve_sell_decision` / `decide_sell` are the
+  empty-context cases, unchanged for their current callers.
+- `backend-rs/tests/golden_signal_sell.rs`: new
+  `invalid_indicators_protective_exits_like_python` test mirroring the
+  Python PR #121 regression cases (crossed fixed stop, crossed trailing
+  stop, crossed pattern TSL, speculative max-hold all sell on invalid
+  indicators; an indicator-only minimum-mode TP exit stays skipped on
+  invalid and fires on valid; plain skip reason; force-sell exemption).
+
+Gates: red first on the pristine base — `cargo test --test
+golden_signal_sell` failed exactly `build_market_context_matches_python`
+(12 mismatches) and `prepare_market_context_matches_python` (4
+mismatches). After the port: the whole `golden_signal_sell` target is
+green (19 passed), `cargo fmt --check` clean, `cargo clippy
+--all-targets -- -D warnings` clean. Full `cargo test --no-fail-fast`:
+883 passed, 73 failed — every failure is a PostgreSQL throwaway-cluster
+start failure (`initdb` cannot start in this sandbox), proven
+pre-existing by re-running a failing target on the pristine base
+(identical failure); `golden_strategy_decisions` passes on both the
+pristine base and this tree (16 passed), so the separately known-stale
+`strategy_decisions.json` fixture is untouched. The parity suite was
+not run (coordinator runs it on the release SHA).
+
+This unblocks PR #119's Rust leg and the ship chain's cargo-test gate
+(PR #122's merge gate was blocked on the same golden failure).
+## Update 2026-12-19 (deal-exchange Step 1b in this PR: the exchange pass runs on the group tick — still dormant, no group flagged on)
+
+Third slice of the deal-exchange rebalancing build (design of
+record: `docs/planning/deal-exchange-rebalancing/`, DECISIONS.md
+governs). The pass is wired and live in the trader's tick, but no
+group has `deal_exchange_enabled` set, so production behavior is
+unchanged until a group is deliberately flagged on.
+
+What landed:
+- `backend/app/services/rebalance/deal_exchange_pass.py` —
+  `run_deal_exchange_pass(db, exchange, account_id, base_currency,
+  cycle_id=None)` returning a status dict (completed / skipped /
+  already_done). Per cycle, for one exchange-enabled group:
+  participants are the group's rebalancer-enabled, active bots
+  with target > 0 and configured max >= 1 (grid and bull-flag bots
+  stay out), open counts from the same `get_active_positions` the
+  adaptive pass uses, and the group row read by a direct
+  account+currency-scoped query (never the rebalancer-gates TTL
+  cache — the flag decides whether ledger rows get written, so it
+  must never act on a stale cached row).
+- Fail-closed eligibility (design prerequisite): the exchange
+  market aggregate must be known and positive AND every
+  participant's `Bot.get_reserved_balance` must be present AND the
+  summed reserved total must be > 0 — otherwise nothing is
+  written, the skip is logged with its reason, and the pass
+  returns `skipped`.
+- Order inside a cycle: give-backs first (one per borrower per
+  cycle, newest open borrow, via the engine's `plan_giveback`),
+  then borrows via `plan_borrow` with derived state recomputed
+  after every appended event, hard-bounded by total configured
+  group slots. Every event carries a payload snapshot of the
+  cycle inputs (open counts, per-bot reserved, reserved
+  aggregate, ledger length as the derived-state version, derived
+  state). `events.dust_after` stays NULL — per-lender dust lives
+  in legs + derivation (commented in the pass).
+- Idempotency: cycle_key is `<cycle_id>:<seq>:<kind>:<borrower>`,
+  with the driver passing `cycle_id = "tick-<unix_time // 300>"`
+  (the adaptive throttle window). A pre-check for existing keys
+  with the cycle prefix plus an IntegrityError catch on flush
+  both map a re-run to `already_done` — never a duplicate, never
+  a tick crash.
+- Driver wiring (`adaptive_budgets.py`): the due-pass scan now
+  selects enabled groups with `adaptive_enabled OR
+  deal_exchange_enabled`; an exchange-enabled group runs the
+  exchange pass INSTEAD of the adaptive pass (mutual exclusion),
+  and `run_adaptive_budget_pass` returns 0 immediately for
+  exchange groups so the per-bot path can't apply adaptive
+  treatment either. Disabled groups run neither pass — open
+  loans freeze while a group is disabled (commented in both
+  files).
+- `derive_state` now ignores unknown event kinds instead of
+  raising (forward-compatibility for future ledger kinds).
+
+Adjudicated reading (coordinator-confirmed, pinned by the pass
+tests): borrow CANDIDACY at pass level requires open_deals >=
+configured max, in addition to the engine's own effective-cap
+rule. Without it, a lender that just lent down to its open count
+(effective allowance == open) instantly re-borrows from another
+lender in the same pass — circular slot shuffling that nets the
+group nothing and contradicts the design's worked example (one
+borrow event). Louis's model is that a bot borrows when it is
+maxed out; a bot below its configured max has its own slots and
+does not borrow. The pure engine is unchanged; the gate is a
+pass-level candidacy filter. If the committee record is ever
+read the other way, this one filter is the line to revisit.
+
+Gate evidence: 11 new pass tests (borrow execution matching the
+engine plan exactly, give-back reversal, repeat borrows until
+cover exhausted, cycle idempotency, both fail-closed branches,
+mutual exclusion, two-account scoping, disabled-group freeze,
+unknown-kind derivation); full rebalance directory 277 passed,
+zero warnings; flake8 clean; symbol registry current. The
+selector backend leg and the parity leg are the coordinator's
+integration gates (the parity leg cannot run on the build VM —
+no cargo toolchain there); this PR changes no route or response
+shape.
+
+Next slices (queue item 12): 1c the effective-max counting
+resolver at every cap site on the adversarial-on-c Attack 2 list
++ the overweight-gate remedy at both gate sites; 1d Rust mirror
++ parity (GET rebalancer fields land in both stacks together);
+1e the slot-first tick UI + ledger audit panel. Step 2 (Q3
+force-compliance mechanism) after Step 1. Flagging a first group
+on in production is a separate owner-directed act, not part of
+the build.
+
+## Update 2026-12-19 (deal-exchange Step 1a in this PR: ledger migration 121 + models + pure exchange engine + derivation — dormant, flag off)
+
+Second slice of the deal-exchange rebalancing build (design of
+record: `docs/planning/deal-exchange-rebalancing/`, DECISIONS.md
+governs). Nothing is wired to any tick, route, or UI in this PR;
+the group flag `deal_exchange_enabled` lands DEFAULT FALSE and
+nothing reads the ledger yet.
+
+What landed:
+- Migration 121 (`backend/migrations/121_deal_exchange_ledger.py`):
+  append-only `trading.deal_exchange_events` (one row per borrow
+  EVENT, account-scoped, unique (account_id, group_id, cycle_key))
+  + `trading.deal_exchange_legs` (one row per lender leg; dust moves
+  inside legs, never as its own event kind), plus
+  `bot_rebalancer_groups.deal_exchange_enabled`. Number 120 stays
+  reserved for the unmerged trade-hold branch so the two merge in
+  either order. Idempotent; FK ondelete per repo policy (account
+  CASCADE, group/borrower/lender/reverses RESTRICT, leg→event
+  CASCADE — bot deletion is blocked while loans reference it).
+- Models `DealExchangeEvent` / `DealExchangeLeg`
+  (`backend/app/models/trading_activity.py`) + the flag on
+  `BotRebalancerGroup`; `parity/schema.sql` updated to match (the
+  parity-schema-columns test caught the omission in gate review —
+  fixed in this PR); symbol registry regenerated.
+- Pure engine `backend/app/services/rebalance/deal_exchange.py`
+  (no DB, no I/O, exact Fraction arithmetic): `Participant`,
+  `slice_points` (configured % / configured max), `plan_borrow`
+  (one slot; borrower eligible only at its effective cap — demand
+  assumed per ruling Q4; BEST-FIT lender selection per Q1: least
+  waste single lender, else least-waste combination; a leg's cover
+  contribution spends the lender's dust first), `plan_giveback`
+  (one slot per call; trigger open < configured max while holding
+  borrowed slots; LIFO across events, largest-points leg first;
+  dust unwinds by BALANCE arithmetic from the current balance, any
+  shortfall reducing restored points), and `derive_state` — the ONE
+  derivation of net borrowed slots, points gained/surrendered, dust
+  balance, and effective % (configured + gained − surrendered) per
+  bot. `deal_exchange_db.py` is the thin account+group-scoped read
+  that feeds it.
+
+Adjudicated reading (coordinator-confirmed, pinned by tests): the
+derivation REPLAYS the full append-only ledger (borrows positive,
+reversal entries negative, legs recording what was actually
+restored) rather than filtering to unreversed rows — a pure
+open-rows filter provably breaks the design's own give-back dust
+rule when a lender's dust is spent by a later event before an
+earlier event reverses (it would drive dust negative and lose the
+shortfall-reduced restoration). With zero shortfall the two are
+arithmetically identical. "Open" is the derivation's OUTPUT, not a
+row filter; the DB read still loads strictly account+group scoped.
+
+Gate evidence: 32 new tests (engine + DB read) incl. the design's
+worked example (A borrows → B lends 2 slots best-fit, effective
+44/6/10) and a 400-step randomized conservation property test —
+sum(effective %) + sum(dust) == sum(configured %) exactly, after
+every step. Full rebalance directory 266 passed. Critical-path
+selector backend leg: 9717 passed, 4 failed — two proven
+pre-existing environmental failures (public-market-data pool
+shutdown; public-request caller counts — both reproduce on pristine
+main), one pre-existing defect from PR #106 (its
+test_gen_bot_strategy_data.py is not declared in test_paths.toml;
+flagged for that stream, untouched here), and the parity-schema
+omission above, fixed in this PR (schema test + 59 collateral tests
+green after the fix). The selector's parity leg cannot complete on
+the build VM: every Rust-dependent test errors at setup with
+FileNotFoundError 'cargo' (no Rust toolchain on the VM; 104
+non-Rust tests passed). This PR changes no route and no response
+shape — the rebalancer GET builds its response from an explicit
+field list, so the new flag column does not leak; field surfacing
+is Step 1d, in both stacks together. The migration's Postgres
+branch follows migration 076's proven pattern and was smoke-tested
+on SQLite (applies, idempotent); it has not yet run against
+Postgres — the ship chain's supervised migration sequence is where
+that happens, before any deploy.
+
+Next slices (queue item 12): 1b the exchange pass on the existing
+group tick (borrow/give-back execution against the ledger,
+eligibility from scoped inputs only, fail closed on a
+missing/non-positive reserved aggregate, minimal lifecycle
+settlement — bot deletion blocked by FK RESTRICT; group
+disable/delete and config-edit settlement still to design into the
+pass; settle the event-level `dust_after` column's use there, and
+make derive_state ignore unknown future event kinds); 1c the
+effective-max counting resolver at every cap site + overweight-gate
+remedy; 1d Rust mirror + parity; 1e slot-first tick UI + audit
+panel. Step 2 (Q3 force-compliance mechanism) after Step 1.
+
 ## Update 2026-12-19 (protective-exit regression fix: M2 guard narrowed, Python)
 
 An external read-only review of PR #111 (finding M2) caught an
