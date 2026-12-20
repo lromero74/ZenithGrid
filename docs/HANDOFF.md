@@ -47,6 +47,15 @@ do NOT revert:
   stream_* golden tests fail in the local sandbox on pristine main
   too — their generators exit non-zero in this environment; CI is
   the arbiter for those, they are untouched here.)
+- Addendum (Dec 20): `parity/route_ledger.json` regenerated on this
+  PR's tree (ship chain, local parity run with `--write-ledger`, 13
+  ledger tests passed): 417 routes / 416 api_routes. The one added
+  route is `GET /api/bots/rebalancer/ledger` (deal-exchange step 1d,
+  PR #131; `rust: true`, covered) — the regeneration PR #107's ledger
+  update predated. No routes removed, no other entries changed. This
+  closes the last two red tests on this PR
+  (`test_committed_ledger_is_current`,
+  `test_retires_with_does_not_change_existing_counts_or_nginx_map`).
 ## Update 2026-12-19 (F1–F7 Rust reports port + route ledger regeneration — in PR, not merged)
 
 The Rust reports route now mirrors Python's Phase 1 F1–F7 expense
