@@ -207,7 +207,7 @@ def exchange_group_thirds(pair, monkeypatch):
 @pytest.mark.covers(REBAL_GET)
 def test_rebalancer_get_deal_exchange_thirds_exact(exchange_group_thirds):
     pair = exchange_group_thirds
-    result = pair.call("GET", "/api/bots/rebalancer", token=<redacted>(seed.USER_ID),
+    result = pair.call("GET", "/api/bots/rebalancer", token=seed.token(seed.USER_ID),
                        params={"account_id": seed.USER_ACCOUNT})
     result.assert_same()
     third = pytest.approx(1.0 / 3.0)
@@ -232,7 +232,7 @@ def test_rebalancer_get_deal_exchange_thirds_exact(exchange_group_thirds):
 def test_rebalancer_ledger_thirds_exact(exchange_group_thirds):
     pair = exchange_group_thirds
     result = pair.call("GET", "/api/bots/rebalancer/ledger",
-                       token=<redacted>(seed.USER_ID),
+                       token=seed.token(seed.USER_ID),
                        params={"account_id": seed.USER_ACCOUNT})
     result.assert_same()
     for side in (result.py.json, result.rs.json):
