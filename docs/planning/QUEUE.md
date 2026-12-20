@@ -563,8 +563,11 @@ still run the uncapped rust-0.9.91 code.
   every cycle for flag-off groups too. The cache now stores immutable
   scalar snapshots (`BotRebalancerGroupSnapshot`); the adaptive pass
   stamps the live row from its own session. Regression: cross-session
-  cache reads, flag off and on. Ships as patch v5.0.22 if the
-  v5.0.21 train is idle at merge, else the next train.
+  cache reads, flag off and on. **Merged as PR #139 (`1357f44f9`),
+  CI green. Deploy as v5.0.22 HELD until rust-0.9.93 activates — the
+  activate script's version-equality check would fail against a
+  Python v5.0.22 and strand the in-flight rollout. Ship it right
+  after the activation lands.**
 - **News-catalog generator: DONE** (PR #93, merged). The lost
   `/tmp/gen_news_static.py` was recreated as
   `scripts/gen_news_static.py`, proven byte-identical against the
