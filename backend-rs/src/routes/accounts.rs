@@ -1026,6 +1026,10 @@ fn empty_aggregate_response() -> Value {
         "market_eth_value": 0.0,
         "btc_usd_price": 0.0,
         "eth_usd_price": 0.0,
+        // No client at all: every value above is unknown, not a real zero
+        // (CQ H4 — mirrors `_empty_aggregate_response`).
+        "partial": true,
+        "errors": {"client": "no exchange client available"},
     })
 }
 
@@ -1240,9 +1244,18 @@ async fn build_aggregate_response(
     db: &sqlx::PgPool,
     account_id: i32,
 ) -> Value {
+    // Sub-call failures keep the 0.0 fallback values but are named in
+    // `errors` with `partial: true` (CQ H4, mirrors `_safe_call`).
+    let mut errors = Map::new();
     // 1h-cached catalog, like Python's `list_products()` on this route
     // (no `force_refresh` here — the aggregate route never bypasses).
-    let products: Option<Vec<Value>> = client.list_products(false).await.ok();
+    let products: Option<Vec<Value>> = match client.list_products(false).await {
+        Ok(products) => Some(products),
+        Err(e) => {
+            errors.insert("quote_discovery".to_string(), json!(e.to_string()));
+            None
+        }
+    };
     let mut quotes = std::collections::BTreeSet::from(
         ["USD", "BTC", "ETH", "USDC", "USDT", "EUR"].map(str::to_string),
     );
@@ -1269,30 +1282,60 @@ async fn build_aggregate_response(
         // a failed sub-call caches nothing (`get_or_fetch` stores on success
         // only).
         let key = portfolio_cache::aggregate_quote_key(quote, account_id);
-        let v = cache
+        let v = match cache
             .get_or_fetch_aggregate(&key, || {
                 market_budget(client, db, account_id, quote, &price_map)
             })
             .await
-            .unwrap_or(0.0);
+        {
+            Ok(v) => v,
+            Err(e) => {
+                errors.insert(format!("market_values.{quote}"), json!(e.to_string()));
+                0.0
+            }
+        };
         market_values.insert(quote.clone(), json!(no_neg_zero(v)));
     }
     let btc_key = portfolio_cache::aggregate_btc_key(account_id);
-    let aggregate_btc = cache
+    let aggregate_btc = match cache
         .get_or_fetch_aggregate(&btc_key, || {
             aggregate_btc_value(client, db, account_id, &price_map)
         })
         .await
-        .unwrap_or(0.0);
+    {
+        Ok(v) => v,
+        Err(e) => {
+            errors.insert("aggregate_btc_value".to_string(), json!(e.to_string()));
+            0.0
+        }
+    };
     let usd_key = portfolio_cache::aggregate_usd_key(account_id);
-    let aggregate_usd = cache
+    let aggregate_usd = match cache
         .get_or_fetch_aggregate(&usd_key, || {
             aggregate_usd_value(client, products.as_deref(), &price_map)
         })
         .await
-        .unwrap_or(0.0);
-    let btc_usd_price = client.current_price("BTC-USD").await.unwrap_or(0.0);
-    let eth_usd_price = client.current_price("ETH-USD").await.unwrap_or(0.0);
+    {
+        Ok(v) => v,
+        Err(e) => {
+            errors.insert("aggregate_usd_value".to_string(), json!(e.to_string()));
+            0.0
+        }
+    };
+    let btc_usd_price = match client.current_price("BTC-USD").await {
+        Ok(v) => v,
+        Err(e) => {
+            errors.insert("btc_usd_price".to_string(), json!(e.to_string()));
+            0.0
+        }
+    };
+    let eth_usd_price = match client.current_price("ETH-USD").await {
+        Ok(v) => v,
+        Err(e) => {
+            errors.insert("eth_usd_price".to_string(), json!(e.to_string()));
+            0.0
+        }
+    };
     let at = |k: &str| market_values.get(k).cloned().unwrap_or(Value::from(0.0));
     json!({
         "aggregate_btc_value": no_neg_zero(aggregate_btc),
@@ -1305,6 +1348,8 @@ async fn build_aggregate_response(
         "market_eth_value": at("ETH"),
         "btc_usd_price": no_neg_zero(btc_usd_price),
         "eth_usd_price": no_neg_zero(eth_usd_price),
+        "partial": !errors.is_empty(),
+        "errors": errors,
     })
 }
 
@@ -4165,6 +4210,11 @@ mod tests {
             assert_eq!(v[key], 0.0, "{key}");
         }
         assert_eq!(v["market_values"], json!({}));
+        assert_eq!(v["partial"], json!(true));
+        assert_eq!(
+            v["errors"],
+            json!({"client": "no exchange client available"})
+        );
     }
 
     #[test]
