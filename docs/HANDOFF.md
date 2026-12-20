@@ -33,6 +33,16 @@ What landed:
   arithmetic equal to Python's Fraction replay of the same
   stored values; targets go through Python-repr float formatting
   like the counting resolver. No float math in the derivation.
+- CI also caught a Rust-mirror gap left by step 1c:
+  `calculate_soft_ceiling`'s disabled branch in
+  `backend-rs/src/engine/signal/soft_ceiling.rs` still returned
+  the RAW config value, but 1c changed Python to
+  `int(config max or 1)` (plus the resolver). No earlier CI run
+  exercised it (the rust leg is path-filtered and only runs when
+  a PR touches backend-rs). The port now mirrors the current
+  Python (falsy -> 1, then the shared `py_int` conversion), and
+  its doc comment quotes the current code. The golden
+  `calculate_soft_ceiling` cases pin it.
 - New endpoint GET /api/bots/rebalancer/ledger (paginated,
   newest first, optional group filter): events with their legs,
   account-scoped through the same account-access check as the

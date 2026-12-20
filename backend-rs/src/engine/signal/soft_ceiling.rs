@@ -143,25 +143,31 @@ pub struct SoftCeilingInputs<'a> {
 /// in the caller): Python only reaches step 2 after the budget and enabled
 /// checks, so a config that would raise there never raises when it short-circuits.
 ///
-/// Returns the RAW Python value. Python's disabled branch is `_shared.py`:
+/// Returns the Python value. Python's disabled branch is `_shared.py`
+/// (deal-exchange Step 1c — before 1c it returned the raw config value;
+/// the port now matches the current code):
 ///     if not is_soft_ceiling_enabled(bot):
-///         return strategy.config.get("max_concurrent_deals", 1)
-/// — unconverted, so a string/None/float there is returned as-is and the
-/// TypeError (if any) happens at the caller's first numeric use
-/// ([`soft_ceiling_effective_deals`]). The enabled branch returns the int
-/// `effective_max`. Matching the raw shape keeps Rust from raising early where
-/// Python would complete (and never admitting where Python would raise).
+///         configured = int(strategy.config.get("max_concurrent_deals", 1) or 1)
+///         return configured  # + net borrowed slots via the resolver when
+///                            # a DB is present; this pure port has no DB,
+///                            # so it returns the configured int, exactly
+///                            # Python's no-DB result.
+/// The enabled branch returns the int `effective_max`.
 pub fn calculate_soft_ceiling(
     inputs: &SoftCeilingInputs,
     multiplier: impl FnOnce() -> PyResult<f64>,
 ) -> PyResult<Value> {
     if !inputs.enabled {
-        // `strategy.config.get("max_concurrent_deals", 1)`: a present `null` is
-        // returned as `None`, only a missing key takes the `1` default.
-        return Ok(match inputs.config.get("max_concurrent_deals") {
-            None => json!(1),
-            Some(v) => v.clone(),
-        });
+        // `int(config.get("max_concurrent_deals", 1) or 1)`: a missing key
+        // takes the `1` default and any falsy value (null/false/0/"")
+        // falls back to 1 before the int conversion.
+        let raw = inputs
+            .config
+            .get("max_concurrent_deals")
+            .filter(|v| truthy(v))
+            .cloned()
+            .unwrap_or_else(|| json!(1));
+        return Ok(json!(py_int(&raw)?));
     }
     if inputs.total_budget <= 0.0 {
         return Ok(json!(1));

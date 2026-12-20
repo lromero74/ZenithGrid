@@ -4505,9 +4505,7 @@ fn configured_max_deals(bot: &BotRow) -> Option<i64> {
     let Some(cfg) = &bot.strategy_config else {
         return Some(1);
     };
-    let Some(obj) = cfg.as_object() else {
-        return None;
-    };
+    let obj = cfg.as_object()?;
     for key in ["max_concurrent_deals", "max_concurrent_positions"] {
         if let Some(v) = obj.get(key).filter(|v| py_truthy(v)) {
             return match v {
