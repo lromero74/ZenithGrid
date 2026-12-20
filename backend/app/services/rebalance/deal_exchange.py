@@ -422,7 +422,10 @@ def derive_state(
         elif event.kind == KIND_GIVEBACK_REVERSAL:
             sign = -1
         else:
-            raise ValueError(f"unknown deal-exchange event kind: {event.kind!r}")
+            # Unknown kinds are ignored, never fatal: the ledger is
+            # append-only and future event kinds must not break the
+            # derivation running in an older binary (forward-compat).
+            continue
         borrower = event.borrower_bot_id
         _add(gained, borrower, sign * event.borrower_points)
         net_slots[borrower] = net_slots.get(borrower, 0) + sign
