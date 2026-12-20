@@ -23,8 +23,18 @@ session (flag off AND flag on with a live borrow). If the v5.0.21
 train is idle when this merges, it ships immediately as patch
 **v5.0.22** via zgctl; otherwise it rides the next train — either way
 the trader-log error count is the verification signal. The shadow
-failure growth GPT noted alongside (22837→23185) is NOT explained by
-this defect and still needs its own triage.
+failure growth GPT noted alongside (22837→23185) IS this same defect:
+the trader journal's shadow-evaluation failures carry the identical
+`BotRebalancerGroup ... is not bound to a Session` line (the shadow
+evaluator reads through the same cache) — no separate triage needed.
+**Outcome: PR #139 merged Dec 20 (`1357f44f9`), CI green. The
+v5.0.22 deploy was HELD: the v5.0.21 train is mid-rollout (Python
+live, rust-0.9.93 activation still owed), and the Rust activate
+script's version-equality check would fail against a Python v5.0.22,
+stranding the 0.9.93 activation. Ship v5.0.22 immediately AFTER
+rust-0.9.93 activates (or fold the fix into the next cut); baseline
+at hold time: 1,828 DetachedInstanceError lines in the trader
+journal.**
 
 ## Update 2026-12-20 (v5.0.21 / rust-0.9.93 release cut — ship chain in flight)
 
