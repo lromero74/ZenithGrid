@@ -435,6 +435,21 @@ BUDGET_INPUTS = [
 ]
 
 
+def caller_bot_total_budget(config, inputs):
+    """The bot_total_budget the production caller passes in (finding M1).
+
+    The signal processor resolves the total from the Bot row via
+    Bot.get_reserved_balance(aggregate): aggregate * budget_percentage / 100
+    when the row's percentage is positive, else the row's legacy reserved
+    balances. The harness has no Bot row; the case config's budget_percentage
+    stands in for the row's, and a harness bot's legacy reserved balances
+    are 0, so a non-positive percentage resolves to 0.0 (fail closed).
+    """
+    aggregate = inputs.get("aggregate_btc_value") or inputs.get("aggregate_usd_value") or 0
+    pct = config.get("budget_percentage", 0.0)
+    return aggregate * pct / 100.0 if pct > 0 else 0.0
+
+
 def bidirectional_amount_cases():
     cases = []
     for config in (CFG_BUDGET, CFG_SOFT, CFG_PERCENT,
@@ -445,14 +460,31 @@ def bidirectional_amount_cases():
         for direction in ("long", "short"):
             for inputs in BUDGET_INPUTS:
                 for balance in (1000.0, 0.0):
+                    # Production contract (M1): the caller always passes the
+                    # resolved Bot-row total; record it in the case inputs.
+                    merged = dict(inputs)
+                    merged["bot_total_budget"] = caller_bot_total_budget(config, inputs)
                     case = {"config": strategy.config, "direction": direction,
-                            "balance": balance, "inputs": inputs}
+                            "balance": balance, "inputs": merged}
                     try:
                         case["expected"] = float(strategy._calculate_bidirectional_order_amount(
-                            direction, balance, **inputs))
+                            direction, balance, **merged))
                     except Exception as e:  # noqa: BLE001
                         case["error"] = type(e).__name__
                     cases.append(case)
+            # Unresolved-budget cases: no bot_total_budget kwarg at all.
+            # With an aggregate present the function must fail closed (0.0)
+            # rather than derive a total from the config (finding M1).
+            for inputs in ({"aggregate_usd_value": 1000.0},
+                           {"aggregate_btc_value": 0.5}):
+                case = {"config": strategy.config, "direction": direction,
+                        "balance": 1000.0, "inputs": inputs}
+                try:
+                    case["expected"] = float(strategy._calculate_bidirectional_order_amount(
+                        direction, 1000.0, **inputs))
+                except Exception as e:  # noqa: BLE001
+                    case["error"] = type(e).__name__
+                cases.append(case)
     return cases
 
 
@@ -500,11 +532,18 @@ def base_order_cases():
     for config in (CFG_PERCENT, CFG_FIXED, CFG_AUTO, CFG_BIDIR, CFG_BIDIR_TAGGED,
                    CFG_BIDIR_NO_MIRROR, CFG_SOFT, CFG_BUDGET):
         strategy = make_strategy(config)
+        # Aggregate-bearing inputs carry the caller-resolved bot_total_budget
+        # (finding M1), exactly as the production signal-processor call does.
+        aggregate_inputs = []
+        for raw in ({"aggregate_usd_value": 500.0},
+                    {"aggregate_usd_value": 500.0,
+                     "effective_max_deals": 3,
+                     "soft_ceiling_enabled": True}):
+            merged = dict(raw)
+            merged["bot_total_budget"] = caller_bot_total_budget(config, raw)
+            aggregate_inputs.append(merged)
         for signal in signal_shapes:
-            for inputs in quote_inputs + [{"aggregate_usd_value": 500.0},
-                                          {"aggregate_usd_value": 500.0,
-                                           "effective_max_deals": 3,
-                                           "soft_ceiling_enabled": True}]:
+            for inputs in quote_inputs + aggregate_inputs:
                 for balance in (1000.0, 5.0, 0.0):
                     data = dict(signal)
                     case = {"config": strategy.config, "signal_data": signal,
