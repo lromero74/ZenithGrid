@@ -1,5 +1,33 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (Rust portfolio price labeling ported — PR open, not merged)
+
+The rust-0.9.93 activation failed its live-parity smoke (220/224): all 4
+diffs were `GET /api/accounts/{id}/portfolio` on paper accounts. Python
+(PR #90, decision 29) returns a per-holding `price_source` plus a
+top-level `fallback_priced_symbols`; the Rust route emitted neither, and
+the decision-29 exchange-feed fallback PRICING itself was also missing
+in Rust (bulk-missing symbols were valued at $0 with no feed lookup).
+This PR (branch `fix/rust-portfolio-price-source`) ports the full Python
+semantics in `backend-rs/src/routes/account_portfolio.rs`:
+`price_altcoins_usd` now returns (prices, sources, fallback_priced) and
+prices still-missing symbols concurrently via the existing cached
+`account_client::public_mid_price` (the Rust `get_current_price`);
+`assemble_paper_holdings` labels BTC "exchange", stables "bulk",
+altcoins from the source map, and emits `fallback_priced_symbols`. The
+aggregate route's paper-only path shares `paper_portfolio`, matching
+Python (its `_get_paper_portfolio` uses the same builder; the owned-merge
+path drops the labels on both sides, unchanged). Coverage: new Rust unit
+tests with Python-verified vectors (red first: 6 compile errors against
+the old signatures) plus a parity case in
+`parity/test_account_portfolio_ro.py` seeding Python's in-process
+api_cache with a bulk-missing symbol — the Rust subprocess has no
+seedable price cache, so the parity case pins Python's exact labeled
+body and Rust's offline 500 shape (see the test's comment); live
+equivalence rides the fedora smoke on the next activation. NOT merged,
+tagged, or deployed — the coordinator integrates it into the v5.0.22 /
+rust-0.9.94 close-out train.
+
 ## Update 2026-12-20 (URGENT: trader DetachedInstanceError on rebalancer-group cache — fixed, patch release follows)
 
 Production v5.0.21's trader threw `DetachedInstanceError` on

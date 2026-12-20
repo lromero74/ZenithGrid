@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Paper account portfolios served by the Rust backend now label where each holding's price came from and list the holdings that were priced through the exchange-feed fallback, matching the Python backend. A holding the standard price list cannot price is now valued from the exchange feed instead of being silently shown at $0.
 - The trader no longer fails its bot cycle with a detached-instance error when it reads rebalancer group settings. The per-cycle group cache now keeps a plain snapshot of the group's settings instead of the database record itself, so the settings stay readable after the short-lived database session that loaded them has closed. This affected every bot in a rebalancer group, including groups with deal exchange switched off.
 
 ## [v5.0.21] - 2026-12-20
