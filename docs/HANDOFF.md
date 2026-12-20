@@ -47,6 +47,106 @@ The Rust mirror owed by item 14 is built on branch
   14 is landed-pending-merge; QUEUE.md itself is updated by the
   coordinator at merge. No CHANGELOG entry (maintainer cuts it at
   release).
+## Update 2026-12-19 (protective-exit regression fix: M2 guard narrowed, Python)
+
+An external read-only review of PR #111 (finding M2) caught an
+overshoot in the fail-fast guard, confirmed by re-reading the code:
+`_resolve_sell_decision` skipped `strategy.should_sell()` entirely
+when ANY timeframe's indicators were invalid — but `should_sell()`
+is also where the price-based protective exits live
+(`_check_pattern_exit` TSL/TTP and `_check_percentage_exit`'s
+trailing/fixed stops, `indicator_based.py`). Those checks read only
+price + position fields, so a persistent indicator fault (bad
+config, a timeframe that chronically throws) silently disabled
+stop-losses for as long as the fault lasted. No independent live
+path covers standard indicator-bot spot positions.
+
+Fix (this PR): on an invalid-indicator cycle the resolver now runs
+the strategy's protective-only evaluation when its class provides
+one — `IndicatorBasedStrategy.should_sell_protective` runs the
+speculative max-hold (time-based), the pattern exit and the
+percentage exit (with `take_profit_signal` forced off, so
+condition-based minimum-mode TP stays skipped) and honors a
+breached stop. Strategies without that method keep the plain M2
+skip; force (webhook/external) sells remain exempt as before.
+M2's intent is preserved: no fabricated indicator values, and
+indicator-driven exits still fail fast on invalid data.
+`should_sell`'s direction-aware profit + trailing-extreme tracking
+was extracted to `_profit_and_track`, shared by both evaluations.
+
+Tests (red first): four regressions in
+`backend/tests/trading_engine/test_signal_processor.py`
+(`TestResolveSellDecisionProtectiveExitsOnInvalidIndicators`) —
+invalid timeframe + crossed fixed stop, crossed trailing stop,
+crossed pattern TSL, and a reached speculative max-hold all sell
+again — plus controls: an indicator-only exit (minimum-mode TP
+conditions) stays skipped on invalid indicators and fires on valid
+ones, and the valid-cycle fixed-stop path is unchanged. No deploy:
+the fix merges to main and rides the ship chain's train.
+
+**Rust parity note (ship chain owns, do NOT fix here):**
+`backend-rs/src/engine/signal/sell_decision.rs` has no
+`indicators_valid` guard at all — the M2 change is Python-only, so
+Rust still runs the full sell evaluation on a faulted cycle (the
+opposite divergence). Port the guard AND this protective-only
+evaluation together when the Rust side is next touched, so the two
+stacks land on the same semantics.
+
+## Update 2026-12-19 (records audit: deal-exchange build commissioned + step 0 merged; PR #90 merged; protective-exit fix in flight; migration-120 SUM blocker)
+
+A records audit (Dec 19, 2026, ~16:00 PST) checked this file and
+`docs/planning/QUEUE.md` against the GitHub PR record (#90–#119).
+The corrections below supersede the named older sections, which
+are kept as history; the queue carries the same corrections
+in place.
+
+- **Deal-exchange rebalancing: the build IS commissioned.** Louis
+  gave his blanket go on Dec 19, 2026. Step 0 (stop the adaptive
+  pass's writes into `Bot.budget_percentage`) merged as PR #104;
+  steps 1–2 (the exchange, then the Q3 force-compliance mechanics)
+  are building under a coordinator; no deploy yet. This supersedes
+  "no build authorized" / "build awaits his start signal" in the
+  two deal-exchange sections below and in queue item 12 (now
+  corrected). The Q3 equal-share reset was attempted standalone
+  and stopped with no writes (the live adaptive pass would have
+  overwritten it); Louis directed it to land as part of the build
+  after step 0.
+- **PR #90 ($0-pricing fallback) is MERGED** (Dec 19, 2026), not
+  open — the "Open PRs" list in the planning-corpus section below
+  is stale on this point. Its deploy rides the frozen Python
+  train (queue item 3).
+- **The code-quality fix order was APPROVED** (Louis's Dec 19
+  blanket go) — supersedes "awaits Louis's approval" in the
+  planning-corpus section below. Wave 1 merged as PRs #100–#103;
+  wave 2 merged PRs #105, #106, #108–#113, #115–#117; PR #119
+  (Python L2 news split) is open. The full local backend/frontend
+  suites are still owed when the shared build box is idle (queue
+  item 6).
+- **Bench correction:** the rust-0.9.91 bench is DONE
+  (`docs/rust_perf/rust-0.9.91.json`, PR #96) — the
+  planning-corpus section below says both benches are owed. Only
+  the NEXT Rust release's bench is owed (queue item 5).
+- **Protective-exit fix IN FLIGHT:** PR #111's fail-fast guard
+  also skips the price-based protective exits (fixed/trailing
+  stops) inside `should_sell()` when any timeframe's indicators
+  are invalid — a crossed stop can go unhonored while a fault
+  persists (external review finding, verified Dec 19). A fix is
+  building as its own PR (none opened yet as of this audit): the
+  price-based stops are evaluated even when indicators are
+  invalid; indicator-driven exits still skip the cycle. It merges
+  to main under the full gates and rides the ship train.
+- **Ship chain state:** PR #107 (Rust reports.rs F1–F7 port +
+  route-ledger regen) is OPEN and in flight. Two further blockers
+  ride with it: the PR #101 Rust mirrors (`partial`/`errors` in
+  the accounts route, `budget_data_available` bot-stats fields)
+  are owed, and a migration-120 blocker — the Rust reports/system
+  routes SUM all same-day balance vintages where Python reads the
+  latest capture; that fix must land BEFORE migration 120 runs
+  (queue items 1–2). Python deploy, Rust activation, and the
+  next-release bench are still ahead.
+- **Production is unchanged by any of the above:** frontend
+  v5.0.20 live; Python web/trader v5.0.19; Rust rust-0.9.91 live,
+  rust-0.9.92 built/staged but NOT activated (queue item 2).
 
 ## Update 2026-12-19 (update hold: external-review verification — points 1 and 3 confirmed landed in PR #114; Rust mirror tracked as queue item 14)
 

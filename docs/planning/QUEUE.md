@@ -1,4 +1,4 @@
-# ZenithGrid Work Queue — canonical, as of Dec 19, 2026 (~11:00 PST)
+# ZenithGrid Work Queue — canonical, as of Dec 19, 2026 (~16:00 PST; records audit)
 
 **This file is the canonical queue.** It lives in the repo so any agent
 with only GitHub access can pick the work up cold (the disaster-recovery
@@ -51,6 +51,16 @@ Design: `trade-hold/FINAL-SYNTHESIS.md` + `FINAL-SYNTHESIS-ADDENDUM.md`
   writer stopped, after a verified backup, is the only sanctioned
   path. Never merge #92 casually and never improvise the sequence
   unsupervised.
+  *Second hold on Phase 0 (added Dec 19, 2026, records audit):*
+  migration 120 makes multiple same-day balance captures normal
+  (append-only vintages, one `snapshot_date` per day). Python reads
+  a day's balance as the LATEST capture (max `id` per account/day);
+  the Rust reports/system routes still SUM every vintage for the
+  day, which double-counts as soon as a second capture exists and
+  would distort balances, goal history, and annualized returns.
+  The Rust SUM → latest-capture fix is owed by the ship chain and
+  must land BEFORE migration 120 runs. Static finding (external
+  review, Dec 19); no production data involved.
 - **Rust parity for reports.rs is a hard predecessor**: Phase 1's
   Python coverage semantics must be ported to the Rust route before
   the train ships (the Dec 19 code-quality review's top finding —
@@ -127,7 +137,16 @@ tag) before any activation of a v5.0.20-line Rust binary.
    `backend-rs/src/routes/reports.rs` (mirror
    `backend/app/services/expense_service.py` as merged in PR #91;
    parity scenarios are the spec) AND regenerate
-   `parity/route_ledger.json` — in one change.
+   `parity/route_ledger.json` — in one change. **Status (Dec 19,
+   2026, records audit): this port is PR #107, OPEN and in flight
+   under the ship chain.** Two more ship-chain Rust items block
+   gate 4 / the train and are tracked with it: (a) the
+   migration-120 SUM → latest-capture fix (item 1 — must land
+   before migration 120 runs); (b) the PR #101 Rust mirrors —
+   `partial`/`errors` markers in `backend-rs/src/routes/accounts.rs`
+   and the `budget_data_available` bot-stats fields — whose absence
+   surfaced as 9 parity failures on PR #107's CI run (pre-existing
+   drift from PR #101, not caused by #107).
 2. Cut the NEXT rust tag from the fixed main (never activate the
    0.9.92 binaries) and rebuild via `deployment/rust/ship-rust.sh`
    gates 1–3, 5–6.
@@ -145,9 +164,11 @@ the frontend defaults a missing `kind` to `"dead"` (today's
 behavior). No `fedora-deploy` commit status exists for v5.0.20 (no
 zgctl deploy ran — same as v5.0.19).
 
-## 3. PR #90 — $0-pricing fallback (decision 29): blocked on the train
+## 3. PR #90 — $0-pricing fallback (decision 29): MERGED, deploy rides the train
 
-Fully gated, CI green, OPEN (head `8ce3c73b1`). Holdings missing from
+Fully gated, CI green, **MERGED Dec 19, 2026** (head was
+`8ce3c73b1`; corrected by the Dec 19 records audit — this item
+previously said OPEN). Holdings missing from
 the Coinbase bulk price list get an exchange-feed fallback price,
 labeled wherever shown. *Why held:* its Python half cannot deploy
 without pulling the frozen Python train (item 1), and the frontend
@@ -238,7 +259,16 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   Python M2 (indicator failure fail-fast) **DONE** (a calculation
   exception marks the timeframe's indicators invalid and the sell
   path skips the cycle; no more fabricated neutral values; force
-  sells exempt);
+  sells exempt) — **with a follow-up fix IN FLIGHT (Dec 19, 2026,
+  records audit):** external review found the skip also bypasses
+  the price-based protective exits inside `should_sell()` (fixed
+  and trailing stops need only price + position fields), so a
+  persistent indicator fault can leave a crossed stop unhonored.
+  The fix evaluates the price-based stops even when a timeframe's
+  indicators are invalid, while indicator-driven exits still skip
+  the cycle; it is building as its own PR (no PR opened yet as of
+  this audit) and merges to main under the full gates, riding the
+  ship train. No deploy yet;
   Python L1 (MT5 stale-equity marker) **DONE** (the float contract
   stays, but failures log at ERROR and the new equity_staleness()
   accessor exposes {is_stale, last_fresh_at, age_seconds});
@@ -256,7 +286,22 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   across 10 files; compact-axis, sub-cent-tier, 0-decimal-target,
   and sign-prefix sites deliberately kept and documented on the
   PR); Python L2
-  (news_sources.py split).
+  (news_sources.py split) **IN FLIGHT** (PR #119, open as of the
+  Dec 19, 2026 records audit).
+- **M2 follow-up (protective-exit regression) DONE in Python:**
+  the M2 skip also blocked the price-based protective exits inside
+  `should_sell` (pattern TSL, percentage trailing/fixed stops), so
+  a persistent indicator fault disabled stop-losses indefinitely.
+  `_resolve_sell_decision` now runs the strategy's protective-only
+  evaluation (`IndicatorBasedStrategy.should_sell_protective`:
+  speculative max-hold, pattern exit, percentage exit) on
+  invalid-indicator cycles and honors a breached stop;
+  indicator-driven exits stay skipped and force sells stay exempt.
+  **Rust divergence (ship-chain owns):**
+  `backend-rs/src/engine/signal/sell_decision.rs` has no
+  `indicators_valid` guard at all — Rust still evaluates fully on a
+  faulted cycle; port the guard and the protective-only evaluation
+  together for parity.
 - **Deferred, deliberately:** Python M1's second site
   (`services/rebalance/rebalancer_gates.py`) - the rebalance
   package is owned by the deal-exchange build (item 12), whose
@@ -333,7 +378,7 @@ evidence.
 - **S3 off-site backups: ON HOLD** (maintainer, cost). Do not
   re-propose as urgent.
 
-## 12. Deal-exchange rebalancing — design FINAL, awaiting Louis's build start signal
+## 12. Deal-exchange rebalancing — design FINAL; build COMMISSIONED, step 0 merged, steps 1–2 building
 
 Commissioned by Louis Dec 19, 2026 (voice call): replace
 percent-first bot-group rebalancing with a deal-slot exchange
@@ -350,14 +395,23 @@ compliance reset instead of audit-and-preserve, settled in final
 form Dec 19: equal shares for Louis's own bots, individual control
 preserved going forward, and any percentage change follows the
 planes-in-flight principle — open deals are planes in flight, new
-deals go by the new hard numbers). Separately, the Q3 equal-share
-reset of Louis's own bots is an immediate action Louis directed on
-the call; it is directed-and-in-flight outside this build. **No
-build is commissioned** — it starts on Louis's explicit
-start signal. When it starts, its step 0 is stopping the adaptive
-pass's writes into `Bot.budget_percentage` (the config-mutation
-defect the archaeology proved) — that fix stands on its own even if
-the exchange design changes.
+deals go by the new hard numbers). **Build status (corrected
+Dec 19, 2026, records audit — this item previously said no build
+was commissioned):** Louis gave the build his blanket go on
+Dec 19, 2026 ("you have my go on everything"). **Step 0 — stopping
+the adaptive pass's writes into `Bot.budget_percentage` (the
+config-mutation defect the archaeology proved) — is MERGED as
+PR #104.** Steps 1–2 (the deal-slot exchange itself, then the Q3
+force-compliance mechanics) are building under a coordinator; no
+deploy yet — the build rides a later release train. The Q3
+equal-share reset of Louis's own bots was attempted as a
+standalone action and STOPPED with no writes: the live adaptive
+pass would have overwritten any set value within minutes, and
+Louis directed the equal set to land as part of the build once
+step 0 stopped the writes (his Paper Trading group was left as is
+until then; its configured targets were already the equal share —
+the inequality lived entirely in the engine-rewritten
+`budget_percentage`).
 
 ## 13. Update hold (release promotion) — mechanism BUILT (Python/installer/zgctl), rides the next train; Rust mirror owed (item 14)
 
