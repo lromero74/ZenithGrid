@@ -96,6 +96,20 @@ touched files' existing suites 1,352 passed / 13 skipped /
 315 passed). flake8 clean; function cap respected; registry
 current; no new deferred-import cycles.
 
+Fixup (Dec 20): the signal_buy golden fixture was regenerated
+after the funnel change; the generator's duck-typed context now
+mirrors `TradeContext.sizing_max_deals`, and its dynamic-ceiling
+stub now persists the cap like the real `apply_dynamic_ceiling`
+(the counting path applies the stored cap read-side, so the
+recompute runs once), so the fixture diff is only the four
+ceiling-off int normalizations. The remaining CI parity failures
+on this PR are the pre-existing main-borne divergences
+classified on PR #123 (PR #101 fail-open fields, Python-only
+range_stats, the F1-F7 reports divergence, the stale route
+ledger, latest_version) plus the strategy-decisions fixture
+independently recorded stale on main; none are in this slice's
+diff (the first CI run's golden fast-fail had masked them).
+
 Next slices (queue item 12): 1d Rust mirror + parity (the GET
 rebalancer response gains the exchange fields in both stacks
 together, plus a consciously classified ledger GET endpoint);
