@@ -7,7 +7,8 @@ Cache behavior:
 - Merges new items with existing cache (new items at top)
 - Prunes items older than 7 days
 
-News and video sources are dynamically configured in news_sources.py
+News and video sources are dynamically configured in
+app/news_data (news_categories.py, news_sources.py, video_sources.py)
 and managed via the admin UI (Settings > News Sources).
 
 Sub-routers:
