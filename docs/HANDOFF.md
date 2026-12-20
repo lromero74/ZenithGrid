@@ -1,5 +1,28 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (ship chain: Rust mirror of the step-1c soft-ceiling disabled-path coercion — main's golden_signal_buy fixed)
+
+PR #128 (deal-exchange step 1c) changed the Python disabled branch
+of `calculate_soft_ceiling` (`signal_processor/_shared.py`) from
+returning the raw `max_concurrent_deals` config value to
+`int(config.get("max_concurrent_deals", 1) or 1)`, and regenerated
+`parity/golden/signal_buy.json` from the new Python. The Rust port
+(`backend-rs/src/engine/signal/soft_ceiling.rs`) still mirrored the
+old raw return, so `cargo test --test golden_signal_buy` failed on
+main itself (4 mismatches: disabled_str / disabled_null /
+disabled_float / disabled_bool) — proven byte-identical on pristine
+origin/main before this change; it surfaced in the ship chain when
+PR #122's CI selected the Rust golden tests.
+
+This PR updates the Rust disabled branch to the new Python
+semantics: a falsy raw value (missing, null, 0, "") takes the `1`
+fallback first, the rest is `py_int`-coerced (string "5" → 5,
+2.5 → 2, true → 1). Step 1c's counting resolver stays at the
+Python boundary (the golden harness models the no-DB path, which
+returns this configured value unchanged). Gates on the fix SHA:
+golden_signal_buy 17/17 locally (was 16/17 on main), cargo fmt
+clean, clippy `-D warnings` clean.
+
 ## Update 2026-12-19 (deal-exchange Step 1c in this PR: effective-max counting resolver at every cap site + overweight-gate remedy)
 
 Fourth slice of the deal-exchange rebalancing build (design of
