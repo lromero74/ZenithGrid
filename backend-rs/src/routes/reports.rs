@@ -2931,6 +2931,32 @@ async fn get_accessible_report(
 // Trading metrics (report_data_service.get_user_trading_metrics)
 // ---------------------------------------------------------------------------
 
+/// Append-only snapshot vintages (trade-hold Phase 0): a day can hold
+/// several captures per account; only the latest capture (max id) per
+/// (account_id, snapshot_date) counts. Mirrors the Python max(id) reads
+/// (`get_user_trading_metrics_vintage`, goal snapshot backfill) — without
+/// it these SUMs double-count a re-captured day.
+///
+/// The fragments are scoped to the same user/account/date window the
+/// outer query already restricts to. An unscoped
+/// `SELECT MAX(id) ... GROUP BY account_id, snapshot_date` forces a
+/// seq scan + hash aggregate over the WHOLE table on every narrow
+/// read (measured 2026-12-20 on synthetic data with the prod indexes:
+/// 43,800 rows -> 634 buffers / ~25 ms; 584,400 rows -> 696 ms, cost
+/// growing with total table size; scoped: 13-23 buffers / ~0.2-1.6 ms,
+/// flat). Scoping cannot change results: an account belongs to one
+/// user, and the outer query only ever joins ids inside its window.
+/// Binds for LATEST_CAPTURE_IDS_ON_DATE: $1 user, $2 account?, $3 date.
+/// Binds for LATEST_CAPTURE_IDS_IN_RANGE: $1 user, $2 from, $3 to,
+/// $4 account?.
+const LATEST_CAPTURE_IDS_ON_DATE: &str = "SELECT MAX(id) FROM reporting.account_value_snapshots \
+    WHERE user_id = $1 AND ($2::int IS NULL OR account_id = $2) AND snapshot_date = $3 \
+    GROUP BY account_id, snapshot_date";
+const LATEST_CAPTURE_IDS_IN_RANGE: &str = "SELECT MAX(id) FROM reporting.account_value_snapshots \
+    WHERE user_id = $1 AND snapshot_date >= $2 AND snapshot_date <= $3 \
+    AND ($4::int IS NULL OR account_id = $4) \
+    GROUP BY account_id, snapshot_date";
+
 /// Returns `(annual_return_pct, account_balance)` scoped to `user_id` and,
 /// when given, a single `account_id` (HARD RULE: never just user-level).
 async fn user_trading_metrics(
@@ -2972,7 +2998,7 @@ async fn user_trading_metrics(
     let balance: Option<f64> = sqlx::query_scalar(&format!(
         "SELECT COALESCE(SUM({value_col}), 0) FROM reporting.account_value_snapshots \
          WHERE user_id = $1 AND ($2::int IS NULL OR account_id = $2) \
-         AND snapshot_date = $3"
+         AND snapshot_date = $3 AND id IN ({LATEST_CAPTURE_IDS_ON_DATE})"
     ))
     .bind(user_id)
     .bind(account_id)
@@ -5904,14 +5930,15 @@ async fn backfill_goal_snapshots(
         total_value_usd: f64,
         total_value_btc: f64,
     }
-    let snaps: Vec<Snap> = sqlx::query_as(
+    let snaps: Vec<Snap> = sqlx::query_as(&format!(
         "SELECT s.snapshot_date, s.total_value_usd, s.total_value_btc \
          FROM reporting.account_value_snapshots s \
          JOIN trading.accounts a ON a.id = s.account_id \
          WHERE s.user_id = $1 AND s.snapshot_date >= $2 AND s.snapshot_date <= $3 \
          AND ($4::int IS NULL OR s.account_id = $4) AND a.is_active IS TRUE \
-         ORDER BY s.snapshot_date",
-    )
+         AND s.id IN ({LATEST_CAPTURE_IDS_IN_RANGE}) \
+         ORDER BY s.snapshot_date"
+    ))
     .bind(goal.user_id)
     .bind(start)
     .bind(today)

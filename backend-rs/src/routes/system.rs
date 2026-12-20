@@ -617,6 +617,29 @@ fn snapshot_json(r: &SnapshotRow) -> Value {
     })
 }
 
+/// Append-only snapshot vintages (trade-hold Phase 0): a day can hold
+/// several captures per account; only the latest capture (max id) per
+/// (account_id, snapshot_date) counts. Mirrors the Python max(id) reads
+/// in `account_snapshot_service` — without it these reads double-count
+/// a re-captured day.
+///
+/// The fragments are scoped to the same user/account/date window the
+/// outer query already restricts to: an unscoped GROUP BY over the
+/// whole table seq-scans every account's history on each narrow read
+/// (measured 2026-12-20: 584,400 rows -> 696 ms unscoped vs ~1.6 ms
+/// scoped, buffers 15,880 vs 13; see reports.rs for the full note).
+/// Binds: _FOR_ACCOUNT $1 user, $2 account, $3 cutoff; _SINCE $1 user,
+/// $2 cutoff; _FOR_USER $1 user.
+const LATEST_CAPTURE_IDS_FOR_ACCOUNT: &str = "SELECT MAX(id) FROM reporting.account_value_snapshots \
+    WHERE user_id = $1 AND account_id = $2 AND snapshot_date >= $3 \
+    GROUP BY account_id, snapshot_date";
+const LATEST_CAPTURE_IDS_SINCE: &str = "SELECT MAX(id) FROM reporting.account_value_snapshots \
+    WHERE user_id = $1 AND snapshot_date >= $2 \
+    GROUP BY account_id, snapshot_date";
+const LATEST_CAPTURE_IDS_FOR_USER: &str = "SELECT MAX(id) FROM reporting.account_value_snapshots \
+    WHERE user_id = $1 \
+    GROUP BY account_id, snapshot_date";
+
 /// GET /api/account-value/history
 async fn get_account_value_history(
     State(state): State<AppState>,
@@ -632,26 +655,28 @@ async fn get_account_value_history(
     let snapshot_user = resolve_snapshot_user_id(&state.db, user.user.id, account_id).await?;
     let cutoff = utcnow() - chrono::Duration::days(days);
     let rows: Vec<SnapshotRow> = if let Some(aid) = account_id {
-        sqlx::query_as(
+        sqlx::query_as(&format!(
             "SELECT snapshot_date, total_value_btc AS total_btc, total_value_usd AS total_usd, \
              usd_portion_usd AS usd_portion, btc_portion_btc AS btc_portion \
              FROM reporting.account_value_snapshots \
              WHERE user_id = $1 AND account_id = $2 AND snapshot_date >= $3 \
-             ORDER BY snapshot_date",
-        )
+             AND id IN ({LATEST_CAPTURE_IDS_FOR_ACCOUNT}) \
+             ORDER BY snapshot_date"
+        ))
         .bind(snapshot_user)
         .bind(id32(Some(aid)))
         .bind(cutoff)
         .fetch_all(&state.db)
         .await?
     } else {
-        let mut sql = String::from(
+        let mut sql = format!(
             "SELECT s.snapshot_date, sum(s.total_value_btc) AS total_btc, \
              sum(s.total_value_usd) AS total_usd, sum(s.usd_portion_usd) AS usd_portion, \
              sum(s.btc_portion_btc) AS btc_portion \
              FROM reporting.account_value_snapshots s \
              JOIN trading.accounts a ON s.account_id = a.id \
-             WHERE s.user_id = $1 AND s.snapshot_date >= $2",
+             WHERE s.user_id = $1 AND s.snapshot_date >= $2 \
+             AND s.id IN ({LATEST_CAPTURE_IDS_SINCE})"
         );
         if !include_paper {
             sql.push_str(" AND a.is_paper_trading IS FALSE");
@@ -676,13 +701,14 @@ async fn get_latest_snapshot(
     let include_paper = p.query_bool("include_paper_trading", false);
     p.finish()?;
 
-    let mut sql = String::from(
+    let mut sql = format!(
         "SELECT s.snapshot_date, sum(s.total_value_btc) AS total_btc, \
          sum(s.total_value_usd) AS total_usd, NULL::float8 AS usd_portion, \
          NULL::float8 AS btc_portion \
          FROM reporting.account_value_snapshots s \
          JOIN trading.accounts a ON s.account_id = a.id \
-         WHERE s.user_id = $1",
+         WHERE s.user_id = $1 \
+         AND s.id IN ({LATEST_CAPTURE_IDS_FOR_USER})"
     );
     if !include_paper {
         sql.push_str(" AND a.is_paper_trading IS FALSE");

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Balance snapshots are now append-only: capturing an account's value more than once on the same day keeps every capture, and every balance read (account-value history and latest totals, expense coverage, goal progress) counts only the day's latest capture for each account instead of adding the captures together. A re-captured day no longer inflates reported balances. (Migration 120; must not be run until this change has merged.)
+
 ### Fixed
 - Paper account portfolios served by the Rust backend now label where each holding's price came from and list the holdings that were priced through the exchange-feed fallback, matching the Python backend. A holding the standard price list cannot price is now valued from the exchange feed instead of being silently shown at $0.
 - Deleting a bot that has taken part in deal exchange — as the borrower or as a lender, even when every borrowed deal was later handed back — is now refused up front with a clear explanation, instead of cancelling the bot's resting orders first and only then failing. Bots with no exchange history delete exactly as before.
@@ -46,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Open positions no longer claim "No longer tradable" during a Coinbase maintenance window. A position whose market is merely offline or restricted (for example while Coinbase is under maintenance) now shows a calm "Trading paused" badge explaining that the market is temporarily paused and the position is unaffected, with no suggestion to cancel it; the amber "No longer tradable" warning and its cancel guidance are kept for products Coinbase has actually retired. The order actions on a paused market are disabled with the reason shown, the same as during a maintenance window.
+
+### Changed
+- Account value snapshots are now kept as an append-only history: when a day's value is captured more than once, every capture is preserved and reports read the latest one, instead of the day's earlier capture being silently overwritten.
 
 ## [v5.0.19] - 2026-12-19
 
