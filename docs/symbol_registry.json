@@ -3350,7 +3350,9 @@
         "_slice_new_entry_pairs"
       ]
     },
-    "functions": []
+    "functions": [
+      "_exchange_gate_adjustment"
+    ]
   },
   "backend/app/monitor/scheduler.py": {
     "classes": {},
@@ -5603,6 +5605,14 @@
       "run_deal_exchange_pass"
     ]
   },
+  "backend/app/services/rebalance/deal_exchange_resolver.py": {
+    "classes": {},
+    "functions": [
+      "_is_participant",
+      "effective_counting_max",
+      "load_bot_derived_state"
+    ]
+  },
   "backend/app/services/rebalance/dynamic_max.py": {
     "classes": {},
     "functions": [
@@ -5691,7 +5701,9 @@
   "backend/app/services/rebalance/rebalancer_gates.py": {
     "classes": {},
     "functions": [
+      "borrowed_slot_exempt_actual_pct",
       "bot_overweight_actual_pct",
+      "bot_overweight_allowance_pct",
       "clear_gated",
       "clear_overweight",
       "clear_rebalancer_gates_for_account",

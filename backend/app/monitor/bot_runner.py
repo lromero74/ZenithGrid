@@ -529,7 +529,14 @@ async def _process_pairs_sequentially(
 ) -> Dict[str, Any]:
     """Sequential (non-batch) pair processing with bounded concurrency."""
     open_count = len(open_positions)
-    max_concurrent_deals = bot.strategy_config.get("max_concurrent_deals", 1)
+    # Step 1c (B1): the capacity count uses the deal-exchange counting
+    # max (configured + net borrowed slots); non-participants resolve to
+    # the configured value unchanged. A short-lived session serves the
+    # resolver read only — pair tasks keep their own sessions below.
+    from app.services.rebalance.deal_exchange_resolver import effective_counting_max
+    configured_max = bot.strategy_config.get("max_concurrent_deals", 1)
+    async with async_session_maker() as resolver_db:
+        max_concurrent_deals = await effective_counting_max(resolver_db, bot, configured_max)
 
     if open_count >= max_concurrent_deals:
         # At max capacity - only analyze pairs with open positions (for DCA/exit signals)

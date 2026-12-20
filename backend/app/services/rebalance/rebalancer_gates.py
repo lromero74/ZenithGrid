@@ -160,6 +160,71 @@ async def get_bot_rebalancer_group(
     return group
 
 
+def bot_overweight_allowance_pct(bot, net_borrowed_slots: int = 0) -> float:
+    """The bot-overweight gate's allowance, on ONE basis for both gate sites.
+
+    Base is the configured %: the live ``budget_percentage`` (post Step 0
+    this field is user-configured only — nothing writes it), falling back
+    to the rebalancer target for legacy bots whose live budget was never
+    written. The scanner path already used this basis; the bull-flag path
+    compared against the target alone — both now share this helper.
+
+    Deal exchange (B2): the allowance moves by the derived % of the bot's
+    net borrowed slots — net slots x the bot's configured per-deal slice
+    (configured % / configured max). A borrower may deploy up to the
+    raised allowance; when slots are given back the net returns to 0 and
+    the allowance falls back to the configured % exactly. This raises the
+    LIMIT only — the measurement (bot_overweight_actual_pct) is untouched.
+    """
+    base = (
+        float(bot.budget_percentage)
+        if (getattr(bot, "budget_percentage", 0) or 0) > 0
+        else float(getattr(bot, "bot_rebalancer_target_pct", 0) or 0)
+    )
+    if not net_borrowed_slots or base <= 0:
+        return base
+    from app.trading_engine.soft_ceiling_config import get_configured_max_concurrent_deals
+
+    configured_max = get_configured_max_concurrent_deals(
+        getattr(bot, "strategy_config", None) or {}
+    )
+    if configured_max < 1:
+        return base
+    return base + net_borrowed_slots * (base / configured_max)
+
+
+async def borrowed_slot_exempt_actual_pct(
+    exchange, bot, open_positions, configured_max: int, net_borrowed_slots: int,
+) -> Optional[float]:
+    """Actual deployed % EXCLUDING positions opened under borrowed slots.
+
+    B2 exemption: a position opened under a currently-borrowed slot must
+    never make its bot read overweight. Admission only lets the open
+    count exceed the configured max while slots are borrowed, so the
+    excess positions — the newest ones beyond the configured max — are
+    the borrowed-slot positions; the gate measures the bot on the
+    oldest ``configured_max`` positions only. Returns None when no
+    exemption applies (no borrowed slots, or count within configured
+    max) so callers keep their unadjusted measurement.
+    """
+    if net_borrowed_slots <= 0 or configured_max < 1:
+        return None
+    if len(open_positions) <= configured_max:
+        return None
+    from app.trading_engine.position_quote import compute_budget_utilization
+
+    from datetime import datetime
+
+    def _opened_key(p):
+        stamp = getattr(p, "opened_at", None) or getattr(p, "created_at", None)
+        return (stamp or datetime.min, getattr(p, "id", 0) or 0)
+
+    ordered = sorted(open_positions, key=_opened_key)
+    kept = ordered[:configured_max]
+    utilization = await compute_budget_utilization(exchange, bot, kept)
+    return bot_overweight_actual_pct(bot, utilization)
+
+
 def bot_overweight_actual_pct(bot, utilization: Optional[float]) -> Optional[float]:
     """Convert sleeve utilization (%) into the account-share percentage the
     bot-rebalancer target is expressed in. None in → None out (unknown =
