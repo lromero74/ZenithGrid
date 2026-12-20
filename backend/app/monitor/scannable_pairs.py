@@ -36,6 +36,44 @@ from app.services.rebalance.rebalancer_gates import (
 logger = logging.getLogger(__name__)
 
 
+async def _exchange_gate_adjustment(monitor, db, bot, actual_pct):
+    """Deal-exchange (Step 1c, B2) adjustment for the bot-overweight gate.
+
+    Returns (allowed_pct, actual_pct): the allowance is the shared
+    helper's — configured % plus the derived % of net borrowed slots
+    (net slots x configured slice) — so a borrower may deploy up to the
+    raised allowance, and after give-back the net returns to 0 and the
+    allowance falls back exactly. Positions opened under
+    currently-borrowed slots are exempt: when the bot holds borrowed
+    slots and its open count exceeds the configured max, the returned
+    measurement excludes those excess positions.
+    """
+    from app.services.rebalance.deal_exchange_resolver import load_bot_derived_state
+    from app.services.rebalance.rebalancer_gates import (
+        borrowed_slot_exempt_actual_pct,
+        bot_overweight_allowance_pct,
+    )
+
+    dx_state = await load_bot_derived_state(db, bot)
+    net_slots = dx_state.net_borrowed_slots if dx_state else 0
+    allowed_pct = bot_overweight_allowance_pct(bot, net_slots)
+    if net_slots > 0 and actual_pct is not None:
+        from app.trading_engine.position_manager import get_active_positions
+        from app.trading_engine.soft_ceiling_config import (
+            get_configured_max_concurrent_deals,
+        )
+
+        open_positions = await get_active_positions(db, bot)
+        exempt_pct = await borrowed_slot_exempt_actual_pct(
+            monitor.exchange, bot, open_positions,
+            get_configured_max_concurrent_deals(bot.strategy_config or {}),
+            net_slots,
+        )
+        if exempt_pct is not None:
+            actual_pct = exempt_pct
+    return allowed_pct, actual_pct
+
+
 class ScannablePairsMixin:
     """Pair-narrowing/gating methods shared into MultiBotMonitor."""
 
@@ -421,17 +459,10 @@ class ScannablePairsMixin:
             # for new-base gate only when util is known and overweight.
             _budget_util = getattr(bot, "_monitor_budget_utilization", None)
             _actual_pct = bot_overweight_actual_pct(bot, _budget_util)
-            # Compare against the LIVE budget (adaptive effective allocation),
-            # not the slider target: a temporary adaptive bump raises what the
-            # bot may deploy, so gating it against the un-bumped target would
-            # block exactly the stretch the bump was granted for. Without
-            # adaptive the live budget equals the target (save write-through),
-            # so this comparison is unchanged there. Fall back to the target
-            # for legacy bots whose live budget was never written.
-            _allowed_pct = (
-                bot.budget_percentage
-                if (bot.budget_percentage or 0) > 0
-                else bot.bot_rebalancer_target_pct
+            # Step 1c (B2): allowance + borrowed-slot exemption from the
+            # shared deal-exchange gate adjustment (see helper below).
+            _allowed_pct, _actual_pct = await _exchange_gate_adjustment(
+                self, db, bot, _actual_pct,
             )
             if _actual_pct is None:
                 logger.warning(
