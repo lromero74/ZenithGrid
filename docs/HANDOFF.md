@@ -47,6 +47,50 @@ The Rust mirror owed by item 14 is built on branch
   14 is landed-pending-merge; QUEUE.md itself is updated by the
   coordinator at merge. No CHANGELOG entry (maintainer cuts it at
   release).
+## Update 2026-12-19 (wave-1 Rust parity mirrors: bot-stats budget markers + aggregate partial/errors)
+
+The Dec 19 code-quality wave-1 Python changes (commit `3769cf224`,
+PR #101: fail-open reporting surfaces mark unknown instead of
+healthy) changed responses on two Rust-served routes without Rust
+mirrors; the reports-port PR's full-parity CI caught them as the
+only 9 failures in an otherwise green run (9 failed / 3159 passed).
+Both mirrors are now landed in `backend-rs`:
+
+- **Bot stats** (`GET /api/bots/{id}/stats`,
+  `backend-rs/src/routes/bots.rs`): the response now always carries
+  `budget_data_available`. When no budget can be computed (no
+  exchange client for the bot's account — live/no-account bots, or a
+  failed paper aggregate), the budget fields are UNKNOWN, mirroring
+  Python's endpoint fallback: `budget_utilization_percentage: null`,
+  `insufficient_funds: null`, `budget_data_available: false`. Only a
+  resolved paper aggregate reaches the shared
+  `calculate_budget_utilization`, whose own unavailable result keeps
+  the concrete `0.0`/`false` values with
+  `budget_data_available: false`, and whose success result reports
+  `budget_data_available: true`. (The one pre-existing
+  `budget_data_available` mention in bots.rs was in the list/detail
+  `bot_response` path, which is why the stats route never emitted it.)
+- **Aggregate value** (`GET /api/account/aggregate-value`,
+  `backend-rs/src/routes/accounts.rs`): the no-client payload
+  (`empty_aggregate_response`) now carries `partial: true` and
+  `errors: {"client": "no exchange client available"}`, and
+  `build_aggregate_response` mirrors Python's `_safe_call` markers:
+  every failed sub-call (quote discovery, per-quote market budgets,
+  BTC/USD aggregates, BTC/ETH prices) keeps its `0.0` fallback value
+  but is named in `errors` (`quote_discovery`,
+  `market_values.<QUOTE>`, `aggregate_btc_value`,
+  `aggregate_usd_value`, `btc_usd_price`, `eth_usd_price`) with
+  `partial: true`; a clean run returns `partial: false`,
+  `errors: {}`.
+
+Verified locally: the two affected parity files
+(`parity/test_bots_detail.py`, `parity/test_exchange_reads.py`) went
+from exactly those 9 failures (250 passed) to fully green; cargo
+fmt/clippy/test gates pass on the final SHA (see the commit/PR for
+the run record). No Python files changed. These mirrors were the
+last known blockers between the reports port and a green gate-4
+full-parity run; gate 4 itself is re-run separately by the
+coordinator on the integrated SHA.
 ## Update 2026-12-19 (ship chain: Rust mirror of the step-1c soft-ceiling disabled-path coercion — main's golden_signal_buy fixed)
 
 PR #128 (deal-exchange step 1c) changed the Python disabled branch
