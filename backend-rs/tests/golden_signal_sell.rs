@@ -27,8 +27,9 @@ use zenith::engine::signal::post_admission_checks::{
 };
 use zenith::engine::signal::sell_decision::{
     SellGateInputs, SellInputs, check_sell_gates, classify_protective_exit, decide_sell,
-    force_webhook, is_protective_exit, mid_price, resolve_execution_type, resolve_sell_decision,
-    verify_mark_profit_allows_sell,
+    decide_sell_with_market_context, force_webhook, invalid_timeframes, is_protective_exit,
+    mid_price, resolve_execution_type, resolve_sell_decision,
+    resolve_sell_decision_with_market_context, verify_mark_profit_allows_sell,
 };
 use zenith::engine::strategy::types::{DecisionConfig, Position};
 
@@ -910,4 +911,151 @@ fn chunked_exit_dust_and_stall_mutations_like_python() {
         check_sell_gates(&gate_stalled),
         Some(format!("Slippage guard: {stall_msg}"))
     );
+}
+
+/// M2 guard + protective exits (PR #121 Python semantics; the golden fixture's
+/// `decide_sell` section builds an empty-candle context, so it never exercises
+/// an invalid timeframe — these cases mirror
+/// `TestResolveSellDecisionProtectiveExitsOnInvalidIndicators` in
+/// `backend/tests/trading_engine/test_signal_processor.py` directly).
+#[test]
+fn invalid_indicators_protective_exits_like_python() {
+    let base_cfg = json!({
+        "take_profit_percentage": 3.0, "take_profit_mode": "fixed",
+        "stop_loss_enabled": false, "trailing_stop_loss": false,
+        "base_order_conditions": [], "safety_order_conditions": [],
+        "take_profit_conditions": [], "base_order_logic": "and",
+        "safety_order_logic": "and", "take_profit_logic": "and"
+    });
+    let gate_cfg: Map<String, Value> =
+        serde_json::from_value(json!({"take_profit_order_type": "market",
+                                      "take_profit_percentage": 3.0}))
+        .unwrap();
+    let base_pos = json!({
+        "id": 1, "product_id": "BTC-USD", "direction": "long",
+        "average_buy_price": 100.0, "total_quote_spent": 100.0,
+        "total_base_acquired": 1.0, "closing_via_limit": false
+    });
+    let invalid_ctx: Map<String, Value> =
+        serde_json::from_value(json!({"price": 85.0, "FIVE_MINUTE_indicators_valid": false}))
+            .unwrap();
+    assert_eq!(
+        invalid_timeframes(&invalid_ctx),
+        vec!["FIVE_MINUTE".to_string()]
+    );
+    assert!(invalid_timeframes(&map_of(&json!({"FIVE_MINUTE_indicators_valid": true}))).is_empty());
+    // `value is False` only: a null marker does not trip the guard.
+    assert!(invalid_timeframes(&map_of(&json!({"FIVE_MINUTE_indicators_valid": null}))).is_empty());
+
+    let run = |cfg_json: Value,
+               pos_json: Value,
+               price: f64,
+               signal: Map<String, Value>,
+               ctx: &Map<String, Value>| {
+        let cfg = cfg_of(&cfg_json);
+        let mut inputs = SellInputs {
+            cfg: &cfg,
+            config: &gate_cfg,
+            execution_override: None,
+            signal_data: signal,
+            position: position(&pos_json),
+            current_price: price,
+            now_epoch: 1_700_000_000.0,
+            ticker: None,
+            slippage_proceed: true,
+            slippage_reason: None,
+            closing_via_limit: false,
+            chunk_override: None,
+            chunk_hold_reason: None,
+        };
+        decide_sell_with_market_context(&mut inputs, ctx).unwrap()
+    };
+    let merged = |base: &Value, extra: Value| -> Value {
+        let mut m = base.as_object().unwrap().clone();
+        m.extend(extra.as_object().unwrap().clone());
+        Value::Object(m)
+    };
+
+    // Crossed fixed stop (-15% vs -10%) still sells on invalid indicators.
+    let cfg = merged(
+        &base_cfg,
+        json!({"stop_loss_enabled": true, "stop_loss_percentage": -10.0}),
+    );
+    let d = run(cfg, base_pos.clone(), 85.0, Map::new(), &invalid_ctx);
+    assert!(d.should_sell && d.is_protective);
+    assert_eq!(d.sell_reason, "Stop loss triggered at -15.00%");
+
+    // Crossed trailing stop (120 * 0.95 = 114; price 110) still sells.
+    let cfg = merged(
+        &base_cfg,
+        json!({"trailing_stop_loss": true, "trailing_stop_deviation": 5.0}),
+    );
+    let pos = merged(&base_pos, json!({"highest_price_since_entry": 120.0}));
+    let d = run(cfg, pos, 110.0, Map::new(), &invalid_ctx);
+    assert!(d.should_sell);
+    assert_eq!(
+        d.sell_reason,
+        "Trailing stop loss triggered at 110.00000000"
+    );
+
+    // Pattern TSL ($90) crossed at $88 still sells.
+    let pos = merged(&base_pos, json!({"entry_stop_loss": 90.0}));
+    let d = run(base_cfg.clone(), pos, 88.0, Map::new(), &invalid_ctx);
+    assert!(d.should_sell);
+    assert!(d.sell_reason.starts_with("Pattern TSL triggered"));
+
+    // Speculative max-hold (time-based) still sells.
+    let cfg = merged(&base_cfg, json!({"speculative_max_hold_hours": 1}));
+    let pos = merged(&base_pos, json!({"opened_at": 1_700_000_000.0 - 7200.0}));
+    let d = run(cfg, pos, 100.0, Map::new(), &invalid_ctx);
+    assert!(d.should_sell);
+    assert!(d.sell_reason.starts_with("Speculative max hold"));
+
+    // Indicator-only exit (minimum-mode TP conditions, signal set) stays
+    // skipped on invalid indicators and fires on valid ones.
+    let cfg = merged(
+        &base_cfg,
+        json!({"take_profit_mode": "minimum",
+               "take_profit_conditions": [{"indicator": "rsi_14", "operator": ">", "value": 70}]}),
+    );
+    let mut signal = Map::new();
+    signal.insert("take_profit_signal".to_string(), json!(true));
+    let d = run(
+        cfg.clone(),
+        base_pos.clone(),
+        110.0,
+        signal.clone(),
+        &invalid_ctx,
+    );
+    assert!(!d.should_sell);
+    let valid_ctx: Map<String, Value> =
+        serde_json::from_value(json!({"price": 110.0, "FIVE_MINUTE_indicators_valid": true}))
+            .unwrap();
+    let d = run(cfg, base_pos.clone(), 110.0, signal, &valid_ctx);
+    assert!(d.should_sell);
+    assert!(d.sell_reason.starts_with("Take profit conditions met"));
+
+    // No protective evaluation on the strategy: the plain M2 skip reason.
+    let mut sd = Map::new();
+    let (should, reason, force) = resolve_sell_decision_with_market_context(
+        &mut sd,
+        (true, "TP hit".to_string()),
+        None,
+        Some(&invalid_ctx),
+    );
+    assert!(!should && !force);
+    assert_eq!(
+        reason,
+        "Indicator calculation failed for FIVE_MINUTE — sell evaluation skipped this cycle"
+    );
+
+    // Force sells are exempt from the guard.
+    let mut sd = map_of(&json!({"_webhook_force_sell": true}));
+    let (should, _, force) = resolve_sell_decision_with_market_context(
+        &mut sd,
+        (false, "Holding".to_string()),
+        None,
+        Some(&invalid_ctx),
+    );
+    assert!(should && force);
 }

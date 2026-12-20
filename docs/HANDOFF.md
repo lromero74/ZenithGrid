@@ -47,6 +47,56 @@ do NOT revert:
   stream_* golden tests fail in the local sandbox on pristine main
   too — their generators exit non-zero in this environment; CI is
   the arbiter for those, they are untouched here.)
+## Update 2026-12-19 (Rust port: indicators_valid guard + protective-exit evaluation)
+
+The Rust signal engine now mirrors post-#121 Python semantics for the
+M2 indicators_valid fail-fast guard (branch `fix/rust-indicators-valid-port`,
+base `b9f594d3d`):
+
+- `backend-rs/src/engine/signal/market_context.rs`: a timeframe that
+  calculates cleanly is marked `{tf}_indicators_valid = true`; a
+  calculation fault marks it `false` and fabricates NO BB/price values
+  for that timeframe (keys assigned before the fault stay, mirroring
+  Python's sequential try block). Too-few-candles timeframes still get
+  neutral defaults and no validity marker.
+- `backend-rs/src/engine/strategy/exits.rs`: `should_sell`'s
+  direction-aware profit + trailing-extreme tracking extracted to
+  `profit_and_track` (shared), and `should_sell_protective` added —
+  speculative max-hold, pattern TSL/TTP and percentage trailing/fixed
+  stops only, with `take_profit_signal` forced off.
+- `backend-rs/src/engine/signal/sell_decision.rs`: `invalid_timeframes`
+  (keys ending `_indicators_valid` with value exactly `false`, sorted),
+  `resolve_sell_decision_with_market_context` (force sells exempt; on an
+  invalid cycle the full evaluation is skipped — a protective result is
+  honored, otherwise Python's exact skip reason; a strategy with no
+  protective evaluation gets the plain M2 skip), and
+  `decide_sell_with_market_context`, which on an invalid cycle does not
+  run the full `should_sell` at all, only `should_sell_protective`.
+  The existing `resolve_sell_decision` / `decide_sell` are the
+  empty-context cases, unchanged for their current callers.
+- `backend-rs/tests/golden_signal_sell.rs`: new
+  `invalid_indicators_protective_exits_like_python` test mirroring the
+  Python PR #121 regression cases (crossed fixed stop, crossed trailing
+  stop, crossed pattern TSL, speculative max-hold all sell on invalid
+  indicators; an indicator-only minimum-mode TP exit stays skipped on
+  invalid and fires on valid; plain skip reason; force-sell exemption).
+
+Gates: red first on the pristine base — `cargo test --test
+golden_signal_sell` failed exactly `build_market_context_matches_python`
+(12 mismatches) and `prepare_market_context_matches_python` (4
+mismatches). After the port: the whole `golden_signal_sell` target is
+green (19 passed), `cargo fmt --check` clean, `cargo clippy
+--all-targets -- -D warnings` clean. Full `cargo test --no-fail-fast`:
+883 passed, 73 failed — every failure is a PostgreSQL throwaway-cluster
+start failure (`initdb` cannot start in this sandbox), proven
+pre-existing by re-running a failing target on the pristine base
+(identical failure); `golden_strategy_decisions` passes on both the
+pristine base and this tree (16 passed), so the separately known-stale
+`strategy_decisions.json` fixture is untouched. The parity suite was
+not run (coordinator runs it on the release SHA).
+
+This unblocks PR #119's Rust leg and the ship chain's cargo-test gate
+(PR #122's merge gate was blocked on the same golden failure).
 ## Update 2026-12-19 (deal-exchange Step 1b in this PR: the exchange pass runs on the group tick — still dormant, no group flagged on)
 
 Third slice of the deal-exchange rebalancing build (design of
