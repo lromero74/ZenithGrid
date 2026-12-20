@@ -1,5 +1,53 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (golden fixture drift resolved: strategy_decisions regenerated + Rust M1 mirror)
+
+`parity/golden/strategy_decisions.json` was stale on main: regenerating
+it produced 4,521,554 bytes against the committed 4,522,272 (first
+semantic diffs in `bidirectional_amount` / `base_order`), failing
+`parity/test_golden_fixtures.py::test_strategy_decisions_fixture_is_current_and_hash_seed_independent`
+and blocking the ship chain's gate-4 full-parity run. Root cause,
+bisect-proven: regeneration reproduces the committed bytes exactly at
+PR #104's merge (`63eedabee`) and flips at PR #109's merge
+(`7ac0c23f1`, cq-python-m1-budget). PR #109's M1 fix removed the
+strategy config's `budget_percentage` derivation (stale copy +
+invented 10.0 default) from `_calculate_bidirectional_order_amount`:
+the budget total is now resolved by the caller from the Bot row
+(`Bot.get_reserved_balance`) and passed in as `bot_total_budget`,
+failing closed at 0.0 when unresolved. The change was intended and
+reviewed; the fixture simply was not regenerated (that PR's CI never
+selected the golden fixtures), and PR #121 deliberately did not
+regenerate it inside a stop-loss fix. Resolution here — regenerate,
+do NOT revert:
+
+- `parity/golden/gen_strategy_decisions.py`: the generator now
+  simulates the production caller. `caller_bot_total_budget()` resolves
+  the total exactly as `Bot.get_reserved_balance` does (aggregate x
+  budget_percentage / 100 when positive, else the legacy reserved
+  balances — 0 for a harness bot) and the bidirectional/base_order
+  cases record it in their inputs. 24 new unresolved-budget cases
+  (aggregate present, no kwarg) pin the fail-closed 0.0.
+- Review evidence: across the 240 pre-existing bidirectional cases,
+  every config carrying a real budget_percentage reproduces its old
+  expected amount EXACTLY through the new path (212/212) — the sizing
+  math never changed. The only expected-value changes are the
+  intended M1 ones: 28 bidirectional + 18 base_order cases whose old
+  values rested on the invented 10% default for percentage-less
+  configs now fail closed.
+- `backend-rs/src/engine/strategy/entry.rs`: the Rust M1 mirror owed
+  since PR #109 — `calculate_bidirectional_order_amount` reads
+  `bot_total_budget` from the inputs and fails closed at 0.0 when it
+  is absent/null/non-positive, instead of deriving the total from
+  the config copy with a 10.0 default. The inputs map flows through
+  `check_base_order_conditions` exactly as Python's kwargs do.
+- Gates: `parity/test_golden_fixtures.py` strategy_decisions test
+  green (fixture current + hash-seed independent); cargo
+  `golden_strategy_decisions` 16/16, `strategy_intent_dispatch`
+  14/14, `trader_decision_slice` 11/11; fmt/clippy clean. (The
+  stream_* golden tests fail in the local sandbox on pristine main
+  too — their generators exit non-zero in this environment; CI is
+  the arbiter for those, they are untouched here.)
+
 ## Update 2026-12-19 (deal-exchange Step 1a in this PR: ledger migration 121 + models + pure exchange engine + derivation — dormant, flag off)
 
 Second slice of the deal-exchange rebalancing build (design of
