@@ -143,25 +143,27 @@ pub struct SoftCeilingInputs<'a> {
 /// in the caller): Python only reaches step 2 after the budget and enabled
 /// checks, so a config that would raise there never raises when it short-circuits.
 ///
-/// Returns the RAW Python value. Python's disabled branch is `_shared.py`:
+/// Python's disabled branch (since deal-exchange step 1c) is `_shared.py`:
 ///     if not is_soft_ceiling_enabled(bot):
-///         return strategy.config.get("max_concurrent_deals", 1)
-/// — unconverted, so a string/None/float there is returned as-is and the
-/// TypeError (if any) happens at the caller's first numeric use
-/// ([`soft_ceiling_effective_deals`]). The enabled branch returns the int
-/// `effective_max`. Matching the raw shape keeps Rust from raising early where
-/// Python would complete (and never admitting where Python would raise).
+///         configured = int(strategy.config.get("max_concurrent_deals", 1) or 1)
+/// — the raw value is `int()`-coerced there, with a falsy value (missing,
+/// `None`, `0`, `""`) falling back to `1` first, so a string/None/float no
+/// longer leaks through unconverted. (Step 1c's counting resolver runs on
+/// top of this configured value at the Python boundary; the golden harness
+/// models the no-DB path, which returns it unchanged.) The enabled branch
+/// returns the int `effective_max`.
 pub fn calculate_soft_ceiling(
     inputs: &SoftCeilingInputs,
     multiplier: impl FnOnce() -> PyResult<f64>,
 ) -> PyResult<Value> {
     if !inputs.enabled {
-        // `strategy.config.get("max_concurrent_deals", 1)`: a present `null` is
-        // returned as `None`, only a missing key takes the `1` default.
-        return Ok(match inputs.config.get("max_concurrent_deals") {
-            None => json!(1),
-            Some(v) => v.clone(),
-        });
+        // `int(config.get("max_concurrent_deals", 1) or 1)`: a falsy raw
+        // value takes the `1` fallback before the coercion.
+        let picked = match inputs.config.get("max_concurrent_deals") {
+            Some(v) if truthy(v) => v.clone(),
+            _ => json!(1),
+        };
+        return Ok(json!(py_int(&picked)?));
     }
     if inputs.total_budget <= 0.0 {
         return Ok(json!(1));

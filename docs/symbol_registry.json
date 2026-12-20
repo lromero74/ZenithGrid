@@ -5601,6 +5601,7 @@
       "_append_event",
       "_dec",
       "_existing_cycle_keys",
+      "_is_cycle_key_conflict",
       "_payload_snapshot",
       "run_deal_exchange_pass"
     ]
@@ -5609,6 +5610,7 @@
     "classes": {},
     "functions": [
       "_is_participant",
+      "_load_state",
       "effective_counting_max",
       "load_bot_derived_state"
     ]

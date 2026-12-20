@@ -216,3 +216,49 @@ class TestGateAllowancePct:
 
     def test_zero_config_never_invents_allowance(self):
         assert bot_overweight_allowance_pct(self._bot(budget=0.0, target=0.0), 3) == pytest.approx(0.0)
+
+
+@pytest.mark.asyncio
+async def test_flagged_group_ledger_failure_fails_closed_lender_and_borrower(
+    db_session, _clean_state, monkeypatch, caplog,
+):
+    """Coordinator decision (GPT fix 2, reversing Step 1c's fail-soft):
+    a ledger-read failure for a flagged-group bot returns 0, never the
+    configured max (which would resurrect a lender's lent slots)."""
+    import logging
+    from unittest.mock import AsyncMock
+
+    from app.services.rebalance import deal_exchange_resolver as resolver_mod
+
+    _account, _group, a, b, _borrow = await _group_with_borrow(
+        db_session, email="dx-resolver-failclosed@example.com",
+    )
+    monkeypatch.setattr(
+        resolver_mod, "load_exchange_events",
+        AsyncMock(side_effect=RuntimeError("ledger boom")),
+    )
+    with caplog.at_level(logging.ERROR, logger=resolver_mod.logger.name):
+        # Lender (configured 5, has lent slots) and borrower (configured 10).
+        assert await effective_counting_max(db_session, b, 5) == 0
+        assert await effective_counting_max(db_session, a, 10) == 0
+    assert any(r.levelno >= logging.ERROR for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_flag_off_group_ledger_failure_still_returns_configured(
+    db_session, _clean_state, monkeypatch,
+):
+    """Non-flagged bots never consult the ledger, so a ledger failure
+    cannot affect them."""
+    from unittest.mock import AsyncMock
+
+    from app.services.rebalance import deal_exchange_resolver as resolver_mod
+
+    _account, _group, a, _b, _borrow = await _group_with_borrow(
+        db_session, email="dx-resolver-flagoff-fail@example.com", exchange=False,
+    )
+    monkeypatch.setattr(
+        resolver_mod, "load_exchange_events",
+        AsyncMock(side_effect=RuntimeError("ledger boom")),
+    )
+    assert await effective_counting_max(db_session, a, 10) == 10

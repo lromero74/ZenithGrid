@@ -62,7 +62,7 @@ from app.services.rebalance.deal_exchange import (
     plan_borrow,
     plan_giveback,
 )
-from app.services.rebalance.deal_exchange_db import load_exchange_events
+from app.services.rebalance.deal_exchange_db import _to_ledger_event, load_exchange_events
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +70,37 @@ logger = logging.getLogger(__name__)
 _NON_PARTICIPANT_STRATEGIES = ("grid", "bull_flag")
 
 _CENT = Decimal("0.000001")
+
+# The one IntegrityError that means "this cycle is already recorded":
+# the unique constraint on (account_id, group_id, cycle_key) from
+# migration 121. Every other integrity failure (FK, NOT NULL, another
+# unique constraint) is a real failure and must surface, never be
+# reported as a recorded cycle.
+_CYCLE_KEY_CONSTRAINT = "uq_deal_exchange_events_cycle_key"
+
+
+def _is_cycle_key_conflict(exc: IntegrityError) -> bool:
+    """True only when `exc` is the cycle-key unique-constraint conflict.
+
+    PostgreSQL identifies the constraint by name: psycopg-style drivers
+    expose it as ``orig.diag.constraint_name``, asyncpg as a direct
+    ``orig.constraint_name`` attribute, and both put the name in the
+    message text. SQLite names no constraint — its unique-violation
+    message lists the failed columns instead, so the SQLite form is
+    matched on "UNIQUE constraint failed" naming the cycle_key column
+    (an FK failure there reads "FOREIGN KEY constraint failed").
+    """
+    orig = getattr(exc, "orig", None)
+    if orig is not None:
+        diag = getattr(orig, "diag", None)
+        name = getattr(diag, "constraint_name", None) or getattr(
+            orig, "constraint_name", None)
+        if name is not None:
+            return name == _CYCLE_KEY_CONSTRAINT
+    text = str(orig if orig is not None else exc)
+    if _CYCLE_KEY_CONSTRAINT in text:
+        return True
+    return "UNIQUE constraint failed" in text and "cycle_key" in text
 
 
 def _dec(value: Fraction) -> Decimal:
@@ -282,7 +313,11 @@ async def run_deal_exchange_pass(
                 reserved_by_bot=reserved_by_bot, aggregate=aggregate,
                 events=events, derived=derived,
             )
-            events = events + [plan.to_event(row.id)]
+            # Replay from the STORED row (Numeric(12,6)-rounded
+            # Decimals), never the plan's exact fractions: the pass's
+            # derivation must equal a derivation over the persisted
+            # rows exactly, so the stored values are the source.
+            events = events + [_to_ledger_event(row)]
             appended += 1
             derived, participants, dust = rebuild(events)
 
@@ -317,13 +352,19 @@ async def run_deal_exchange_pass(
                 reserved_by_bot=reserved_by_bot, aggregate=aggregate,
                 events=events, derived=derived,
             )
-            events = events + [plan.to_event(row.id)]
+            # Replay from the STORED row, as at the give-back site above.
+            events = events + [_to_ledger_event(row)]
             appended += 1
             derived, participants, dust = rebuild(events)
-    except IntegrityError:
+    except IntegrityError as exc:
+        await db.rollback()
+        if not _is_cycle_key_conflict(exc):
+            # NOT the cycle-key conflict (e.g. an FK failure from a
+            # concurrent bot deletion): nothing was recorded, so this
+            # must surface as a failure, never as already_done.
+            raise
         # The cycle_key unique constraint fired: this cycle was already
         # recorded (e.g. a concurrent tick). Treat as already-done.
-        await db.rollback()
         logger.info(
             "Deal-exchange pass already recorded account=%s %s cycle=%s",
             account_id, base_currency, cycle_id,
