@@ -1,5 +1,122 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (deal-exchange Step 1c in this PR: effective-max counting resolver at every cap site + overweight-gate remedy)
+
+Fourth slice of the deal-exchange rebalancing build (design of
+record: `docs/planning/deal-exchange-rebalancing/` — DECISIONS.md
+governs; consumer-trace items B1/B2 and traps T1/T2 are this
+slice's spec). Still dormant in production: no group is flagged
+on, and for every bot without open loans the resolver returns
+exactly the configured max, so behavior is unchanged until the
+exchange is switched on for a group.
+
+What landed:
+- The resolver (`backend/app/services/rebalance/deal_exchange_resolver.py`):
+  `effective_counting_max(db, bot, configured_max)` = configured
+  max + net borrowed slots from `derive_state` (the ONE
+  derivation, fed by the scoped ledger read) for exchange
+  participants in flagged groups; configured unchanged otherwise
+  (flag off, no group, non-participant, grid/bull-flag). A
+  lender's net is negative, so its counting max drops by the
+  slots it surrendered. The group row is read through the
+  existing 60s TTL rebalancer-gates cache (flag-off bots pay no
+  ledger read); flagged groups get a fresh ledger load per cap
+  check deliberately — a counting read must see the latest
+  give-back. The resolver fails soft to configured values with a
+  warning log if its read errors (a counting read must never
+  break a trading cycle; the writing pass stays fail-closed).
+- Counting sites wired (consumer-trace B1 / adversarial-on-c
+  Attack 2): the soft-ceiling funnel in `signal_processor/_shared.py`
+  now returns the counting max while the sizing twin is computed
+  in the same pass and carried on `TradeContext.sizing_max_deals`
+  (the ceiling-off early return, the dynamic-cap clamp — counting
+  applies the stored read-side cap so the sizing recompute runs
+  once — and the rebalancer-gated hysteresis anchor all use the
+  counting value); `buy_decision.py` admission consumes the
+  counting return while the persisted `bot.soft_ceiling_effective_max`
+  now stores the SIZING value; the `signal_processor` preflight
+  passes counting to the buy decision while its budget divisor
+  and the persisted column use sizing; `batch_analyzer.py`
+  resolves counting for capacity and a separate sizing field for
+  `min_per_position` and the SPLIT divisor; `bot_runner.py`,
+  `shadow_evaluator.py`, and `bull_flag_processor.py` (count
+  gate + opportunities slicing; bull-flag bots are
+  non-participants so they resolve to configured) use the
+  resolver; `bot_stats_service.calculate_budget_utilization`
+  takes an optional counting max that gates only WHETHER the
+  insufficient-funds verdict is evaluated (divisor stays
+  configured); `speculative_bucket_service` sums counting maxes
+  for its slot count. Two checklist entries needed no change,
+  with evidence: the monitor preflight's other max read feeds a
+  wall-clock task timeout, not a deal-count cap; and the adaptive
+  pass's own soft-ceiling clamp only ever serves
+  non-participants (mutual exclusion), for whom counting ==
+  configured.
+- Sizing never reads the resolver (trap T1) and the SPLIT-mode
+  per-position divisor is bit-identical with and without a
+  borrowed slot (trap T2, guarded by test): divisors read the
+  sizing twin / persisted sizing column only.
+- Overweight-gate remedy (B2) at both sites, sharing one basis
+  in `rebalancer_gates.py`: allowance = configured % + net
+  borrowed slots × configured slice (`bot_overweight_allowance_pct`);
+  the measured actual % is untouched (raise the limit, never
+  corrupt the measurement). Exemption
+  (`borrowed_slot_exempt_actual_pct`): when a bot holds borrowed
+  slots and open count exceeds configured max, the actual % is
+  recomputed over only the oldest configured-max positions —
+  the excess newest positions are the borrowed-slot ones and
+  are exempt. The bull-flag gate site now uses the same shared
+  configured basis (it previously compared on target-only,
+  the divergence the tracer flagged); bull-flag bots are
+  non-participants (net always 0), so there the remedy is the
+  basis unification.
+
+Adjudicated readings (coordinator-confirmed): (1) bot_stats —
+counting gates the verdict only, divisor configured (the
+narrowest reading satisfying both the trace's "Stays" and
+Attack 2's listing). (2) Speculative bucket — its per-slot
+budget figure is advisory (a rebalance-floor warning threshold
+and a status field), not order sizing, so the counting wiring
+stands as the site list directed. (3) Exemption identity —
+no schema field marks borrowed-slot positions; "newest beyond
+configured max" is the operationalization (post-1c those
+positions could only have been admitted via borrowed slots);
+a recorded marker is a future schema question if ever needed.
+(4) Hysteresis anchor fallback — when no in-memory anchor
+exists it falls back to the persisted column, which now holds
+the sizing value while the anchor holds counting; that rare
+fallback is conservative (never exceeds the sizing basis) and
+self-corrects on the next committed anchor.
+
+Gate evidence: 31 new tests (resolver 11, funnel counting 6,
+counting sites 8, gates 6); rebalance directory 288 passed;
+touched files' existing suites 1,352 passed / 13 skipped /
+3 xfailed, zero failures; coordinator re-ran the guard set
+(file sizes, import graph, rebalance, new counting/gate tests:
+315 passed). flake8 clean; function cap respected; registry
+current; no new deferred-import cycles.
+
+Fixup (Dec 20): the signal_buy golden fixture was regenerated
+after the funnel change; the generator's duck-typed context now
+mirrors `TradeContext.sizing_max_deals`, and its dynamic-ceiling
+stub now persists the cap like the real `apply_dynamic_ceiling`
+(the counting path applies the stored cap read-side, so the
+recompute runs once), so the fixture diff is only the four
+ceiling-off int normalizations. The remaining CI parity failures
+on this PR are the pre-existing main-borne divergences
+classified on PR #123 (PR #101 fail-open fields, Python-only
+range_stats, the F1-F7 reports divergence, the stale route
+ledger, latest_version) plus the strategy-decisions fixture
+independently recorded stale on main; none are in this slice's
+diff (the first CI run's golden fast-fail had masked them).
+
+Next slices (queue item 12): 1d Rust mirror + parity (the GET
+rebalancer response gains the exchange fields in both stacks
+together, plus a consciously classified ledger GET endpoint);
+1e the slot-first tick UI + ledger audit panel. Step 2 (Q3
+force-compliance mechanism) after Step 1. Flagging a first
+group on in production is a separate owner-directed act.
+
 ## Update 2026-12-19 (Rust port: indicators_valid guard + protective-exit evaluation)
 
 The Rust signal engine now mirrors post-#121 Python semantics for the
