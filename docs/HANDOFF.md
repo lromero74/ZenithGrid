@@ -1,5 +1,50 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (protective-exit regression fix: M2 guard narrowed, Python)
+
+An external read-only review of PR #111 (finding M2) caught an
+overshoot in the fail-fast guard, confirmed by re-reading the code:
+`_resolve_sell_decision` skipped `strategy.should_sell()` entirely
+when ANY timeframe's indicators were invalid — but `should_sell()`
+is also where the price-based protective exits live
+(`_check_pattern_exit` TSL/TTP and `_check_percentage_exit`'s
+trailing/fixed stops, `indicator_based.py`). Those checks read only
+price + position fields, so a persistent indicator fault (bad
+config, a timeframe that chronically throws) silently disabled
+stop-losses for as long as the fault lasted. No independent live
+path covers standard indicator-bot spot positions.
+
+Fix (this PR): on an invalid-indicator cycle the resolver now runs
+the strategy's protective-only evaluation when its class provides
+one — `IndicatorBasedStrategy.should_sell_protective` runs the
+speculative max-hold (time-based), the pattern exit and the
+percentage exit (with `take_profit_signal` forced off, so
+condition-based minimum-mode TP stays skipped) and honors a
+breached stop. Strategies without that method keep the plain M2
+skip; force (webhook/external) sells remain exempt as before.
+M2's intent is preserved: no fabricated indicator values, and
+indicator-driven exits still fail fast on invalid data.
+`should_sell`'s direction-aware profit + trailing-extreme tracking
+was extracted to `_profit_and_track`, shared by both evaluations.
+
+Tests (red first): four regressions in
+`backend/tests/trading_engine/test_signal_processor.py`
+(`TestResolveSellDecisionProtectiveExitsOnInvalidIndicators`) —
+invalid timeframe + crossed fixed stop, crossed trailing stop,
+crossed pattern TSL, and a reached speculative max-hold all sell
+again — plus controls: an indicator-only exit (minimum-mode TP
+conditions) stays skipped on invalid indicators and fires on valid
+ones, and the valid-cycle fixed-stop path is unchanged. No deploy:
+the fix merges to main and rides the ship chain's train.
+
+**Rust parity note (ship chain owns, do NOT fix here):**
+`backend-rs/src/engine/signal/sell_decision.rs` has no
+`indicators_valid` guard at all — the M2 change is Python-only, so
+Rust still runs the full sell evaluation on a faulted cycle (the
+opposite divergence). Port the guard AND this protective-only
+evaluation together when the Rust side is next touched, so the two
+stacks land on the same semantics.
+
 ## Update 2026-12-19 (records audit: deal-exchange build commissioned + step 0 merged; PR #90 merged; protective-exit fix in flight; migration-120 SUM blocker)
 
 A records audit (Dec 19, 2026, ~16:00 PST) checked this file and

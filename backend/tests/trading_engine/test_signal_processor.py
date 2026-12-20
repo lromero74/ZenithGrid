@@ -464,6 +464,208 @@ class TestResolveSellDecisionIndicatorGate:
         strategy.should_sell.assert_called_once()
 
 
+class TestResolveSellDecisionProtectiveExitsOnInvalidIndicators:
+    """Regression (PR #111 overshoot): the M2 skip must not disable the
+    price-based protective exits. Pattern TSL and the percentage
+    trailing/fixed stops read only price + position fields, so a faulted
+    indicator on ANY timeframe must never leave a breached stop unhonored.
+    Indicator-driven exits (minimum-mode TP conditions) stay skipped."""
+
+    def _strategy(self, config_overrides=None):
+        from app.strategies.indicator_based import IndicatorBasedStrategy
+
+        config = {
+            "base_order_type": "percentage",
+            "base_order_percentage": 10.0,
+            "base_order_fixed": 0.001,
+            "max_safety_orders": 5,
+            "safety_order_type": "percentage_of_base",
+            "safety_order_percentage": 50.0,
+            "safety_order_volume_scale": 1.0,
+            "safety_order_step_scale": 1.0,
+            "price_deviation": 2.0,
+            "take_profit_percentage": 3.0,
+            "take_profit_mode": "fixed",
+            "stop_loss_enabled": False,
+            "stop_loss_percentage": -10.0,
+            "trailing_stop_loss": False,
+            "base_order_conditions": [],
+            "base_order_logic": "and",
+            "safety_order_conditions": [],
+            "safety_order_logic": "and",
+            "take_profit_conditions": [],
+            "take_profit_logic": "and",
+        }
+        if config_overrides:
+            config.update(config_overrides)
+        with patch("app.strategies.indicator_based.IndicatorCalculator"), \
+             patch("app.strategies.indicator_based.PhaseConditionEvaluator"), \
+             patch("app.strategies.indicator_based.AISpotOpinionEvaluator"), \
+             patch("app.strategies.indicator_based.BullFlagIndicatorEvaluator"):
+            return IndicatorBasedStrategy(config)
+
+    def _position(self, **overrides):
+        pos = MagicMock()
+        pos.average_buy_price = overrides.get("average_buy_price", 100.0)
+        pos.total_quote_spent = overrides.get("total_quote_spent", 100.0)
+        pos.total_base_acquired = overrides.get("total_base_acquired", 1.0)
+        pos.short_total_sold_quote = overrides.get("short_total_sold_quote", 0.0)
+        pos.short_total_sold_base = overrides.get("short_total_sold_base", 0.0)
+        pos.entry_fees_quote = 0.0
+        pos.direction = overrides.get("direction", "long")
+        pos.entry_stop_loss = overrides.get("entry_stop_loss", None)
+        pos.entry_take_profit_target = overrides.get("entry_take_profit_target", None)
+        pos.highest_price_since_entry = overrides.get("highest_price_since_entry", None)
+        pos.trailing_stop_loss_price = None
+        pos.trailing_tp_active = False
+        pos.highest_price_since_tp = None
+        pos.tp_condition_armed = False
+        pos.opened_at = overrides.get("opened_at", None)
+        pos.id = 1
+        return pos
+
+    @pytest.mark.asyncio
+    async def test_invalid_indicators_crossed_fixed_stop_still_sells(self):
+        from app.trading_engine.signal_processor.sell_decision import _resolve_sell_decision
+
+        strategy = self._strategy({"stop_loss_enabled": True})
+        position = self._position()
+        context = {"price": 85.0, "FIVE_MINUTE_indicators_valid": False}
+
+        # Price 85 vs avg 100 -> -15% profit, past the -10% fixed stop.
+        should_sell, reason, force = await _resolve_sell_decision(
+            strategy, {}, position, 85.0, context,
+        )
+
+        assert should_sell is True
+        assert force is False
+        assert "Stop loss triggered" in reason
+
+    @pytest.mark.asyncio
+    async def test_invalid_indicators_crossed_trailing_stop_still_sells(self):
+        from app.trading_engine.signal_processor.sell_decision import _resolve_sell_decision
+
+        strategy = self._strategy({
+            "trailing_stop_loss": True, "trailing_stop_deviation": 5.0,
+        })
+        position = self._position(highest_price_since_entry=120.0)
+        context = {"price": 110.0, "FIVE_MINUTE_indicators_valid": False}
+
+        # Trailing stop sits at 120 * 0.95 = 114; price 110 has crossed it.
+        should_sell, reason, force = await _resolve_sell_decision(
+            strategy, {}, position, 110.0, context,
+        )
+
+        assert should_sell is True
+        assert force is False
+        assert "Trailing stop loss triggered" in reason
+
+    @pytest.mark.asyncio
+    async def test_invalid_indicators_pattern_tsl_still_sells(self):
+        from app.trading_engine.signal_processor.sell_decision import _resolve_sell_decision
+
+        strategy = self._strategy()
+        position = self._position(entry_stop_loss=90.0)
+        context = {"price": 88.0, "FIVE_MINUTE_indicators_valid": False}
+
+        # Pattern position: price 88 is through the $90 pattern TSL.
+        should_sell, reason, force = await _resolve_sell_decision(
+            strategy, {}, position, 88.0, context,
+        )
+
+        assert should_sell is True
+        assert force is False
+        assert "Pattern TSL triggered" in reason
+
+    @pytest.mark.asyncio
+    async def test_invalid_indicators_speculative_max_hold_still_sells(self):
+        """The speculative max-hold exit is time-based, not indicator-based:
+        it too must survive an indicator fault."""
+        from datetime import timedelta
+
+        from app.trading_engine.signal_processor.sell_decision import _resolve_sell_decision
+
+        strategy = self._strategy({"speculative_max_hold_hours": 1})
+        position = self._position(opened_at=utcnow() - timedelta(hours=2))
+        context = {"price": 100.0, "FIVE_MINUTE_indicators_valid": False}
+
+        should_sell, reason, force = await _resolve_sell_decision(
+            strategy, {}, position, 100.0, context,
+        )
+
+        assert should_sell is True
+        assert force is False
+        assert "Speculative max hold" in reason
+
+    @pytest.mark.asyncio
+    async def test_invalid_indicators_indicator_only_exit_stays_skipped(self):
+        """Control: the ONLY pending exit is indicator-driven (minimum-mode
+        TP conditions with the TP signal set). The M2 skip still applies to
+        it — protective evaluation must not resurrect indicator exits."""
+        from app.trading_engine.signal_processor.sell_decision import _resolve_sell_decision
+
+        strategy = self._strategy({
+            "take_profit_mode": "minimum",
+            "take_profit_conditions": [
+                {"indicator": "rsi_14", "operator": ">", "value": 70},
+            ],
+        })
+        position = self._position()
+        signal_data = {"take_profit_signal": True}
+        context = {"price": 110.0, "FIVE_MINUTE_indicators_valid": False}
+
+        # Price 110 -> +10% profit, above the 3% TP floor, signal set: the
+        # conditions exit would fire on a healthy cycle (see control below).
+        should_sell, reason, force = await _resolve_sell_decision(
+            strategy, signal_data, position, 110.0, context,
+        )
+
+        assert should_sell is False
+        assert force is False
+
+    @pytest.mark.asyncio
+    async def test_valid_indicators_indicator_only_exit_fires(self):
+        """Control pair for the skip test above: same position, same pending
+        conditions exit, healthy indicators -> the exit DOES fire, proving
+        the exit was genuinely pending and only the fault suppressed it."""
+        from app.trading_engine.signal_processor.sell_decision import _resolve_sell_decision
+
+        strategy = self._strategy({
+            "take_profit_mode": "minimum",
+            "take_profit_conditions": [
+                {"indicator": "rsi_14", "operator": ">", "value": 70},
+            ],
+        })
+        position = self._position()
+        signal_data = {"take_profit_signal": True}
+        context = {"price": 110.0, "FIVE_MINUTE_indicators_valid": True}
+
+        should_sell, reason, force = await _resolve_sell_decision(
+            strategy, signal_data, position, 110.0, context,
+        )
+
+        assert should_sell is True
+        assert "Take profit conditions met" in reason
+
+    @pytest.mark.asyncio
+    async def test_valid_indicators_crossed_fixed_stop_still_sells(self):
+        """Control: healthy indicators + crossed fixed stop -> unchanged
+        behavior, the full strategy evaluation sells."""
+        from app.trading_engine.signal_processor.sell_decision import _resolve_sell_decision
+
+        strategy = self._strategy({"stop_loss_enabled": True})
+        position = self._position()
+        context = {"price": 85.0, "FIVE_MINUTE_indicators_valid": True}
+
+        should_sell, reason, force = await _resolve_sell_decision(
+            strategy, {}, position, 85.0, context,
+        )
+
+        assert should_sell is True
+        assert force is False
+        assert "Stop loss triggered" in reason
+
+
 # ===========================================================================
 # process_signal — orchestrator tests
 # ===========================================================================

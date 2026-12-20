@@ -288,6 +288,20 @@ memos). Louis approved the proposed 7-step fix order on Dec 19,
   PR); Python L2
   (news_sources.py split) **IN FLIGHT** (PR #119, open as of the
   Dec 19, 2026 records audit).
+- **M2 follow-up (protective-exit regression) DONE in Python:**
+  the M2 skip also blocked the price-based protective exits inside
+  `should_sell` (pattern TSL, percentage trailing/fixed stops), so
+  a persistent indicator fault disabled stop-losses indefinitely.
+  `_resolve_sell_decision` now runs the strategy's protective-only
+  evaluation (`IndicatorBasedStrategy.should_sell_protective`:
+  speculative max-hold, pattern exit, percentage exit) on
+  invalid-indicator cycles and honors a breached stop;
+  indicator-driven exits stay skipped and force sells stay exempt.
+  **Rust divergence (ship-chain owns):**
+  `backend-rs/src/engine/signal/sell_decision.rs` has no
+  `indicators_valid` guard at all — Rust still evaluates fully on a
+  faulted cycle; port the guard and the protective-only evaluation
+  together for parity.
 - **Deferred, deliberately:** Python M1's second site
   (`services/rebalance/rebalancer_gates.py`) - the rebalance
   package is owned by the deal-exchange build (item 12), whose
