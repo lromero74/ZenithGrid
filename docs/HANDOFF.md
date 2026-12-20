@@ -22,6 +22,70 @@ Python boundary (the golden harness models the no-DB path, which
 returns this configured value unchanged). Gates on the fix SHA:
 golden_signal_buy 17/17 locally (was 16/17 on main), cargo fmt
 clean, clippy `-D warnings` clean.
+## Update 2026-12-20 (deal-exchange: external-review (GPT) fixes for steps 1b + 1c in this PR)
+
+Two findings from an external read-only review of PRs #125/#128,
+both fixed here TDD red-first (red logs in the coordinator's gate
+logs). The group flag stays off; nothing here changes behavior
+for any bot outside a flagged group.
+
+Finding 1 (step 1b, `deal_exchange_pass.py`):
+- (a) The append path returned `already_done` for EVERY
+  IntegrityError, so an unrelated failure (e.g. an FK failure
+  during a concurrent bot deletion) was falsely logged as a
+  recorded cycle. A new `_is_cycle_key_conflict` helper now
+  identifies ONLY the `uq_deal_exchange_events_cycle_key` unique
+  conflict (PostgreSQL: constraint name via driver diag/attrs or
+  message; SQLite: "UNIQUE constraint failed" naming the
+  cycle_key column). Only that conflict maps to `already_done`;
+  every other IntegrityError is rolled back and RE-RAISED.
+  Tests pin both paths, including a genuine raced SQLite conflict.
+- (b) The pass replayed each plan's exact Fractions while the
+  writer stored per-field Numeric(12,6)-rounded values, so the
+  pass's derived state could disagree with a derivation over the
+  persisted rows. The replay now rebuilds each event from the
+  STORED row via the existing `_to_ledger_event` converter in
+  `deal_exchange_db.py` — stored values are the single source.
+  A replay-equality test with a non-terminating slice (10/3)
+  failed before (40/3 vs 13333333/1000000) and passes now.
+
+Finding 2 (step 1c, `_shared.calculate_soft_ceiling` +
+`deal_exchange_resolver.py`):
+- A fully lent lender (configured 1, 0 open, 1 lent) has counting
+  max 0, but `soft_ceiling_max` clamped it back to 1, so the bot
+  could still admit a deal. The counting pipeline now preserves
+  zero: the counting call site bypasses the >=1 clamp when the
+  counting user max is 0, the no-budget early return honors a
+  zero counting max, and the value is re-asserted after the
+  dynamic-cap and hysteresis steps. `soft_ceiling_max` itself is
+  unchanged (its floor of 1 is correct for sizing), and
+  `ctx.sizing_max_deals` for the fully lent bot stays exactly the
+  pre-exchange value in every variant. Admission test: the
+  preflight blocks the fully lent bot at (0/0).
+- RESOLVER REVERSAL: step 1c's HANDOFF recorded the resolver as
+  fail-soft to configured values on a ledger-read error. That
+  fallback can resurrect a lender's lent slots, so it is REVERSED
+  here (coordinator decision on the reviewer's question): for a
+  bot in a deal_exchange_enabled group, a ledger load/derivation
+  failure now returns counting max 0 with an ERROR log
+  (fail-closed — new admissions pause; open deals and sizing are
+  untouched). Implementation: the resolver split into `_load_state`
+  (raises `_LedgerReadFailed` only after flagged-group membership
+  is established; non-participant outcomes still return None) —
+  `effective_counting_max` fails closed, while
+  `load_bot_derived_state` keeps its soft None for the overweight
+  gates, which are not admission counting. Tests pin fail-closed
+  for lender and borrower, and that flag-off bots are unaffected.
+
+Gate evidence: combined targeted suites (rebalance +
+trading_engine + the two monitor deal-exchange files) 1,109
+passed, 0 failed, on the integrated tree; per-worker red->green
+logs preserved in the deploy workspace gate-logs. flake8 clean;
+symbol registry regenerated and verified (both workers' new
+symbols); function cap respected (run_deal_exchange_pass 218).
+Remaining build: step 1d (Rust mirror + ledger GET endpoint,
+in flight), 1e (UI), step 2 (Q3 force-compliance mechanism).
+
 
 ## Update 2026-12-19 (deal-exchange Step 1c in this PR: effective-max counting resolver at every cap site + overweight-gate remedy)
 
