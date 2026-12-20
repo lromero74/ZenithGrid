@@ -188,9 +188,10 @@ describe('BotBudgetRebalancer deal exchange (step 1e)', () => {
       'Effective 13.6% = 20 configured + 0 pts gained − 6.4 pts surrendered · Dust: 0 pts'
     )).toBeInTheDocument()
 
-    // The flag itself is surfaced read-only: a badge, never a switch.
-    expect(screen.getByText('Deal exchange')).toBeInTheDocument()
-    expect(screen.queryByRole('switch', { name: /deal exchange/i })).not.toBeInTheDocument()
+    // The flag is a real switch (step 1f), checked for a flagged group.
+    const toggle = screen.getByRole('switch', { name: /deal exchange/i })
+    expect(toggle).toBeInTheDocument()
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
     await flushAsync()
   })
 
@@ -224,7 +225,10 @@ describe('BotBudgetRebalancer deal exchange (step 1e)', () => {
     render(<BotBudgetRebalancer accountId={1} />)
     await expandGroup()
 
-    expect(screen.queryByText('Deal exchange')).not.toBeInTheDocument()
+    // The toggle is present but off (step 1f) — the group can be flagged
+    // on from the panel; nothing exchange-specific renders until it is.
+    const toggle = screen.getByRole('switch', { name: /deal exchange/i })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
     expect(screen.queryByText(/Configured .* max .* deals/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Deal exchange audit/)).not.toBeInTheDocument()
     expect(mockGetRebalancerLedger).not.toHaveBeenCalled()
@@ -266,7 +270,7 @@ describe('BotBudgetRebalancer deal exchange (step 1e)', () => {
     await flushAsync()
   })
 
-  test('saving a flagged group does not send deal_exchange_enabled (PUT has no such field)', async () => {
+  test('saving a flagged group sends deal_exchange_enabled: true (step 1f)', async () => {
     mockGetRebalancerState.mockResolvedValue(flaggedGroup())
     mockSaveRebalancerGroup.mockResolvedValue([])
     render(<BotBudgetRebalancer accountId={1} />)
@@ -275,7 +279,43 @@ describe('BotBudgetRebalancer deal exchange (step 1e)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Save USDC Group' }))
     await waitFor(() => expect(mockSaveRebalancerGroup).toHaveBeenCalledTimes(1))
     const payload = mockSaveRebalancerGroup.mock.calls[0][0] as Record<string, unknown>
-    expect(payload).not.toHaveProperty('deal_exchange_enabled')
+    expect(payload.deal_exchange_enabled).toBe(true)
+    await flushAsync()
+  })
+
+  test('toggling a flagged group off sends deal_exchange_enabled: false on save', async () => {
+    mockGetRebalancerState.mockResolvedValue(flaggedGroup())
+    mockSaveRebalancerGroup.mockResolvedValue([])
+    render(<BotBudgetRebalancer accountId={1} />)
+    await expandGroup()
+
+    const toggle = screen.getByRole('switch', { name: /deal exchange/i })
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Save USDC Group' }))
+    await waitFor(() => expect(mockSaveRebalancerGroup).toHaveBeenCalledTimes(1))
+    const payload = mockSaveRebalancerGroup.mock.calls[0][0] as Record<string, unknown>
+    expect(payload.deal_exchange_enabled).toBe(false)
+    await flushAsync()
+  })
+
+  test('an unflagged group can be flagged on from the panel and saved', async () => {
+    const g = flaggedGroup()
+    mockGetRebalancerState.mockResolvedValue([{ ...g[0], deal_exchange_enabled: false }])
+    mockSaveRebalancerGroup.mockResolvedValue([])
+    render(<BotBudgetRebalancer accountId={1} />)
+    await expandGroup()
+
+    const toggle = screen.getByRole('switch', { name: /deal exchange/i })
+    expect(toggle).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Save USDC Group' }))
+    await waitFor(() => expect(mockSaveRebalancerGroup).toHaveBeenCalledTimes(1))
+    const payload = mockSaveRebalancerGroup.mock.calls[0][0] as Record<string, unknown>
+    expect(payload.deal_exchange_enabled).toBe(true)
     await flushAsync()
   })
 })

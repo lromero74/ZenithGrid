@@ -422,6 +422,77 @@ class TestSaveRebalancer:
             assert await adaptive_flag() is False
 
     @pytest.mark.asyncio
+    async def test_save_rebalancer_toggles_deal_exchange_without_touching_it_when_omitted(
+        self, db_session
+    ):
+        """Step 1f: PUT sets deal_exchange_enabled explicitly, leaves it alone when omitted.
+
+        Mirrors the adaptive_enabled pattern: absent = unchanged (both
+        stored states), explicit true sets it, explicit false clears it,
+        and GET reflects the saved value.
+        """
+        from sqlalchemy import select
+
+        user = await _create_user(db_session)
+        account = await _create_account(db_session, user)
+        bot = await _create_bot(
+            db_session, user, account, name="Bot USDC", product_ids=["ETH-USDC"]
+        )
+
+        def payload(flag=_SENTINEL):
+            body = {
+                "account_id": account.id,
+                "base_currency": "USDC",
+                "max_total_pct": 100.0,
+                "overweight_tolerance_pct": 5.0,
+                "bots": [
+                    {"bot_id": bot.id, "enabled": True, "target_pct": 60.0}
+                ],
+            }
+            if flag is not _SENTINEL:
+                body["deal_exchange_enabled"] = flag
+            return body
+
+        async def stored_flag():
+            res = await db_session.execute(
+                select(BotRebalancerGroup).where(
+                    BotRebalancerGroup.account_id == account.id,
+                    BotRebalancerGroup.base_currency == "USDC",
+                )
+            )
+            return res.scalar_one().deal_exchange_enabled
+
+        app = _build_app(db_session, user)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # Absent on a fresh group: stays off (column default).
+            response = await client.put("/api/bots/rebalancer", json=payload())
+            assert response.status_code == 200
+            assert await stored_flag() is False
+
+            # Explicit true sets it; GET reflects the saved value.
+            response = await client.put("/api/bots/rebalancer", json=payload(True))
+            assert response.status_code == 200
+            assert await stored_flag() is True
+            response = await client.get(
+                "/api/bots/rebalancer", params={"account_id": account.id}
+            )
+            assert response.status_code == 200
+            groups = {g["base_currency"]: g for g in response.json()}
+            assert groups["USDC"]["deal_exchange_enabled"] is True
+
+            # Omitted preserves the stored true.
+            response = await client.put("/api/bots/rebalancer", json=payload())
+            assert response.status_code == 200
+            assert await stored_flag() is True
+
+            # Explicit false clears it.
+            response = await client.put("/api/bots/rebalancer", json=payload(False))
+            assert response.status_code == 200
+            assert await stored_flag() is False
+
+    @pytest.mark.asyncio
     async def test_save_rebalancer_sets_keeps_and_rejects_intensity(
         self, db_session
     ):

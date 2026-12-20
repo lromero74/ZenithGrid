@@ -1,5 +1,58 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (deal-exchange Step 1f in this PR: the flag toggle — the deal-exchange build is COMPLETE)
+
+The final slice of the deal-exchange build. Steps 0, 1a, 1b,
+1c, the external-review fixes, 1d, 1e, the pass-test flake fix,
+step 2, and this step 1f are all merged; the build commissioned
+Dec 19, 2026 is complete. The group flag has stayed OFF
+throughout — nothing is deployed, and two acts remain
+owner-directed and outside the build: flagging a first group
+on, and running the step-2 force-compliance tool against a
+real account.
+
+What landed:
+- Backend: `BotRebalancerSaveRequest` gains
+  `deal_exchange_enabled: Optional[bool] = None`, and
+  `save_rebalancer` assigns it only when the payload carries
+  it (`if payload.deal_exchange_enabled is not None`) — the
+  exact absent-vs-explicit pattern of `adaptive_enabled` and
+  the dynamic-max fields. Absent leaves the stored flag
+  unchanged in both stored states; explicit true sets it;
+  explicit false clears it; the rebalancer GET reflects the
+  saved value. No Rust change: the rebalancer PUT is
+  Python-served by design (see the step-1d entry).
+- Frontend: the read-only mode strip from step 1e is now a
+  real switch (`DealExchangeToggle`, `role="switch"`, labelled
+  per group currency) in the DealExchange component file —
+  `BotBudgetRebalancer.tsx` stays under the 1,200-line ratchet
+  (1,198) because all new UI lives in the component file. The
+  toggle rides the normal Save payload like every other group
+  field.
+- Downstream invariant: the save path needs nothing extra for
+  mutual exclusion — the adaptive pass returns immediately for
+  a flagged group, the exchange pass runs only for flagged
+  groups, and the counting resolver requires the flag strictly
+  true, so a group saved with both toggles on is safe (adaptive
+  simply never runs on it). No new trading behavior.
+
+Tests (red first: the new backend test failed pre-fix — a PUT
+carrying the flag left the stored flag False, the field was
+silently dropped): absent-on-fresh stays off, true sets and
+GET reflects, omitted preserves a stored True, false clears,
+cross-account save carrying the flag is refused; frontend
+payload tests pin the toggle (flagged save sends true,
+toggle-off sends false, an unflagged group toggled on from the
+panel saves true), replacing the step-1e test that pinned the
+flag's absence from payloads.
+
+Gate evidence: integrated-tree targeted suites (both
+rebalancer router suites, the deal-exchange router suite, the
+rebalance service directory, file sizes) 340 passed, 0 failed;
+frontend `tsc --noEmit` clean and the four BotBudgetRebalancer
+vitest suites 40 passed; flake8 clean; symbol registry
+unchanged (no app functions added or renamed).
+
 ## Update 2026-12-20 (deal-exchange Step 2 in this PR: Q3 force-compliance mechanism, built and tested only)
 
 The last build-order slice of the deal-exchange build. The

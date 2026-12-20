@@ -246,6 +246,8 @@ class BotRebalancerSaveRequest(BaseModel):
     overweight_tolerance_pct: float = 5.0   # % above target before gating kicks in
     # Adaptive mode toggle. None = leave unchanged (older clients omit it).
     adaptive_enabled: Optional[bool] = None
+    # Deal-exchange opt-in toggle. None = leave unchanged (older clients omit it).
+    deal_exchange_enabled: Optional[bool] = None
     # Adaptive intensity (light/medium/heavy). None = leave unchanged.
     adaptive_intensity: Optional[str] = None
     # Dynamic max floor (1..300, must be <= max_total_pct). None = leave unchanged.

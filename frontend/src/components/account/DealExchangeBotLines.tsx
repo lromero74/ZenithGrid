@@ -101,19 +101,54 @@ export function DealExchangeBotLines({
   )
 }
 
-export function DealExchangeModeStrip() {
+/**
+ * The deal-exchange group switch (step 1f): replaces the 1e read-only
+ * mode strip. Toggling only stages the value in panel state — it is
+ * carried by the group's Save payload (deal_exchange_enabled), exactly
+ * like the panel's other group fields. A flagged group runs the
+ * exchange pass instead of adaptive (enforced downstream, steps
+ * 1b/1c); this switch adds no behavior of its own.
+ */
+export function DealExchangeToggle({
+  enabled,
+  baseCurrency,
+  onToggle,
+}: {
+  enabled: boolean
+  baseCurrency: string
+  onToggle: () => void
+}) {
   return (
-    <div className="rounded border border-emerald-700/40 bg-emerald-900/10 px-3 py-2.5">
-      <p className="text-xs font-medium text-slate-200">
-        Deal exchange is on for this group
-      </p>
-      <p className="text-xs text-slate-500">
-        Bots at their deal max borrow one deal slot at a time from the bot
-        with the most deals available. Percentages follow the slots, and
-        borrowed slots return as deals close. Configured % and max deals
-        stay yours — the exchange never edits them. Turning deal exchange
-        on or off is not part of this panel yet.
-      </p>
+    <div
+      className={`flex items-center gap-3 rounded border px-3 py-2.5 ${
+        enabled
+          ? 'border-emerald-700/40 bg-emerald-900/10'
+          : 'border-slate-600/50 bg-slate-700/30'
+      }`}
+    >
+      <button
+        role="switch"
+        aria-checked={enabled}
+        aria-label={`Deal exchange for ${baseCurrency} group`}
+        onClick={onToggle}
+        className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+          enabled ? 'bg-emerald-600' : 'bg-slate-600'
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${
+            enabled ? 'left-[18px]' : 'left-0.5'
+          }`}
+        />
+      </button>
+      <div className="min-w-0">
+        <p className="text-xs font-medium text-slate-200">Deal exchange</p>
+        <p className="text-xs text-slate-500">
+          {enabled
+            ? 'Bots at their deal max borrow one deal slot at a time from the bot with the most deals available. Percentages follow the slots, and borrowed slots return as deals close. Configured % and max deals stay yours — the exchange never edits them.'
+            : 'Let bots at their deal max borrow deal slots from bots with deals available. Percentages follow the slots; configured % and max deals stay yours.'}
+        </p>
+      </div>
     </div>
   )
 }
