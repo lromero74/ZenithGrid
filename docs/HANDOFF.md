@@ -1,5 +1,52 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (update hold: Rust mirror of the stable-channel cap — QUEUE item 14 landed, pending merge)
+
+The Rust mirror owed by item 14 is built on branch
+`fix/update-hold-rust-mirror`, mirroring the Python semantics in
+`backend/app/routers/system_router.py` exactly (DECISIONS.md §3/§5):
+
+- `backend-rs/src/version.rs`: `read_release_channel()` runs
+  `git show origin/main:deployment/release-channel.json` inside
+  `latest_release_tag()`'s existing 30s-TTL computation (no new lock
+  domain, no per-request network). Three states — Absent (git-level
+  failure, nothing verified earlier → legacy newest-tag), Broken
+  (read succeeded, content invalid → offer nothing, latest =
+  current, warning logged), Ok (valid pointer → cap). The cap is
+  EXACT-match (`cap_latest_tag`): only the pointer's named app tag
+  may be offered, and only when the install has fetched it; never a
+  greatest-at-or-below fallback. Read-failure policy: the last
+  verified Ok/Broken state is retained in-process
+  (`channel_sticky`) after a first verified read; before first
+  sight, Absent → legacy (documented residual risk).
+- `backend-rs/src/routes/system.rs`: the changelog-rebuild fetch
+  gains the explicit refspec
+  `+refs/heads/main:refs/remotes/origin/main`, and both changelog
+  `latest_tag` sites now go through `effective_latest_tag()`, so
+  root and changelog agree. The changelog version LIST still shows
+  all tags — only the offer is capped.
+- Tests: the Python `TestReleaseChannel` case table is ported to
+  `version.rs` unit tests (pure cap/classifier functions over
+  (tags, channel-state) inputs, plus real temp-git-repo read tests
+  for the retention policy), including the held-version-skip
+  regression and both retain-on-read-failure tests. Red-first:
+  `latest_tag_applies_channel_cap` failed against the uncapped code
+  (got v5.0.20, expected v5.0.19).
+- Gates on this branch: `cargo fmt` clean on touched files;
+  `cargo clippy --all-targets -- -D warnings` clean; lib suite
+  462 passed / 0 failed (version module 21/21, incl. all 15 ported
+  channel cases). Integration targets: the PG-backed HTTP targets
+  that fail as root (initdb refuses root) pass when run as the
+  unprivileged parity user; `golden_signal_sell` has 2 failures
+  that reproduce identically on pristine origin/main (verified by
+  stash + rebuild), i.e. pre-existing and unrelated.
+  `trader_runtime_dispatch` / `trader_state_loaders` showed
+  PG-cluster-start failures in the batch run and a clean sequential
+  rerun was cut off by a VM restart; the full parity suite on the
+  release SHA (gate 4) remains the coordinator's check. QUEUE item
+  14 is landed-pending-merge; QUEUE.md itself is updated by the
+  coordinator at merge. No CHANGELOG entry (maintainer cuts it at
+  release).
 ## Update 2026-12-19 (wave-1 Rust parity mirrors: bot-stats budget markers + aggregate partial/errors)
 
 The Dec 19 code-quality wave-1 Python changes (commit `3769cf224`,
