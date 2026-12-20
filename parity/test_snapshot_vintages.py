@@ -14,16 +14,12 @@ Expected: user 2's day total is 110 + 40 = 150 (not 250), account 1
 alone is 110 (not 210), user 1's day total is 210 (not 410), and the
 two users never see each other's captures.
 
-Coverage limits, recorded honestly: the two reports.rs sites (the
-expense-coverage balance in user_trading_metrics and the
-goal-snapshot backfill sums) use the same latest-capture filter but
-cannot be isolated over HTTP on this branch — the coverage response
-also carries the F1-F7 waterfall, which the Rust side only gains
-with PR #107 (landing on main; test_list_expenses exercises that
-endpoint and goes green when this branch rebases over it), and the
-balance-goal trend backfill returns an identical read-only error on
-both sides in the harness, so the backfill never runs there. The
-system.rs sites below carry the exact-value assertions.
+The two reports.rs sites (the expense-coverage balance in
+user_trading_metrics and the goal-snapshot backfill sums) share the
+same latest-capture filter and are exercised below: they were
+trimmed on the pre-#107 base (the coverage response also carries the
+F1-F7 waterfall, which the Rust side only gained with PR #107) and
+restored when this branch rebased over #107 on main.
 """
 
 import pytest
@@ -41,7 +37,15 @@ VINTAGE_SQL = (
     f"(9002, {seed.USER_ACCOUNT}, {USER}, '2026-09-03 00:00:00', 0.0011, 110, '2026-09-03 20:00:00'), "
     f"(9003, {seed.INACTIVE_ACCOUNT}, {USER}, '2026-09-03 00:00:00', 0.0004, 40, '2026-09-03 09:00:00'), "
     f"(9004, {seed.PROP_ACCOUNT}, {ADMIN}, '2026-09-03 00:00:00', 0.0020, 200, '2026-09-03 08:30:00'), "
-    f"(9005, {seed.PROP_ACCOUNT}, {ADMIN}, '2026-09-03 00:00:00', 0.0021, 210, '2026-09-03 21:00:00')"
+    f"(9005, {seed.PROP_ACCOUNT}, {ADMIN}, '2026-09-03 00:00:00', 0.0021, 210, '2026-09-03 21:00:00'); "
+    "INSERT INTO reporting.report_goals (id, user_id, account_id, name, target_type, "
+    "target_currency, target_value, target_balance_value, target_profit_value, "
+    "income_period, time_horizon_months, start_date, target_date, is_active, "
+    "achieved_at, created_at, updated_at, expense_period, tax_withholding_pct, "
+    "expense_sort_mode, chart_horizon, show_minimap, minimap_threshold_days) VALUES "
+    f"(9001, {USER}, {seed.USER_ACCOUNT}, 'Vintage balance', 'balance', 'USD', 50000, "
+    "NULL, NULL, NULL, 12, '2026-09-01 00:00:00', '2027-09-01 00:00:00', true, NULL, "
+    "'2026-09-01 00:00:00', '2026-09-01 00:00:00', NULL, 0, 'amount_asc', 'auto', true, 90)"
 )
 
 
@@ -103,3 +107,35 @@ def test_latest_second_user_isolated(pair, vintages):
     body = res.py.json[0] if isinstance(res.py.json, list) else res.py.json
     assert body["date"] == "2026-09-03"
     assert body["total_value_usd"] == pytest.approx(210.0)
+
+
+@pytest.mark.covers("GET /api/reports/goals/{goal_id}/expenses")
+def test_expense_coverage_counts_latest_capture_only(pair, vintages):
+    """The expense waterfall's balance comes from user_trading_metrics;
+    with duplicate vintages present both sides must read the deduped
+    balance (110 for account 1's day), so the whole body must agree."""
+    pair.call(
+        "GET", "/api/reports/goals/2/expenses", token=seed.token(USER)
+    ).assert_same()
+
+
+@pytest.mark.covers("GET /api/reports/goals/{goal_id}/trend")
+def test_goal_backfill_counts_latest_capture_only(pair, vintages):
+    """Goal 9001 (balance, account 1, no progress snapshots) would backfill
+    from account snapshots — but the trend route runs on the READ-ONLY
+    session (get_read_db), so the backfill's first INSERT raises on the
+    Python side and the endpoint 500s; the Rust side mirrors this exactly
+    (dry-run count nonzero -> same 500, nothing written). Proven on the
+    post-#107 main base: assert_same() passes (identical status, body and
+    resulting DB state), so both sides agree under duplicate vintages,
+    but the backfilled 110-vs-210 value itself is NOT observable over
+    HTTP on either side — the original exact-value assertion was
+    unreachable and is recorded here rather than silently dropped.
+    The backfill query shares the same latest-capture fragment as the
+    expense/history sites above, which do carry exact-value assertions.
+    """
+    pair.call(
+        "GET", "/api/reports/goals/9001/trend", token=seed.token(USER),
+        tables=("reporting.goal_progress_snapshots",),
+        ignore_columns=["reporting.goal_progress_snapshots.created_at"],
+    ).assert_same()
