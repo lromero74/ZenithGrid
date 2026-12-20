@@ -12,14 +12,17 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from app.models import Account, Bot, BotProduct, User
 from app.models.trading import BotRebalancerGroup
 from app.models.trading_activity import DealExchangeEvent, DealExchangeLeg
 from app.services.rebalance import adaptive_budgets as adaptive_mod
+from app.services.rebalance import deal_exchange_pass as pass_mod
 from app.services.rebalance import rebalancer_gates as gates_mod
 from app.services.rebalance.adaptive_budgets import reset_adaptive_pass_throttle
 from app.services.rebalance.deal_exchange import LedgerEvent, Participant, derive_state
+from app.services.rebalance.deal_exchange_db import load_exchange_events
 from app.services.rebalance.deal_exchange_pass import run_deal_exchange_pass
 from app.utils.timeutil import utcnow
 
@@ -347,6 +350,168 @@ async def test_adaptive_pass_refuses_exchange_group(db_session, _clean_state):
 
     moved = await run_adaptive_budget_pass(db_session, _exchange(), account.id, "USD")
     assert moved == 0
+
+
+class _FakeDiag:
+    def __init__(self, constraint_name):
+        self.constraint_name = constraint_name
+
+
+class _FakePgOrig(Exception):
+    """DBAPI-error stand-in carrying a PostgreSQL-style diag object."""
+
+    def __init__(self, message, constraint_name=None):
+        super().__init__(message)
+        self.diag = _FakeDiag(constraint_name) if constraint_name else None
+
+
+class _FakeAsyncpgOrig(Exception):
+    """DBAPI-error stand-in carrying constraint_name as a direct attribute."""
+
+    def __init__(self, message, constraint_name):
+        super().__init__(message)
+        self.constraint_name = constraint_name
+
+
+def _integrity(orig):
+    return IntegrityError("INSERT INTO trading.deal_exchange_events ...", {}, orig)
+
+
+def test_cycle_key_conflict_classification():
+    from app.services.rebalance.deal_exchange_pass import _is_cycle_key_conflict
+
+    cycle = "uq_deal_exchange_events_cycle_key"
+    cases = [
+        # PostgreSQL via psycopg-style diag.
+        (_FakePgOrig(f'duplicate key value violates unique constraint "{cycle}"', cycle), True),
+        (_FakePgOrig(
+            'insert or update on table "deal_exchange_events" violates foreign key '
+            'constraint "deal_exchange_events_borrower_bot_id_fkey"',
+            "deal_exchange_events_borrower_bot_id_fkey"), False),
+        # PostgreSQL via asyncpg-style direct attribute.
+        (_FakeAsyncpgOrig("duplicate key value", cycle), True),
+        (_FakeAsyncpgOrig("foreign key violation", "deal_exchange_events_group_id_fkey"), False),
+        # SQLite names no constraint; it lists the failed columns instead.
+        (Exception(
+            "UNIQUE constraint failed: deal_exchange_events.account_id, "
+            "deal_exchange_events.group_id, deal_exchange_events.cycle_key"), True),
+        (Exception("FOREIGN KEY constraint failed"), False),
+        (Exception("UNIQUE constraint failed: bots.name"), False),
+    ]
+    for orig, expected in cases:
+        assert _is_cycle_key_conflict(_integrity(orig)) is expected, orig
+
+
+@pytest.mark.asyncio
+async def test_append_cycle_key_conflict_still_reports_already_done(db_session, _clean_state):
+    """A flush-time cycle-key conflict (concurrent tick) maps to already_done."""
+    account, group, a, b, c = await _worked_group(db_session, "dx-conflict@example.com")
+    err = _integrity(_FakePgOrig(
+        'duplicate key value violates unique constraint "uq_deal_exchange_events_cycle_key"',
+        "uq_deal_exchange_events_cycle_key"))
+    open_map = {a.id: [object()] * 10, b.id: [object()] * 3, c.id: [object()] * 12}
+    with _patch_open(open_map), patch.object(
+        pass_mod, "_append_event", new=AsyncMock(side_effect=err)
+    ):
+        result = await run_deal_exchange_pass(
+            db_session, _exchange(), account.id, "USD", cycle_id="cycle-conflict")
+
+    assert result["status"] == "already_done"
+    assert result["reason"] == "cycle_key_conflict"
+    assert result["events"] == 0
+
+
+@pytest.mark.asyncio
+async def test_unrelated_integrity_error_surfaces_as_failure(db_session, _clean_state):
+    """An FK IntegrityError is NOT a recorded cycle: it must propagate."""
+    account, group, a, b, c = await _worked_group(db_session, "dx-fk@example.com")
+    account_id, group_id = account.id, group.id
+    err = _integrity(_FakePgOrig(
+        'insert or update on table "deal_exchange_events" violates foreign key '
+        'constraint "deal_exchange_events_borrower_bot_id_fkey"',
+        "deal_exchange_events_borrower_bot_id_fkey"))
+    open_map = {a.id: [object()] * 10, b.id: [object()] * 3, c.id: [object()] * 12}
+    with _patch_open(open_map), patch.object(
+        pass_mod, "_append_event", new=AsyncMock(side_effect=err)
+    ):
+        with pytest.raises(IntegrityError):
+            await run_deal_exchange_pass(
+                db_session, _exchange(), account_id, "USD", cycle_id="cycle-fk")
+
+    assert await _events(db_session, account_id, group_id) == []
+
+
+@pytest.mark.asyncio
+async def test_real_sqlite_cycle_key_conflict_reports_already_done(db_session, _clean_state):
+    """Genuine SQLite unique conflict on cycle_key, raced past the pre-check."""
+    account, group, a, b, c = await _worked_group(db_session, "dx-race@example.com")
+    account_id, group_id = account.id, group.id
+    real_load = pass_mod.load_exchange_events
+
+    async def load_then_seed(db, account_id, group_id):
+        events = await real_load(db, account_id, group_id)
+        # A concurrent tick's row, pending in this session: invisible to
+        # the loaded events and (patched) pre-check, hit at flush time.
+        conflict = DealExchangeEvent(
+            account_id=account_id, group_id=group_id,
+            cycle_key=f"cycle-race:001:borrow:{a.id}", kind="borrow",
+            borrower_bot_id=c.id, borrower_points=Decimal("0.5"),
+        )
+        conflict.legs = []
+        db.add(conflict)
+        return events
+
+    open_map = {a.id: [object()] * 10, b.id: [object()] * 3, c.id: [object()] * 12}
+    with _patch_open(open_map), patch.object(
+        pass_mod, "load_exchange_events", side_effect=load_then_seed
+    ), patch.object(pass_mod, "_existing_cycle_keys", new=AsyncMock(return_value=[])):
+        result = await run_deal_exchange_pass(
+            db_session, _exchange(), account_id, "USD", cycle_id="cycle-race")
+
+    assert result["status"] == "already_done"
+    assert result["reason"] == "cycle_key_conflict"
+    assert await _events(db_session, account_id, group_id) == []
+
+
+@pytest.mark.asyncio
+async def test_pass_replay_matches_persisted_rows_nonterminating_slice(db_session, _clean_state):
+    """Replay-equality: the pass's in-cycle derivation must be computed from
+    the STORED (Numeric(12,6)-rounded) values, so it equals derive_state
+    over the persisted rows exactly — here with slice 10/3, whose exact
+    fractions round at the 6th decimal."""
+    user = await _make_user(db_session, "dx-rounding@example.com")
+    account = await _make_account(db_session, user)
+    group = await _make_group(db_session, account)
+    a = await _make_bot(db_session, user, account, "A", 10.0, 3)   # slice 10/3
+    d = await _make_bot(db_session, user, account, "D", 10.0, 3)   # slice 10/3
+    lender = await _make_bot(db_session, user, account, "L", 10.0, 5)  # slice 2
+    await db_session.commit()
+
+    open_map = {a.id: [object()] * 3, d.id: [object()] * 3, lender.id: []}
+    with _patch_open(open_map):
+        result = await run_deal_exchange_pass(
+            db_session, _exchange(), account.id, "USD", cycle_id="cycle-round")
+
+    assert result["status"] == "completed"
+    assert result["events"] == 2
+    rows = await _events(db_session, account.id, group.id)
+    assert len(rows) == 2
+    # The second event's payload snapshots the derived state it was
+    # planned against: the pass's own replay after the first append.
+    snapshot = rows[1].payload["derived"]
+    participants = [
+        Participant(bot_id=bot.id, target_pct=F(str(float(bot.bot_rebalancer_target_pct))),
+                    max_deals=bot.strategy_config["max_concurrent_deals"],
+                    open_deals=len(open_map[bot.id]))
+        for bot in (a, d, lender)
+    ]
+    persisted = derive_state(
+        (await load_exchange_events(db_session, account.id, group.id))[:1], participants)
+    for bot_id, state in persisted.items():
+        snap = snapshot[str(bot_id)]
+        assert F(snap["effective_pct"]) == state.effective_pct
+        assert F(snap["dust_balance"]) == state.dust_balance
+        assert snap["net_borrowed_slots"] == state.net_borrowed_slots
 
 
 def test_derive_state_ignores_unknown_event_kind():
