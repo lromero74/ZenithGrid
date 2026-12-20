@@ -1,5 +1,83 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (deal-exchange Step 1e in this PR: slot-first tick UI + group audit panel)
+
+Sixth slice of the deal-exchange build (synthesis §9 is the UI
+spec; member-c §4 the field shapes). Frontend only — no Python,
+no Rust. Still dormant: no group is flagged on, and unflagged
+groups render exactly as before (verified by test: the ledger
+endpoint is never called for them).
+
+What landed (all in the existing BotBudgetRebalancer surface):
+- Slot-first block per bot in flagged groups
+  (`DealExchangeBotLines.tsx`): configured % and configured max
+  shown read-only; `{open} open / {effective} allowed`; a signed
+  chip when net slots != 0 (`+2 deals borrowed` / `-2 deals
+  lent`, text + sign, never colour-only). The row headline % and
+  the slider tick marker use the server-derived
+  `deal_exchange_effective_pct`; the adaptive live tick is
+  suppressed for flagged groups (the engines never co-own a
+  group, mirroring the backend mutual exclusion from step 1b).
+- Effective % WITH its derivation, e.g. `Effective 16.4% =
+  10 configured + 6.4 pts gained - 0 pts surrendered - Dust:
+  0 pts` — dust is displayed beside the derivation, not added
+  into it, because `derive_state` defines effective % = target
+  + gained - surrendered (dust enters group conservation, not
+  the bot's own %). Every displayed figure is recomputable from
+  the displayed inputs.
+- Relationship lines derived client-side by replaying the
+  group's COMPLETE ledger from the 1d endpoint (borrow legs
+  add, give-back legs subtract — the same replay as
+  `derive_state`): `borrowed 2 slots from NightOwl` / `lent 2
+  slots to Alpha`. Pages load at limit=200 until `total` is
+  covered; if history exceeds 1000 events or a page comes back
+  short, lines are omitted rather than shown from a partial
+  replay. No server change was needed.
+- Group audit panel (`DealExchangeAuditPanel.tsx`): newest-first
+  events, page size 25 with Load-more (`{fetched} of {total}
+  events loaded`), kind, borrower, cycle key, timestamp,
+  borrower points, dust after, `Reverses event #N` linkage, and
+  per-leg lender / slots / points / dust spent / dust created.
+  Caveat: the endpoint has no currency filter and the
+  rebalancer GET exposes no group id, so the panel pages the
+  account ledger and matches rows to the group by
+  `base_currency` client-side; a page can contribute zero rows
+  to a quiet group while Load-more remains available.
+- Nullability: any null derived figure renders `Deal exchange
+  figures not computable` / `Effective % not computable` with a
+  `-` headline and no slider marker — never 0, never the
+  configured value.
+- FLAG TOGGLE FINDING: the Python-pinned PUT does NOT accept
+  `deal_exchange_enabled` (`BotRebalancerSaveRequest` has no such
+  field; `save_rebalancer` never assigns it), so per the slice's
+  scope rule no backend change was made here: flagged groups
+  show a read-only `Deal exchange` badge + mode strip, and a
+  test pins that Save payloads never contain the flag. The
+  toggle is a small backend slice (schema field + assignment +
+  UI wiring) — queued below as step 1f. Flagging a group on in
+  production remains an owner-directed act regardless.
+- NOT done, coordinator concurred: member-c §4.2's suggested
+  soft-block label rename (`runs {n}` -> `soft-block runs {n}`)
+  — existing tests pin the current strings and the rename was
+  outside this slice's scope list; it stays a separate call.
+
+Gate evidence: tsc clean; eslint clean on touched files;
+touched-area vitest 48 tests passed on the worker tree and 35
+passed on the integrated tree (deal-exchange suite + main
+rebalancer suite + fileSizes ratchet — the worker's split kept
+BotBudgetRebalancer.tsx at 1196 lines, under the 1200 cap,
+rather than raising it). Full frontend suite on the worker
+tree: 2784 passed / 2 failed, of which one was the ratchet
+(fixed by the split) and one (`PnLChart.softBlock`) reproduced
+identically on pristine origin/main — pre-existing, not this
+slice.
+
+Remaining in queue item 12: step 1f (flag-toggle backend
+slice), step 2 (Q3 force-compliance mechanism, built/tested
+only). Nothing in steps 0-1e is deployed yet; the build rides
+a later release train, and the route-ledger regeneration from
+step 1d is part of that train's work.
+
 ## Update 2026-12-19 (ship chain: Rust port of pnl-timeseries `range_stats` — in PR, not merged)
 
 `GET /api/positions/pnl-timeseries` is Rust-served in production.
