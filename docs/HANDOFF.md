@@ -1,5 +1,23 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (deal-exchange: MissingGreenlet flake in the step-1b pass test fixed in this PR)
+
+Test-only fix. `test_deal_exchange_pass.py`'s `_events()` helper
+queried `DealExchangeEvent` with no eager loading, then tests
+asserted synchronously on `event.legs` — a default-lazy
+relationship. It passed only by an identity-map accident (the
+query usually returned the instance the pass had just created,
+whose legs were still in memory); under xdist load the instance
+came back fresh and the lazy load raised MissingGreenlet
+(flaked twice: a local combined run and a CI full-suite run;
+deterministically reproduced by expunging the session before
+re-querying). The helper now uses
+`selectinload(DealExchangeEvent.legs)` — the same pattern
+production `deal_exchange_db.load_exchange_events` already
+uses; the pass code was never defective. No assertion was
+weakened. Evidence: 5 consecutive `-n auto` full-file runs
+green (16 passed each), rebalance directory 295 passed.
+
 ## Update 2026-12-20 (deal-exchange Step 1e in this PR: slot-first tick UI + group audit panel)
 
 Sixth slice of the deal-exchange build (synthesis §9 is the UI
