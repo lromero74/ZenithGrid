@@ -509,6 +509,16 @@ owed, named in Q6 and NOT discharged by it: the SYNTHESIS §4
 dust write-down on config edit is implemented nowhere — it
 remains owed before or alongside any group enablement review.
 
+**Bot-delete guard (Dec 20, 2026, external-review follow-up):**
+deleting a bot the ledger references (borrower or lender, reversed
+loans included) no longer runs side effects into a late FK failure:
+both stacks check for exchange history before any cancellation or
+release and return a clean 409. Before this fix the Python delete
+cancelled the bot's resting orders first (Rust ran its reservation
+release first) and only then did the RESTRICT FK reject the delete.
+Fixed in this PR (unit + parity tests, both stacks); rides the next
+train; the production ledger is empty, so no live exposure.
+
 ## 13. Update hold (release promotion) — mechanism BUILT (Python/installer/zgctl + Rust mirror, item 14), rides the next train
 
 Design + decision of record: `update-hold/DECISIONS.md` in this

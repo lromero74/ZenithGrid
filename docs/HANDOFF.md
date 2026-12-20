@@ -28,6 +28,33 @@ equivalence rides the fedora smoke on the next activation. NOT merged,
 tagged, or deployed — the coordinator integrates it into the v5.0.22 /
 rust-0.9.94 close-out train.
 
+## Update 2026-12-20 (bot delete vs deal-exchange ledger: clean 409 before side effects, both stacks)
+
+External review finding: migration 121's ledger RESTRICT-references
+bots as borrower (`deal_exchange_events.borrower_bot_id`) and lender
+(`deal_exchange_legs.lender_bot_id`), and those rows survive give-back
+reversals (the ledger is append-only). Both delete paths attempted
+side effects BEFORE the database could reject the delete: Python
+(`bot_crud_router.delete_bot`) cancelled resting exchange orders
+(best-effort) and released bidirectional reservations, then hit the
+FK at commit; Rust (`routes/bots.rs` `delete_bot`) ran its
+bidirectional release update before the DELETE statement. A user
+deleting a bot with any exchange history got cancelled orders and
+then a failure. Fix (this PR): both stacks run a scoped history
+check (any event naming the bot as borrower, any leg naming it as
+lender, any state including reversed) right after the open-positions
+check and before any side effect, returning 409 "Cannot delete bot
+with deal-exchange history. Bots that have borrowed or lent deals
+cannot be deleted." Bots with no history delete exactly as before.
+Tests: Python unit (borrower / lender-only / reversed-only → 409,
+the exchange-cancel mock asserted never awaited, the bot row intact;
+red-first — all three failed pre-fix) and parity
+(`test_bots_detail.py`: borrower and lender deletes under a live
+borrow, borrower delete under a fully reversed borrow → identical
+409 and unchanged bot tables on both stacks). No deploy: rides the
+next train. The production ledger is empty (no group has ever been
+enabled), so there is no live exposure.
+
 ## Update 2026-12-20 (URGENT: trader DetachedInstanceError on rebalancer-group cache — fixed, patch release follows)
 
 Production v5.0.21's trader threw `DetachedInstanceError` on

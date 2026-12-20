@@ -2110,6 +2110,30 @@ async fn delete_bot(
         ));
     }
 
+    // Deal-exchange history blocks deletion BEFORE any change: the
+    // append-only ledger RESTRICT-references bots as borrower (events)
+    // and lender (legs) — reversed loans included — so without this
+    // check the DELETE would fail only after the release below had run.
+    let as_borrower: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM trading.deal_exchange_events WHERE borrower_bot_id = $1 LIMIT 1",
+    )
+    .bind(bot.id)
+    .fetch_optional(&state.db)
+    .await?;
+    let as_lender: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM trading.deal_exchange_legs WHERE lender_bot_id = $1 LIMIT 1",
+    )
+    .bind(bot.id)
+    .fetch_optional(&state.db)
+    .await?;
+    if as_borrower.is_some() || as_lender.is_some() {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "Cannot delete bot with deal-exchange history. \
+             Bots that have borrowed or lent deals cannot be deleted.",
+        ));
+    }
+
     // Best-effort exchange cancel is a no-op here (no exchange client); the
     // DB rows it would touch are untouched offline in Python too.
     let enable_bi = bot
