@@ -3803,14 +3803,6 @@ ALTER TABLE ONLY reporting.reports
 
 
 --
--- Name: account_value_snapshots uq_account_snapshot_date; Type: CONSTRAINT; Schema: reporting; Owner: -
---
-
-ALTER TABLE ONLY reporting.account_value_snapshots
-    ADD CONSTRAINT uq_account_snapshot_date UNIQUE (account_id, snapshot_date);
-
-
---
 -- Name: goal_progress_snapshots uq_goal_snapshot_date; Type: CONSTRAINT; Schema: reporting; Owner: -
 --
 
@@ -4738,6 +4730,13 @@ CREATE INDEX ix_account_value_snapshots_snapshot_date ON reporting.account_value
 --
 
 CREATE INDEX ix_account_value_snapshots_user_id ON reporting.account_value_snapshots USING btree (user_id);
+
+
+--
+-- Name: ix_account_snapshot_account_date; Type: INDEX; Schema: reporting; Owner: -
+--
+
+CREATE INDEX ix_account_snapshot_account_date ON reporting.account_value_snapshots USING btree (account_id, snapshot_date);
 
 
 --
