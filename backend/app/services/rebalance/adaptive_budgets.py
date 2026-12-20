@@ -451,12 +451,13 @@ async def run_due_adaptive_passes(
                 # here — the scan filters it out — so its open loans
                 # simply freeze while disabled.
                 from app.services.rebalance.deal_exchange_pass import (
-                    _default_cycle_id,
                     run_deal_exchange_pass,
                 )
 
+                # Throttle-window bucket, matching the adaptive pass cadence.
+                cycle_id = f"tick-{int(time.time() // ADAPTIVE_PASS_MIN_INTERVAL_SECONDS)}"
                 outcome = await run_deal_exchange_pass(
-                    db, exchange, account_id, currency, cycle_id=_default_cycle_id())
+                    db, exchange, account_id, currency, cycle_id=cycle_id)
                 if outcome.get("events"):
                     moved_groups += 1
             elif await run_adaptive_budget_pass(db, exchange, account_id, currency):

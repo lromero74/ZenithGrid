@@ -5596,8 +5596,8 @@
   "backend/app/services/rebalance/deal_exchange_pass.py": {
     "classes": {},
     "functions": [
+      "_append_event",
       "_dec",
-      "_default_cycle_id",
       "_existing_cycle_keys",
       "_payload_snapshot",
       "run_deal_exchange_pass"

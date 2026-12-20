@@ -46,10 +46,9 @@ cycle conflicts on the first append — the unique constraint on
 """
 
 import logging
-import time
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -78,13 +77,6 @@ def _dec(value: Fraction) -> Decimal:
     return (Decimal(value.numerator) / Decimal(value.denominator)).quantize(_CENT)
 
 
-def _default_cycle_id() -> str:
-    """Throttle-window bucket, matching the adaptive pass cadence."""
-    from app.services.rebalance.adaptive_budgets import ADAPTIVE_PASS_MIN_INTERVAL_SECONDS
-
-    return f"tick-{int(time.time() // ADAPTIVE_PASS_MIN_INTERVAL_SECONDS)}"
-
-
 def _payload_snapshot(cycle_id, open_by_bot, reserved_by_bot, aggregate, events, derived):
     return {
         "cycle_id": cycle_id,
@@ -106,12 +98,43 @@ def _payload_snapshot(cycle_id, open_by_bot, reserved_by_bot, aggregate, events,
     }
 
 
+async def _append_event(
+    db, *, account_id, group_id, cycle_id, seq, kind, borrower_id, borrower_points,
+    legs, reverses_id, open_by_bot, reserved_by_bot, aggregate, events, derived,
+):
+    """Build, attach legs to, and flush one ledger event row; return it."""
+    row = DealExchangeEvent(
+        account_id=account_id,
+        group_id=group_id,
+        cycle_key=f"{cycle_id}:{seq:03d}:{kind}:{borrower_id}",
+        kind=kind,
+        borrower_bot_id=borrower_id,
+        borrower_points=_dec(borrower_points),
+        # dust_after stays NULL on purpose: per-lender dust lives in
+        # the legs + derivation; there is no per-event dust figure.
+        dust_after=None,
+        payload=_payload_snapshot(
+            cycle_id, open_by_bot, reserved_by_bot, aggregate, events, derived),
+        reverses_event_id=reverses_id,
+    )
+    row.legs = [
+        DealExchangeLeg(
+            lender_bot_id=lender_id, slots=slots, points=_dec(points),
+            dust_spent=_dec(spent), dust_created=_dec(created),
+        )
+        for lender_id, slots, points, spent, created in legs
+    ]
+    db.add(row)
+    await db.flush()
+    return row
+
+
 async def run_deal_exchange_pass(
     db: Any,
     exchange: Any,
     account_id: int,
     base_currency: str,
-    cycle_id: Optional[str] = None,
+    cycle_id: str,
 ) -> Dict[str, Any]:
     """Run one exchange pass for one (account, currency) group.
 
@@ -123,8 +146,6 @@ async def run_deal_exchange_pass(
     from app.models import Bot, BotRebalancerGroup
     from app.trading_engine.position_manager import get_active_positions
     from app.trading_engine.soft_ceiling_config import get_configured_max_concurrent_deals
-
-    cycle_id = cycle_id or _default_cycle_id()
 
     # The group row is read directly (account+currency scoped), not via
     # rebalancer_gates' TTL cache: the exchange flag and the enabled bit
@@ -230,34 +251,6 @@ async def run_deal_exchange_pass(
         dust_now = {bot_id: state.dust_balance for bot_id, state in derived_now.items()}
         return derived_now, participants_now, dust_now
 
-    async def append_event(kind, borrower_id, borrower_points, legs, reverses_id, derived_now):
-        nonlocal seq
-        seq += 1
-        row = DealExchangeEvent(
-            account_id=account_id,
-            group_id=group_id,
-            cycle_key=f"{cycle_id}:{seq:03d}:{kind}:{borrower_id}",
-            kind=kind,
-            borrower_bot_id=borrower_id,
-            borrower_points=_dec(borrower_points),
-            # dust_after stays NULL on purpose: per-lender dust lives in
-            # the legs + derivation; there is no per-event dust figure.
-            dust_after=None,
-            payload=_payload_snapshot(
-                cycle_id, open_by_bot, reserved_by_bot, aggregate, events, derived_now),
-            reverses_event_id=reverses_id,
-        )
-        row.legs = [
-            DealExchangeLeg(
-                lender_bot_id=lender_id, slots=slots, points=_dec(points),
-                dust_spent=_dec(spent), dust_created=_dec(created),
-            )
-            for lender_id, slots, points, spent, created in legs
-        ]
-        db.add(row)
-        await db.flush()
-        return row
-
     try:
         # Give-backs first: they only relax constraints. At most ONE
         # give-back per borrower per cycle (synthesis §4 pacing).
@@ -278,11 +271,16 @@ async def run_deal_exchange_pass(
                 borrower_events, participant.open_deals, participant.max_deals, dust)
             if plan is None:
                 continue
-            row = await append_event(
-                KIND_GIVEBACK_REVERSAL, plan.borrower_bot_id, plan.borrower_points,
-                [(leg.lender_bot_id, leg.slots_restored, leg.points_restored,
-                  leg.dust_spent, leg.dust_created) for leg in plan.legs],
-                plan.reverses_event_id, derived,
+            seq += 1
+            row = await _append_event(
+                db, account_id=account_id, group_id=group_id, cycle_id=cycle_id,
+                seq=seq, kind=KIND_GIVEBACK_REVERSAL, borrower_id=plan.borrower_bot_id,
+                borrower_points=plan.borrower_points,
+                legs=[(leg.lender_bot_id, leg.slots_restored, leg.points_restored,
+                       leg.dust_spent, leg.dust_created) for leg in plan.legs],
+                reverses_id=plan.reverses_event_id, open_by_bot=open_by_bot,
+                reserved_by_bot=reserved_by_bot, aggregate=aggregate,
+                events=events, derived=derived,
             )
             events = events + [plan.to_event(row.id)]
             appended += 1
@@ -308,11 +306,16 @@ async def run_deal_exchange_pass(
                     break
             if plan is None:
                 break
-            row = await append_event(
-                KIND_BORROW, plan.borrower_bot_id, plan.borrower_points,
-                [(leg.lender_bot_id, leg.slots, leg.points,
-                  leg.dust_spent, leg.dust_created) for leg in plan.legs],
-                None, derived,
+            seq += 1
+            row = await _append_event(
+                db, account_id=account_id, group_id=group_id, cycle_id=cycle_id,
+                seq=seq, kind=KIND_BORROW, borrower_id=plan.borrower_bot_id,
+                borrower_points=plan.borrower_points,
+                legs=[(leg.lender_bot_id, leg.slots, leg.points,
+                       leg.dust_spent, leg.dust_created) for leg in plan.legs],
+                reverses_id=None, open_by_bot=open_by_bot,
+                reserved_by_bot=reserved_by_bot, aggregate=aggregate,
+                events=events, derived=derived,
             )
             events = events + [plan.to_event(row.id)]
             appended += 1
