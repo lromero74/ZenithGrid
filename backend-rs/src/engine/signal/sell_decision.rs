@@ -29,7 +29,7 @@ use serde_json::{Map, Value, json};
 use crate::engine::indicators::py_str;
 use crate::engine::pnl::resolve_take_profit_mode;
 use crate::engine::pyconfig::{PyResult, as_num, truthy};
-use crate::engine::strategy::exits::{should_sell, strategy_tp_floor};
+use crate::engine::strategy::exits::{should_sell, should_sell_protective, strategy_tp_floor};
 use crate::engine::strategy::types::{DecisionConfig, Position};
 use crate::pyfmt::py_repr_float;
 
@@ -303,6 +303,55 @@ pub fn resolve_sell_decision(
     }
 }
 
+/// Timeframes whose indicator calculation faulted, per Python's
+/// `_resolve_sell_decision`: keys ending `_indicators_valid` whose value is
+/// exactly `False` (`value is False`), suffix stripped, sorted.
+pub fn invalid_timeframes(market_context: &Map<String, Value>) -> Vec<String> {
+    let mut invalid: Vec<String> = market_context
+        .iter()
+        .filter(|(k, v)| k.ends_with("_indicators_valid") && matches!(v, Value::Bool(false)))
+        .map(|(k, _)| k[..k.len() - "_indicators_valid".len()].to_string())
+        .collect();
+    invalid.sort();
+    invalid
+}
+
+/// Port of `_resolve_sell_decision` WITH a market context (the plain
+/// [`resolve_sell_decision`] is the empty-context case the golden
+/// `resolve_sell_decision` section pins). `strategy_result` is the
+/// already-computed full `should_sell` output; `protective_result` is the
+/// already-computed `should_sell_protective` output, or `None` when the
+/// strategy class provides no protective-only evaluation (Python looks the
+/// method up on the class, so test doubles do not auto-vivify one).
+/// Force sells are exempt from the guard. On an invalid-indicator cycle the
+/// full evaluation is skipped: a protective result is honored, otherwise
+/// the sell is skipped with Python's exact reason.
+pub fn resolve_sell_decision_with_market_context(
+    signal_data: &mut Map<String, Value>,
+    strategy_result: (bool, String),
+    protective_result: Option<(bool, String)>,
+    market_context: Option<&Map<String, Value>>,
+) -> (bool, String, bool) {
+    if force_webhook(signal_data) {
+        return resolve_sell_decision(signal_data, strategy_result);
+    }
+    let invalid = market_context.map(invalid_timeframes).unwrap_or_default();
+    if invalid.is_empty() {
+        return resolve_sell_decision(signal_data, strategy_result);
+    }
+    match protective_result {
+        Some((should_sell, sell_reason)) => (should_sell, sell_reason, false),
+        None => (
+            false,
+            format!(
+                "Indicator calculation failed for {} — sell evaluation skipped this cycle",
+                invalid.join(", ")
+            ),
+            false,
+        ),
+    }
+}
+
 /// Plain-data inputs for the composed sell decision (`_decide_and_execute_sell`'s
 /// decision portion: resolve -> classify -> gates).
 pub struct SellInputs<'a> {
@@ -339,24 +388,63 @@ pub struct SellDecision {
 
 /// The composed sell decision: `resolve_sell_decision` ->
 /// `classify_protective_exit` -> `check_sell_gates`, in that order (first
-/// failing gate wins). Market context is deliberately not assembled: the Python
-/// code builds it but `should_sell` never reads it.
+/// failing gate wins). Market context is deliberately not assembled here:
+/// the Python code builds it but `should_sell` never reads it. Use
+/// [`decide_sell_with_market_context`] when the assembled context is
+/// available so the indicators_valid guard (M2) applies.
 pub fn decide_sell(inputs: &mut SellInputs) -> PyResult<SellDecision> {
+    decide_sell_inner(inputs, None)
+}
+
+/// [`decide_sell`] with the assembled market context, mirroring
+/// `_decide_and_execute_sell` -> `_resolve_sell_decision`: when any
+/// timeframe's indicators are invalid, the full `should_sell` evaluation is
+/// NOT run at all — only the price-based protective evaluation
+/// (`should_sell_protective`) runs, so a breached stop is still honored
+/// while indicator-driven exits stay skipped. Force sells are exempt.
+pub fn decide_sell_with_market_context(
+    inputs: &mut SellInputs,
+    market_context: &Map<String, Value>,
+) -> PyResult<SellDecision> {
+    decide_sell_inner(inputs, Some(market_context))
+}
+
+fn decide_sell_inner(
+    inputs: &mut SellInputs,
+    market_context: Option<&Map<String, Value>>,
+) -> PyResult<SellDecision> {
     let cfg = inputs.cfg;
     let force = force_webhook(&inputs.signal_data);
-    let strategy_result = if force {
-        (true, String::new())
-    } else {
-        should_sell(
+    let invalid = market_context.map(invalid_timeframes).unwrap_or_default();
+    let (strategy_result, protective_result) = if force {
+        ((true, String::new()), None)
+    } else if !invalid.is_empty() {
+        // M2 fail-fast: never run the full evaluation on fabricated inputs.
+        let protective = should_sell_protective(
             cfg,
-            &inputs.signal_data,
             &mut inputs.position,
             inputs.current_price,
             inputs.now_epoch,
-        )?
+        )?;
+        ((false, String::new()), Some(protective))
+    } else {
+        (
+            should_sell(
+                cfg,
+                &inputs.signal_data,
+                &mut inputs.position,
+                inputs.current_price,
+                inputs.now_epoch,
+            )?,
+            None,
+        )
     };
-    let (should_sell, sell_reason, force_out) =
-        resolve_sell_decision(&mut inputs.signal_data, strategy_result);
+    let (should_sell, sell_reason, force_out) = resolve_sell_decision_with_market_context(
+        &mut inputs.signal_data,
+        strategy_result,
+        protective_result,
+        market_context,
+    );
     let is_protective = classify_protective_exit(&sell_reason, &mut inputs.signal_data, force_out);
 
     let execution_type = resolve_execution_type(
