@@ -146,7 +146,13 @@ tag) before any activation of a v5.0.20-line Rust binary.
    `partial`/`errors` markers in `backend-rs/src/routes/accounts.rs`
    and the `budget_data_available` bot-stats fields — whose absence
    surfaced as 9 parity failures on PR #107's CI run (pre-existing
-   drift from PR #101, not caused by #107).
+   drift from PR #101, not caused by #107); (c) the Rust mirror of
+   step 1c's soft-ceiling disabled-path `int(... or 1)` coercion
+   (`backend-rs/src/engine/signal/soft_ceiling.rs`) — main's
+   `golden_signal_buy` failed on it after PR #128 regenerated the
+   fixture from the new Python; FIXED on a ship-chain branch
+   (`fix/rust-soft-ceiling-disabled-coercion`), proven pre-existing
+   on pristine main first.
 2. Cut the NEXT rust tag from the fixed main (never activate the
    0.9.92 binaries) and rebuild via `deployment/rust/ship-rust.sh`
    gates 1–3, 5–6.
