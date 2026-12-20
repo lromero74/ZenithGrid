@@ -482,6 +482,11 @@
   "backend/app/bot_routers/bot_rebalancer_router.py": {
     "classes": {},
     "functions": [
+      "_configured_max_deals",
+      "_exchange_fields",
+      "_exchange_participant",
+      "_load_exchange_states",
+      "get_deal_exchange_ledger",
       "get_rebalancer_state",
       "save_rebalancer"
     ]
