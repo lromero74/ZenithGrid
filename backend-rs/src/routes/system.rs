@@ -622,8 +622,23 @@ fn snapshot_json(r: &SnapshotRow) -> Value {
 /// (account_id, snapshot_date) counts. Mirrors the Python max(id) reads
 /// in `account_snapshot_service` — without it these reads double-count
 /// a re-captured day.
-const LATEST_CAPTURE_IDS: &str =
-    "SELECT MAX(id) FROM reporting.account_value_snapshots GROUP BY account_id, snapshot_date";
+///
+/// The fragments are scoped to the same user/account/date window the
+/// outer query already restricts to: an unscoped GROUP BY over the
+/// whole table seq-scans every account's history on each narrow read
+/// (measured 2026-12-20: 584,400 rows -> 696 ms unscoped vs ~1.6 ms
+/// scoped, buffers 15,880 vs 13; see reports.rs for the full note).
+/// Binds: _FOR_ACCOUNT $1 user, $2 account, $3 cutoff; _SINCE $1 user,
+/// $2 cutoff; _FOR_USER $1 user.
+const LATEST_CAPTURE_IDS_FOR_ACCOUNT: &str = "SELECT MAX(id) FROM reporting.account_value_snapshots \
+    WHERE user_id = $1 AND account_id = $2 AND snapshot_date >= $3 \
+    GROUP BY account_id, snapshot_date";
+const LATEST_CAPTURE_IDS_SINCE: &str = "SELECT MAX(id) FROM reporting.account_value_snapshots \
+    WHERE user_id = $1 AND snapshot_date >= $2 \
+    GROUP BY account_id, snapshot_date";
+const LATEST_CAPTURE_IDS_FOR_USER: &str = "SELECT MAX(id) FROM reporting.account_value_snapshots \
+    WHERE user_id = $1 \
+    GROUP BY account_id, snapshot_date";
 
 /// GET /api/account-value/history
 async fn get_account_value_history(
@@ -645,7 +660,7 @@ async fn get_account_value_history(
              usd_portion_usd AS usd_portion, btc_portion_btc AS btc_portion \
              FROM reporting.account_value_snapshots \
              WHERE user_id = $1 AND account_id = $2 AND snapshot_date >= $3 \
-             AND id IN ({LATEST_CAPTURE_IDS}) \
+             AND id IN ({LATEST_CAPTURE_IDS_FOR_ACCOUNT}) \
              ORDER BY snapshot_date"
         ))
         .bind(snapshot_user)
@@ -661,7 +676,7 @@ async fn get_account_value_history(
              FROM reporting.account_value_snapshots s \
              JOIN trading.accounts a ON s.account_id = a.id \
              WHERE s.user_id = $1 AND s.snapshot_date >= $2 \
-             AND s.id IN ({LATEST_CAPTURE_IDS})"
+             AND s.id IN ({LATEST_CAPTURE_IDS_SINCE})"
         );
         if !include_paper {
             sql.push_str(" AND a.is_paper_trading IS FALSE");
@@ -693,7 +708,7 @@ async fn get_latest_snapshot(
          FROM reporting.account_value_snapshots s \
          JOIN trading.accounts a ON s.account_id = a.id \
          WHERE s.user_id = $1 \
-         AND s.id IN ({LATEST_CAPTURE_IDS})"
+         AND s.id IN ({LATEST_CAPTURE_IDS_FOR_USER})"
     );
     if !include_paper {
         sql.push_str(" AND a.is_paper_trading IS FALSE");
