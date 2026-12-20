@@ -39,7 +39,7 @@ from app.models.trading import BotRebalancerGroup
 from app.models.trading_activity import DealExchangeEvent
 from app.services.rebalance.adaptive_budgets import ADAPTIVE_INTENSITIES
 from app.services.rebalance.deal_exchange import Participant
-from app.services.rebalance.deal_exchange_db import load_derived_state
+from app.services.rebalance.deal_exchange_db import _exact, load_derived_state
 from app.services.rebalance.dynamic_max import resolve_visible_dynamic_max_status
 from app.services.rebalance.rebalancer_gates import is_rebalancer_gated, is_rebalancer_bot_overweight
 from app.services.rebalance.soft_block_weights import get_effective_rebalancer_weights
@@ -292,7 +292,10 @@ async def get_deal_exchange_ledger(
             "kind": event.kind,
             "cycle_key": event.cycle_key,
             "borrower_bot_id": event.borrower_bot_id,
-            "borrower_points": float(event.borrower_points),
+            # Exact value (Q6): the *_frac column when present, so the
+            # audit panel reconciles with the derived figures; the
+            # float conversion happens only here, at the response edge.
+            "borrower_points": float(_exact(event.borrower_points_frac, event.borrower_points)),
             "dust_after": float(event.dust_after) if event.dust_after is not None else None,
             "reverses_event_id": event.reverses_event_id,
             "created_at": event.created_at.isoformat() if event.created_at else None,
@@ -300,9 +303,9 @@ async def get_deal_exchange_ledger(
                 {
                     "lender_bot_id": leg.lender_bot_id,
                     "slots": leg.slots,
-                    "points": float(leg.points),
-                    "dust_spent": float(leg.dust_spent),
-                    "dust_created": float(leg.dust_created),
+                    "points": float(_exact(leg.points_frac, leg.points)),
+                    "dust_spent": float(_exact(leg.dust_spent_frac, leg.dust_spent)),
+                    "dust_created": float(_exact(leg.dust_created_frac, leg.dust_created)),
                 }
                 for leg in event.legs
             ],

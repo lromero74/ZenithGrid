@@ -487,9 +487,10 @@ async def test_real_sqlite_cycle_key_conflict_reports_already_done(db_session, _
 @pytest.mark.asyncio
 async def test_pass_replay_matches_persisted_rows_nonterminating_slice(db_session, _clean_state):
     """Replay-equality: the pass's in-cycle derivation must be computed from
-    the STORED (Numeric(12,6)-rounded) values, so it equals derive_state
-    over the persisted rows exactly — here with slice 10/3, whose exact
-    fractions round at the 6th decimal."""
+    the STORED values, so it equals derive_state over the persisted rows
+    exactly — here with slice 10/3. (Since Q6 / migration 122 the stored
+    values are the exact rationals in the *_frac columns; the
+    Numeric(12,6) columns are display copies.)"""
     user = await _make_user(db_session, "dx-rounding@example.com")
     account = await _make_account(db_session, user)
     group = await _make_group(db_session, account)
@@ -523,6 +524,57 @@ async def test_pass_replay_matches_persisted_rows_nonterminating_slice(db_sessio
         assert F(snap["effective_pct"]) == state.effective_pct
         assert F(snap["dust_balance"]) == state.dust_balance
         assert snap["net_borrowed_slots"] == state.net_borrowed_slots
+
+
+@pytest.mark.asyncio
+async def test_persisted_dust_funds_zero_slot_loan_gpt_precision_case(db_session, _clean_state):
+    """Committee Q6 precision case (external review, Dec 20, 2026):
+    A(target 1, max 3, open 3), B(2, 3, 2), C(1, 3, 3). A borrows one
+    slot from B: B surrenders 2/3 pts, A is credited 1/3, and B holds
+    1/3 dust. C, also at cap, then borrows against that dust alone —
+    a zero-slot loan (SYNTHESIS §4: a lend whose need is fully met by
+    dust surrenders zero deals). The dust must survive persistence
+    EXACTLY: at Numeric(12,6) the stored 0.333333 is less than 1/3,
+    the loan was denied, and the stored replay broke conservation
+    (sum eff + sum dust = 3.999999 != 4)."""
+    user = await _make_user(db_session, "dx-dust-gpt@example.com")
+    account = await _make_account(db_session, user)
+    group = await _make_group(db_session, account)
+    a = await _make_bot(db_session, user, account, "A", 1.0, 3)
+    b = await _make_bot(db_session, user, account, "B", 2.0, 3)
+    c = await _make_bot(db_session, user, account, "C", 1.0, 3)
+    await db_session.commit()
+
+    open_map = {a.id: [object()] * 3, b.id: [object()] * 2, c.id: [object()] * 3}
+    with _patch_open(open_map):
+        result = await run_deal_exchange_pass(
+            db_session, _exchange(), account.id, "USD", cycle_id="cycle-dust")
+
+    assert result["status"] == "completed"
+    assert result["events"] == 2  # A's borrow + C's dust-funded zero-slot loan
+    events = await load_exchange_events(db_session, account.id, group.id)
+    assert len(events) == 2
+    first, second = events
+    assert first.borrower_bot_id == a.id and first.borrower_points == F(1, 3)
+    assert first.legs[0].lender_bot_id == b.id
+    assert first.legs[0].slots == 1 and first.legs[0].points == F(2, 3)
+    assert first.legs[0].dust_created == F(1, 3)
+    assert second.borrower_bot_id == c.id and second.borrower_points == F(1, 3)
+    assert second.legs[0].lender_bot_id == b.id
+    assert second.legs[0].slots == 0 and second.legs[0].points == 0
+    assert second.legs[0].dust_spent == F(1, 3)
+
+    participants = [
+        Participant(bot_id=bot.id, target_pct=F(str(float(bot.bot_rebalancer_target_pct))),
+                    max_deals=bot.strategy_config["max_concurrent_deals"],
+                    open_deals=len(open_map[bot.id]))
+        for bot in (a, b, c)
+    ]
+    derived = derive_state(events, participants)
+    assert derived[b.id].dust_balance == 0  # the dust was spent, exactly
+    total = sum(s.effective_pct for s in derived.values()) \
+        + sum(s.dust_balance for s in derived.values())
+    assert total == F(4)  # conservation exact against configured targets
 
 
 def test_derive_state_ignores_unknown_event_kind():

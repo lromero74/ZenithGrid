@@ -711,6 +711,14 @@ class DealExchangeEvent(Base):
     )
     # Points credited to the borrower: exactly its configured slice.
     borrower_points = Column(Numeric(12, 6), nullable=False)
+    # The same value as an exact rational ("num/den", migration 122,
+    # committee Q6): Numeric(12,6) cannot represent slices like 1/3, and
+    # the rounded copy silently broke conservation and dust-funded
+    # loans. The *_frac columns are the derivation's source; the
+    # Numeric columns remain as rounded display copies, written from
+    # the same Fraction by the single writer. NULL on pre-122 rows —
+    # readers fall back to the Numeric value for those.
+    borrower_points_frac = Column(String(64), nullable=True)
     # Event-level dust snapshot where a single figure is meaningful
     # (per-lender dust_after lives on the reversal plan / payload).
     dust_after = Column(Numeric(12, 6), nullable=True)
@@ -759,6 +767,11 @@ class DealExchangeLeg(Base):
     points = Column(Numeric(12, 6), nullable=False)
     dust_spent = Column(Numeric(12, 6), nullable=False, default=0)
     dust_created = Column(Numeric(12, 6), nullable=False, default=0)
+    # Exact-rational copies of the three point values (migration 122,
+    # committee Q6) — see DealExchangeEvent.borrower_points_frac.
+    points_frac = Column(String(64), nullable=True)
+    dust_spent_frac = Column(String(64), nullable=True)
+    dust_created_frac = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=utcnow)
 
     event = relationship("DealExchangeEvent", back_populates="legs")

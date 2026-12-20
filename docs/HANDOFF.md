@@ -149,6 +149,68 @@ section below and `docs/planning/QUEUE.md` item 2):
 4. Run `bench_routes.py` on the production host for the new tag and
    commit `docs/rust_perf/<tag>.json` plus the regenerated
    `docs/RUST_PERF.md` (the PR #70 bench-branch pattern).
+
+## Update 2026-12-20 (deal-exchange Q6 in this PR: exact rational dust persistence — the pre-enablement precision ruling)
+
+An external reviewer reproduced a precision case against the
+merged build and asked the committee to decide it before any group
+is enabled. A (target 1, max 3, open 3) borrows from B (2, 3, 2):
+B surrenders 2/3 pts, holds 1/3 dust. C (1, 3, 3), at cap, should
+then borrow against that dust alone — the zero-slot loan SYNTHESIS
+§4 adopts explicitly. As persisted, every point value was rounded
+into NUMERIC(12,6): B's dust read 333333/1000000 < 1/3, C's plan
+returned None, and the stored replay broke conservation
+(Σ eff + Σ dust = 3.999999 ≠ 4). Reproduced exactly (pass appended
+1 event instead of 2) before deciding.
+
+**Ruling (DECISIONS.md Q6): exact rational persistence.** The
+committee weighed canonical rounded state (rejected: the 6dp
+column was a storage accident, not a design decision; it breaks
+the member-b §6 exact-rational mandate in both directions —
+rounded-up dust would also mint cover from nothing — and leaks
+micro-points through give-back shortfall arithmetic) and an
+epsilon tolerance (rejected: it makes dust_created negative at
+the cover boundary, minting up to ε per cycle, and leaves the
+conservation identity broken). Implementation in this PR:
+
+- Migration 122: `borrower_points_frac` (events) + `points_frac`,
+  `dust_spent_frac`, `dust_created_frac` (legs), TEXT, canonical
+  str(Fraction). Backfill is value-preserving (frac = Fraction of
+  the stored Numeric); only NULL frac columns are filled.
+- Single writer (`_append_event`) stores both copies from the
+  same Fraction; a write-time invariant test pins
+  numeric == _dec(Fraction(frac)) per field. Numeric columns are
+  now display copies only; `_dec` is documented as such.
+- Python loader prefers *_frac, falls back to the Numeric value
+  for pre-122 rows (a stored 0.333333 still derives as
+  333333/1000000 — history is never silently "corrected").
+- Both ledger GETs (Python router + Rust) serve the exact value,
+  float only at the response edge, so the audit panel reconciles
+  with derived figures.
+- Rust mirror: derive_exchange_states now runs on a reduced i128
+  rational (gcd cross-cancellation before multiplying, checked
+  ops, parse/overflow failure fails soft to the existing nulls
+  path). Unit tests cover exact thirds derivation, the legacy
+  fallback, and adversarial 17-significant-digit targets with
+  coprime denominators.
+- GPT's scenario is a regression test at four levels: the pass
+  test (events == 2, dust spent exactly, conservation == 4), the
+  DB writer/loader fidelity + legacy-fallback tests, the Rust
+  unit tests, and a frac-seeded parity scenario
+  (test_rebalancer_get_deal_exchange_thirds_exact /
+  test_rebalancer_ledger_thirds_exact).
+
+Non-changes, deliberate: event-level `dust_after` stays NULL (no
+frac twin — per-lender dust lives in the legs); payload snapshots
+unchanged (already exact str(Fraction) strings). Deploy order is
+load-bearing: migration 122 lands before frac-writing binaries
+(repo protocol already stops writers, migrates, then deploys);
+rollback to a 121-era binary is safe via the fallback. Named
+pre-existing gap, NOT fixed here: the SYNTHESIS §4 dust
+write-down on config edit exists nowhere in deal_exchange*.py
+and remains owed. The group flag is still OFF; nothing was
+deployed; no group was enabled.
+
 ## Update 2026-12-20 (deal-exchange Step 1f in this PR: the flag toggle — the deal-exchange build is COMPLETE)
 
 The final slice of the deal-exchange build. Steps 0, 1a, 1b,

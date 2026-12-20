@@ -2606,6 +2606,7 @@ CREATE TABLE trading.deal_exchange_events (
     kind character varying(32) NOT NULL,
     borrower_bot_id integer NOT NULL,
     borrower_points numeric(12,6) NOT NULL,
+    borrower_points_frac text,
     dust_after numeric(12,6),
     payload jsonb,
     reverses_event_id bigint,
@@ -2645,6 +2646,9 @@ CREATE TABLE trading.deal_exchange_legs (
     points numeric(12,6) NOT NULL,
     dust_spent numeric(12,6) DEFAULT 0 NOT NULL,
     dust_created numeric(12,6) DEFAULT 0 NOT NULL,
+    points_frac text,
+    dust_spent_frac text,
+    dust_created_frac text,
     created_at timestamp without time zone DEFAULT now() NOT NULL
 );
 
