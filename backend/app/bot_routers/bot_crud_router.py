@@ -438,8 +438,16 @@ async def list_bots(
 
         pnl = calculate_bot_pnl(bot, closed_positions, open_positions, projection_timeframe)
         market_budgets_by_quote = aggregates_by_account.get(bot.account_id)
+        # Step 1c: the insufficient-funds verdict counts slots against
+        # the deal-exchange counting max (configured + net borrowed).
+        from app.services.rebalance.deal_exchange_resolver import effective_counting_max
+        from app.trading_engine.soft_ceiling_config import get_configured_max_concurrent_deals
+        counting_max = await effective_counting_max(
+            db, bot, get_configured_max_concurrent_deals(bot.strategy_config or {}),
+        )
         budget = calculate_budget_utilization(
             bot, open_positions, position_prices, market_budgets_by_quote,
+            counting_max_deals=counting_max,
         )
 
         bot_response = BotResponse.model_validate(bot)
@@ -1061,8 +1069,12 @@ async def get_bot_stats(
             coinbase,
             [position.product_id for position in open_positions if position.product_id],
         )
+        # Step 1c: count slots against the deal-exchange counting max.
+        from app.services.rebalance.deal_exchange_resolver import effective_counting_max
+        counting_max = await effective_counting_max(db, bot, max_concurrent_deals)
         budget = calculate_budget_utilization(
             bot, open_positions, position_prices, {quote_currency: aggregate_value},
+            counting_max_deals=counting_max,
         )
     except Exception as e:
         logger.error(f"Error calculating budget for bot {bot_id}: {e}")

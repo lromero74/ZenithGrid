@@ -174,7 +174,14 @@ async def process_bull_flag_bot(monitor, db: AsyncSession, bot: Bot) -> Dict[str
             return results
 
         # Step 3: Check if we can open new positions (+ rebalancer gates)
-        max_concurrent = (bot.strategy_config or {}).get("max_concurrent_positions", 5)
+        # Step 1c (B1): the count gate and the opportunities slicing below
+        # use the deal-exchange counting max. Bull-flag bots never
+        # participate in the exchange, so the resolver returns the
+        # configured value unchanged — the wiring is uniform so no cap
+        # site reads a raw config max directly.
+        from app.services.rebalance.deal_exchange_resolver import effective_counting_max
+        configured_max_concurrent = (bot.strategy_config or {}).get("max_concurrent_positions", 5)
+        max_concurrent = await effective_counting_max(db, bot, configured_max_concurrent)
         allowed = await _bull_flag_entry_gates(
             monitor, db, bot, open_positions, max_concurrent,
         )
@@ -347,8 +354,11 @@ async def _bull_flag_entry_gates(
     # scanner path — a bot must get the same gate decision on both entry paths.
     if getattr(bot, "bot_rebalancer_enabled", False) and bot.account_id is not None:
         try:
+            from app.services.rebalance.deal_exchange_resolver import load_bot_derived_state
             from app.services.rebalance.rebalancer_gates import (
+                borrowed_slot_exempt_actual_pct,
                 bot_overweight_actual_pct,
+                bot_overweight_allowance_pct,
                 get_bot_rebalancer_group,
             )
             from app.trading_engine.position_quote import compute_budget_utilization
@@ -362,12 +372,29 @@ async def _bull_flag_entry_gates(
             )
             actual_pct = bot_overweight_actual_pct(bot, utilization)
             if actual_pct is not None:
+                # Step 1c (B2): ONE allowance basis shared with the
+                # scanner gate — configured % + net borrowed slots x
+                # configured slice (was: target % alone, a pre-existing
+                # divergence from the scanner path). Positions opened
+                # under currently-borrowed slots are exempt: when the
+                # exempt measurement exists it replaces the actual.
+                _dx_state = await load_bot_derived_state(db, bot)
+                _net_slots = _dx_state.net_borrowed_slots if _dx_state else 0
+                _allowed_pct = bot_overweight_allowance_pct(bot, _net_slots)
+                if _net_slots > 0:
+                    _exempt_pct = await borrowed_slot_exempt_actual_pct(
+                        monitor.exchange, bot, open_positions,
+                        (bot.strategy_config or {}).get("max_concurrent_positions", 5),
+                        _net_slots,
+                    )
+                    if _exempt_pct is not None:
+                        actual_pct = _exempt_pct
                 target = float(getattr(bot, "bot_rebalancer_target_pct", 0) or 0)
-                if target > 0 and actual_pct > target + _tolerance:
+                if target > 0 and actual_pct > _allowed_pct + _tolerance:
                     logger.info(
                         "  ⏸ Bull flag rebalancer: %s overweight "
-                        "(%.1f%% > target %.1f%% + tol %.1f%%) — skip entries",
-                        bot.name, actual_pct, target, _tolerance,
+                        "(%.1f%% > allowance %.1f%% + tol %.1f%%) — skip entries",
+                        bot.name, actual_pct, _allowed_pct, _tolerance,
                     )
                     await db.commit()
                     return False

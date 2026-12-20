@@ -70,6 +70,10 @@ async def _calculate_batch_budget(monitor, db: AsyncSession, bot: Bot, open_posi
 
     reserved_balance = bot.get_reserved_balance(aggregate_value)
     max_concurrent_deals = raw_max_concurrent_deals
+    # Step 1c (T2): without the soft ceiling the counting max comes from
+    # the deal-exchange resolver (configured + net borrowed slots); the
+    # sizing max stays on the raw configured basis either way.
+    sizing_max_concurrent_deals = raw_max_concurrent_deals
     if is_soft_ceiling_enabled(bot):
         ctx = TradeContext(
             db=db, exchange=monitor.exchange, trading_client=None,
@@ -77,13 +81,21 @@ async def _calculate_batch_budget(monitor, db: AsyncSession, bot: Bot, open_posi
             current_price=0.0, strategy=strategy,
         )
         max_concurrent_deals = await calculate_soft_ceiling(ctx, aggregate_value)
-        bot.soft_ceiling_effective_max = max_concurrent_deals
+        sizing_max_concurrent_deals = (
+            ctx.sizing_max_deals if ctx.sizing_max_deals is not None else max_concurrent_deals
+        )
+        bot.soft_ceiling_effective_max = sizing_max_concurrent_deals
+    else:
+        from app.services.rebalance.deal_exchange_resolver import effective_counting_max
+        max_concurrent_deals = await effective_counting_max(db, bot, raw_max_concurrent_deals)
     budget_pct = bot.budget_percentage
     # Direction-aware (shorts deploy quote into short_total_sold_quote, not
     # total_quote_spent) — single source of truth in trading_engine.position_quote.
     total_in_positions = sum(deployed_quote(p) for p in open_positions)
     available_budget = reserved_balance - total_in_positions
-    min_per_position = reserved_balance / max(max_concurrent_deals, 1)
+    # The min-per-position divisor is a SIZING figure: pre-exchange basis
+    # only (consumer-trace #15 / trap T2), never the counting max.
+    min_per_position = reserved_balance / max(sizing_max_concurrent_deals, 1)
 
     has_allocation_room = available_budget >= min_per_position
     has_actual_balance = actual_available >= min_per_position
@@ -113,6 +125,7 @@ async def _calculate_batch_budget(monitor, db: AsyncSession, bot: Bot, open_posi
         "min_per_position": min_per_position,
         "has_budget_for_new": has_budget_for_new,
         "max_concurrent_deals": max_concurrent_deals,
+        "sizing_max_concurrent_deals": sizing_max_concurrent_deals,
         "raw_max_concurrent_deals": raw_max_concurrent_deals,
         "aggregate_value": aggregate_value,
     }
@@ -362,10 +375,15 @@ async def _execute_batch_analysis(
 
     Returns results dict keyed by product_id.
     """
-    # Calculate per-position budget for AI analysis
+    # Calculate per-position budget for AI analysis. Step 1c (T2): the
+    # per-position split divisor is the SIZING max (pre-exchange basis),
+    # never budget_info's counting max.
     max_concurrent_deals = budget_info.get(
-        "max_concurrent_deals",
-        max(bot.strategy_config.get("max_concurrent_deals", 1), 1),
+        "sizing_max_concurrent_deals",
+        budget_info.get(
+            "max_concurrent_deals",
+            max(bot.strategy_config.get("max_concurrent_deals", 1), 1),
+        ),
     )
     quote_currency = bot.get_quote_currency()
     aggregate_value = budget_info.get("aggregate_value")

@@ -1483,7 +1483,9 @@ class TestGetBotStats:
             result = await get_bot_stats(bot_id=bot.id, db=db_session, current_user=user)
 
         client.calculate_market_budget.assert_awaited_once_with("USDC")
-        calculate.assert_called_once_with(bot, [], {}, {"USDC": 48.0})
+        # Step 1c: the router also passes the deal-exchange counting max
+        # (this bot has no exchange group, so it resolves to configured 2).
+        calculate.assert_called_once_with(bot, [], {}, {"USDC": 48.0}, counting_max_deals=2)
         assert result.insufficient_funds is False
         assert result.budget_data_available is True
 

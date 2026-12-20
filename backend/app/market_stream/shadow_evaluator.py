@@ -203,7 +203,12 @@ class ShadowStrategyEvaluator:
             if product_id not in bot.get_trading_pairs():
                 return "product is no longer configured"
             config = bot.strategy_config or {}
-            max_concurrent_deals = max(int(config.get("max_concurrent_deals", 1) or 1), 1)
+            # Step 1c (B1): capacity counts against the deal-exchange
+            # counting max (configured + net borrowed slots); the floor
+            # of 1 applies to the configured basis before slots are added.
+            from app.services.rebalance.deal_exchange_resolver import effective_counting_max
+            configured_max = max(int(config.get("max_concurrent_deals", 1) or 1), 1)
+            max_concurrent_deals = await effective_counting_max(db, bot, configured_max)
             if open_position_count >= max_concurrent_deals:
                 return "bot has no capacity for a new position"
             if self.rebalancer_gate_predicate(bot.id) or self.rebalancer_overweight_predicate(bot.id):

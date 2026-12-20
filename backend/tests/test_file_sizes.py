@@ -24,12 +24,9 @@ MAX_FILE_LINES = 1130
 MAX_FUNCTION_LINES = 220
 
 # Pure-data modules (tables/constants, no logic) — exempt from the file cap.
-# Add entries sparingly.
-FILE_EXEMPT: set = {
-    # Fallback mirror of the seed's DEFAULT_CONTENT_SOURCES (two dicts and a
-    # list, no logic); its size is set by the source catalog, not by code.
-    "news_data/news_sources.py",
-}
+# Add entries sparingly. (Empty since the Python L2 split broke the
+# 1,329-line news_sources.py into per-family modules under the cap.)
+FILE_EXEMPT: set = set()
 
 
 def _iter_py_files():
