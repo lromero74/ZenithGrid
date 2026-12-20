@@ -3,6 +3,17 @@ Bot Budget Rebalancer Router
 
 GET  /api/bots/rebalancer?account_id=...
     Returns all currency groups for the account, each with participating bots.
+    Per group: the deal_exchange_enabled flag. Per bot: the deal-exchange
+    derived figures (net borrowed slots, effective % with its derivation
+    inputs, dust) from the ONE derivation in
+    app.services.rebalance.deal_exchange — identity values when the bot has
+    no exchange activity, null when a figure cannot be computed.
+
+GET  /api/bots/rebalancer/ledger?account_id=...&group_id=...&limit=&offset=
+    Paginated deal-exchange ledger (events with legs), newest first,
+    account_id-scoped. Born dual-stack with the Rust mirror in
+    backend-rs/src/routes/bots.rs (Step 1d) so the audit panel reads the
+    same shape whichever stack serves it.
 
 PUT  /api/bots/rebalancer
     Saves the rebalancer state: updates group settings + each bot's
@@ -11,11 +22,13 @@ PUT  /api/bots/rebalancer
 
 import logging
 from collections import defaultdict
-from typing import Any, Dict, List
+from fractions import Fraction
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.auth.dependencies import get_current_user, Perm, require_permission
 from app.bot_routers.schemas import BotResponse, BotRebalancerSaveRequest
@@ -23,15 +36,109 @@ from app.bot_routers.bot_crud_router import sanitize_bot_response
 from app.database import get_db
 from app.models import Account, Bot, User
 from app.models.trading import BotRebalancerGroup
+from app.models.trading_activity import DealExchangeEvent
 from app.services.rebalance.adaptive_budgets import ADAPTIVE_INTENSITIES
+from app.services.rebalance.deal_exchange import Participant
+from app.services.rebalance.deal_exchange_db import load_derived_state
 from app.services.rebalance.dynamic_max import resolve_visible_dynamic_max_status
 from app.services.rebalance.rebalancer_gates import is_rebalancer_gated, is_rebalancer_bot_overweight
 from app.services.rebalance.soft_block_weights import get_effective_rebalancer_weights
 from app.services.account.account_access import accessible_accounts_filter
+from app.trading_engine.soft_ceiling_config import get_configured_max_concurrent_deals
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["bot-rebalancer"])
+
+
+def _configured_max_deals(bot: Bot) -> Optional[int]:
+    """The bot's configured max concurrent deals, or None if unreadable."""
+    try:
+        return get_configured_max_concurrent_deals(bot.strategy_config or {})
+    except Exception:
+        return None
+
+
+def _exchange_participant(bot: Bot) -> Participant:
+    """Derivation inputs for one bot: configured target % + configured max.
+
+    The target goes through str(float(...)) exactly like the counting
+    resolver, so the GET's effective % and the engine's counting basis are
+    the same number. Open deals do not affect the slot derivation.
+    """
+    target = bot.bot_rebalancer_target_pct
+    return Participant(
+        bot_id=bot.id,
+        target_pct=Fraction(str(float(target))) if target is not None else Fraction(0),
+        max_deals=_configured_max_deals(bot) or 1,
+        open_deals=0,
+    )
+
+
+async def _load_exchange_states(
+    db: AsyncSession, account_id: int, group: Optional[BotRebalancerGroup],
+    currency_bots: List[Bot],
+) -> Optional[Dict[int, Any]]:
+    """Derived exchange state per bot for one group, or None.
+
+    None means "not computable" (no group row to scope the ledger read, or
+    the read failed): callers serve identity values only when there is no
+    group at all, and nulls when a group exists but its derivation failed —
+    never a fabricated number (synthesis §9).
+    """
+    if group is None:
+        return {}
+    try:
+        participants = [_exchange_participant(b) for b in currency_bots]
+        return await load_derived_state(db, account_id, group.id, participants)
+    except Exception as exc:
+        logger.warning(
+            "Deal-exchange derivation failed for account %s group %s: %s",
+            account_id, group.id, exc,
+        )
+        return None
+
+
+def _exchange_fields(bot: Bot, state: Any, computable: bool) -> Dict[str, Any]:
+    """The per-bot deal-exchange response fields for one derived state.
+
+    `state` is the bot's DerivedState (identity when it has no ledger
+    activity). With computable=False every derived figure is null.
+    """
+    configured_max = _configured_max_deals(bot)
+    target = bot.bot_rebalancer_target_pct
+    if not computable:
+        return {
+            "configured_max_deals": configured_max,
+            "effective_max_deals": None,
+            "deal_exchange_net_slots": None,
+            "deal_exchange_points_gained": None,
+            "deal_exchange_points_surrendered": None,
+            "deal_exchange_dust_balance": None,
+            "deal_exchange_effective_pct": None,
+        }
+    if state is None:  # no group row: identity by definition
+        net_slots, gained, surrendered, dust = 0, 0.0, 0.0, 0.0
+        effective_pct = float(target) if target is not None else None
+    else:
+        net_slots = state.net_borrowed_slots
+        gained = float(state.points_gained)
+        surrendered = float(state.points_surrendered)
+        dust = float(state.dust_balance)
+        # Without a configured target there is no basis for an effective %:
+        # null ("not computable"), never a fabricated number.
+        effective_pct = float(state.effective_pct) if target is not None else None
+    return {
+        "configured_max_deals": configured_max,
+        "effective_max_deals": (
+            max(0, configured_max + net_slots) if configured_max is not None else None
+        ),
+        "deal_exchange_net_slots": net_slots,
+        "deal_exchange_points_gained": gained,
+        "deal_exchange_points_surrendered": surrendered,
+        "deal_exchange_dust_balance": dust,
+        "deal_exchange_effective_pct": effective_pct,
+    }
 
 
 @router.get("/rebalancer")
@@ -81,6 +188,10 @@ async def get_rebalancer_state(
         except Exception as exc:
             logger.warning("Effective rebalancer weights failed open for account %s: %s", account_id, exc)
             effective = {}
+        # Deal-exchange derived figures for this group (Step 1d): one
+        # derivation over the group's scoped ledger; identity for bots
+        # with no exchange activity, nulls if the derivation failed.
+        exchange_states = await _load_exchange_states(db, account_id, group, currency_bots)
         bot_list = []
         for b in currency_bots:
             bot_resp = BotResponse.model_validate(b)
@@ -92,6 +203,8 @@ async def get_rebalancer_state(
             weights = effective.get(b.id)
             dumped["soft_blocked"] = bool(weights["soft_blocked"]) if weights else False
             dumped["effective_pct"] = float(weights["effective_pct"]) if weights else None
+            state = exchange_states.get(b.id) if exchange_states is not None else None
+            dumped.update(_exchange_fields(b, state, exchange_states is not None))
             bot_list.append(dumped)
 
         ceiling = group.max_total_pct if group else 100.0
@@ -110,6 +223,7 @@ async def get_rebalancer_state(
             "overweight_tolerance_pct": group.overweight_tolerance_pct if group else 5.0,
             "enabled": group.enabled if group else True,
             "adaptive_enabled": bool(getattr(group, "adaptive_enabled", False)) if group else False,
+            "deal_exchange_enabled": bool(getattr(group, "deal_exchange_enabled", False)) if group else False,
             "adaptive_intensity": (getattr(group, "adaptive_intensity", "medium") or "medium") if group else "medium",
             "max_floor_pct": floor,
             "dynamic_max_enabled": bool(getattr(group, "dynamic_max_enabled", False)) if group else False,
@@ -121,6 +235,79 @@ async def get_rebalancer_state(
             "bots": bot_list,
         })
     return result
+
+
+@router.get("/rebalancer/ledger")
+async def get_deal_exchange_ledger(
+    account_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    group_id: Optional[int] = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> Dict[str, Any]:
+    """
+    Paginated deal-exchange ledger for one account, newest first.
+
+    Every query is scoped by account_id in the query itself (hard repo
+    rule): another account's events never load, even when their group_id
+    points at this account's group. Events carry their lender legs; the
+    Step 1e audit panel consumes this shape.
+    """
+    acc_q = await db.execute(
+        select(Account).where(
+            Account.id == account_id,
+            accessible_accounts_filter(current_user.id),
+        )
+    )
+    if not acc_q.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    filters = [DealExchangeEvent.account_id == account_id]
+    if group_id is not None:
+        filters.append(DealExchangeEvent.group_id == group_id)
+
+    total = await db.scalar(
+        select(func.count()).select_from(DealExchangeEvent).where(*filters)
+    )
+    rows_q = await db.execute(
+        select(DealExchangeEvent, BotRebalancerGroup.base_currency)
+        .outerjoin(
+            BotRebalancerGroup,
+            (BotRebalancerGroup.id == DealExchangeEvent.group_id)
+            & (BotRebalancerGroup.account_id == DealExchangeEvent.account_id),
+        )
+        .options(selectinload(DealExchangeEvent.legs))
+        .where(*filters)
+        .order_by(DealExchangeEvent.id.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    events = []
+    for event, base_currency in rows_q.all():
+        events.append({
+            "id": event.id,
+            "group_id": event.group_id,
+            "base_currency": base_currency,
+            "kind": event.kind,
+            "cycle_key": event.cycle_key,
+            "borrower_bot_id": event.borrower_bot_id,
+            "borrower_points": float(event.borrower_points),
+            "dust_after": float(event.dust_after) if event.dust_after is not None else None,
+            "reverses_event_id": event.reverses_event_id,
+            "created_at": event.created_at.isoformat() if event.created_at else None,
+            "legs": [
+                {
+                    "lender_bot_id": leg.lender_bot_id,
+                    "slots": leg.slots,
+                    "points": float(leg.points),
+                    "dust_spent": float(leg.dust_spent),
+                    "dust_created": float(leg.dust_created),
+                }
+                for leg in event.legs
+            ],
+        })
+    return {"events": events, "total": int(total or 0), "limit": limit, "offset": offset}
 
 
 @router.put("/rebalancer")

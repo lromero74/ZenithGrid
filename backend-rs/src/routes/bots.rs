@@ -28,6 +28,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
 use chrono::NaiveDateTime;
+use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -84,6 +85,10 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/bots/rebalancer",
             get(get_rebalancer_state).put(save_rebalancer),
+        )
+        .route(
+            "/api/bots/rebalancer/ledger",
+            get(get_deal_exchange_ledger),
         )
         .route("/api/bots/validate-config", post(validate_bot_config))
         .route(
@@ -4192,6 +4197,7 @@ async fn get_worst_case_minimum(
 
 #[derive(sqlx::FromRow)]
 struct RebalancerGroupRow {
+    id: i32,
     base_currency: String,
     max_total_pct: f64,
     overweight_tolerance_pct: f64,
@@ -4218,6 +4224,9 @@ struct RebalancerGroupRow {
     dm_calm_streak: Option<i32>,
     dm_state: Option<String>,
     dm_computed_at: Option<NaiveDateTime>,
+    // Deal-exchange flag (migration 121): served on the GET alongside the
+    // per-bot derived figures (see derive_exchange_states).
+    deal_exchange_enabled: bool,
 }
 
 /// Zero blocked ids, scale survivors pro-rata to preserve the total.
@@ -4335,6 +4344,234 @@ async fn effective_rebalancer_weights(
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// Deal-exchange derivation (Step 1d): exact mirror of
+// app/services/rebalance/deal_exchange.py::derive_state, fed by the same
+// account+group-scoped ledger read as deal_exchange_db.load_exchange_events.
+//
+// The ledger stores numeric(12,6); columns are cast to text and parsed into
+// rust_decimal::Decimal so every sum is exact decimal arithmetic — the same
+// rationals Python's Fraction replay produces — with no float drift. The
+// derivation replays the full append-only ledger: borrows add,
+// giveback_reversals subtract exactly what their legs record as restored,
+// unknown kinds are ignored (forward-compat, like Python).
+// ---------------------------------------------------------------------------
+
+#[derive(sqlx::FromRow)]
+struct ExchangeEventRow {
+    id: i64,
+    kind: String,
+    borrower_bot_id: i32,
+    borrower_points: String,
+}
+
+#[derive(sqlx::FromRow)]
+struct ExchangeLegRow {
+    event_id: i64,
+    lender_bot_id: i32,
+    slots: i32,
+    points: String,
+    dust_spent: String,
+    dust_created: String,
+}
+
+#[derive(Clone, Default)]
+struct ExchangeDerived {
+    net_borrowed_slots: i64,
+    points_gained: Decimal,
+    points_surrendered: Decimal,
+    dust_balance: Decimal,
+    effective_pct: Decimal,
+}
+
+fn dec_from_text(text: &str) -> Decimal {
+    text.parse::<Decimal>().unwrap_or(Decimal::ZERO)
+}
+
+fn dec_to_f64(d: Decimal) -> f64 {
+    d.to_string().parse::<f64>().unwrap_or(0.0)
+}
+
+/// Replay the group's ledger events over `bots` (the derivation's
+/// participants: target % via Python's str(float) repr, like the counting
+/// resolver). Bots with no ledger rows derive to their configured values.
+fn derive_exchange_states(
+    events: &[ExchangeEventRow],
+    legs: &[ExchangeLegRow],
+    bots: &[&BotRow],
+) -> HashMap<i32, ExchangeDerived> {
+    let mut legs_by_event: HashMap<i64, Vec<&ExchangeLegRow>> = HashMap::new();
+    for leg in legs {
+        legs_by_event.entry(leg.event_id).or_default().push(leg);
+    }
+    let mut gained: HashMap<i32, Decimal> = HashMap::new();
+    let mut surrendered: HashMap<i32, Decimal> = HashMap::new();
+    let mut dust: HashMap<i32, Decimal> = HashMap::new();
+    let mut net: HashMap<i32, i64> = HashMap::new();
+    for event in events {
+        let sign: i64 = match event.kind.as_str() {
+            "borrow" => 1,
+            "giveback_reversal" => -1,
+            _ => continue,
+        };
+        let borrower_points = dec_from_text(&event.borrower_points);
+        let gained_entry = gained.entry(event.borrower_bot_id).or_default();
+        *gained_entry = if sign > 0 {
+            *gained_entry + borrower_points
+        } else {
+            *gained_entry - borrower_points
+        };
+        *net.entry(event.borrower_bot_id).or_default() += sign;
+        if let Some(event_legs) = legs_by_event.get(&event.id) {
+            for leg in event_legs {
+                let points = dec_from_text(&leg.points);
+                let surrendered_entry = surrendered.entry(leg.lender_bot_id).or_default();
+                *surrendered_entry = if sign > 0 {
+                    *surrendered_entry + points
+                } else {
+                    *surrendered_entry - points
+                };
+                let dust_delta = dec_from_text(&leg.dust_created) - dec_from_text(&leg.dust_spent);
+                let dust_entry = dust.entry(leg.lender_bot_id).or_default();
+                *dust_entry = if sign > 0 {
+                    *dust_entry + dust_delta
+                } else {
+                    *dust_entry - dust_delta
+                };
+                *net.entry(leg.lender_bot_id).or_default() -= sign * i64::from(leg.slots);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for bot in bots {
+        let target = bot
+            .bot_rebalancer_target_pct
+            .map(|t| dec_from_text(&py_repr_float(t)))
+            .unwrap_or(Decimal::ZERO);
+        let g = gained.get(&bot.id).copied().unwrap_or(Decimal::ZERO);
+        let s = surrendered.get(&bot.id).copied().unwrap_or(Decimal::ZERO);
+        out.insert(
+            bot.id,
+            ExchangeDerived {
+                net_borrowed_slots: net.get(&bot.id).copied().unwrap_or(0),
+                points_gained: g,
+                points_surrendered: s,
+                dust_balance: dust.get(&bot.id).copied().unwrap_or(Decimal::ZERO),
+                effective_pct: target + g - s,
+            },
+        );
+    }
+    out
+}
+
+/// Load the group's full ledger (events + legs), oldest first, scoped by
+/// account_id AND group_id in the query itself. None on any read failure:
+/// the GET then serves nulls for the derived figures ("not computable"),
+/// never fabricated identity numbers.
+async fn load_exchange_states(
+    state: &AppState,
+    account_id: i32,
+    group_id: i32,
+    bots: &[&BotRow],
+) -> Option<HashMap<i32, ExchangeDerived>> {
+    let events: Vec<ExchangeEventRow> = sqlx::query_as(
+        "SELECT id, kind, borrower_bot_id, borrower_points::text AS borrower_points \
+         FROM trading.deal_exchange_events WHERE account_id = $1 AND group_id = $2 \
+         ORDER BY id",
+    )
+    .bind(account_id)
+    .bind(group_id)
+    .fetch_all(&state.db)
+    .await
+    .ok()?;
+    let ids: Vec<i64> = events.iter().map(|e| e.id).collect();
+    let legs: Vec<ExchangeLegRow> = sqlx::query_as(
+        "SELECT event_id, lender_bot_id, slots, points::text AS points, \
+         dust_spent::text AS dust_spent, dust_created::text AS dust_created \
+         FROM trading.deal_exchange_legs WHERE event_id = ANY($1) ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(&state.db)
+    .await
+    .ok()?;
+    Some(derive_exchange_states(&events, &legs, bots))
+}
+
+/// `get_configured_max_concurrent_deals` (soft_ceiling_config.py): the
+/// first truthy of max_concurrent_deals / max_concurrent_positions, else 1.
+/// None when the stored config cannot yield an int (Python raises; the
+/// Python GET's helper reports None the same way).
+fn configured_max_deals(bot: &BotRow) -> Option<i64> {
+    let Some(cfg) = &bot.strategy_config else {
+        return Some(1);
+    };
+    let Some(obj) = cfg.as_object() else {
+        return None;
+    };
+    for key in ["max_concurrent_deals", "max_concurrent_positions"] {
+        if let Some(v) = obj.get(key).filter(|v| py_truthy(v)) {
+            return match v {
+                Value::Bool(b) => Some(i64::from(*b)),
+                Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+                Value::String(s) => s.trim().parse::<i64>().ok(),
+                _ => None,
+            };
+        }
+    }
+    Some(1)
+}
+
+/// The per-bot deal-exchange response fields. `states` None = the group's
+/// derivation failed: every derived figure is null ("not computable",
+/// synthesis §9), never a fabricated number. With a state, a bot with no
+/// configured target still gets null for the effective % (no basis).
+fn exchange_fields(
+    bot: &BotRow,
+    states: Option<&HashMap<i32, ExchangeDerived>>,
+) -> Vec<(&'static str, Value)> {
+    let configured = configured_max_deals(bot);
+    let configured_json = configured.map_or(Value::Null, |m| json!(m));
+    let Some(st) = states.and_then(|map| map.get(&bot.id)) else {
+        return vec![
+            ("configured_max_deals", configured_json),
+            ("effective_max_deals", Value::Null),
+            ("deal_exchange_net_slots", Value::Null),
+            ("deal_exchange_points_gained", Value::Null),
+            ("deal_exchange_points_surrendered", Value::Null),
+            ("deal_exchange_dust_balance", Value::Null),
+            ("deal_exchange_effective_pct", Value::Null),
+        ];
+    };
+    vec![
+        ("configured_max_deals", configured_json),
+        (
+            "effective_max_deals",
+            configured.map_or(Value::Null, |m| json!((m + st.net_borrowed_slots).max(0))),
+        ),
+        ("deal_exchange_net_slots", json!(st.net_borrowed_slots)),
+        (
+            "deal_exchange_points_gained",
+            json!(dec_to_f64(st.points_gained)),
+        ),
+        (
+            "deal_exchange_points_surrendered",
+            json!(dec_to_f64(st.points_surrendered)),
+        ),
+        (
+            "deal_exchange_dust_balance",
+            json!(dec_to_f64(st.dust_balance)),
+        ),
+        (
+            "deal_exchange_effective_pct",
+            if bot.bot_rebalancer_target_pct.is_some() {
+                json!(dec_to_f64(st.effective_pct))
+            } else {
+                Value::Null
+            },
+        ),
+    ]
+}
+
 /// GET /api/bots/rebalancer: currency groups for an accessible account.
 async fn get_rebalancer_state(
     State(state): State<AppState>,
@@ -4358,9 +4595,10 @@ async fn get_rebalancer_state(
     .fetch_all(&state.db)
     .await?;
     let groups: Vec<RebalancerGroupRow> = sqlx::query_as(
-        "SELECT base_currency, max_total_pct, overweight_tolerance_pct, enabled, adaptive_enabled, \
+        "SELECT id, base_currency, max_total_pct, overweight_tolerance_pct, enabled, adaptive_enabled, \
          adaptive_intensity, max_floor_pct, dynamic_max_enabled, dynamic_max_suggest_only, \
-         dm_effective_max_pct, dm_stress, dm_calm_streak, dm_state, dm_computed_at \
+         dm_effective_max_pct, dm_stress, dm_calm_streak, dm_state, dm_computed_at, \
+         deal_exchange_enabled \
          FROM trading.bot_rebalancer_groups WHERE account_id = $1",
     )
     .bind(account_id)
@@ -4394,6 +4632,16 @@ async fn get_rebalancer_state(
             &junction_cache,
         )
         .await;
+        // Deal-exchange derived figures for this group (Step 1d): one
+        // derivation over the group's scoped ledger; identity for bots
+        // with no exchange activity, nulls if the derivation failed. No
+        // group row = identity by definition (empty-ledger derivation).
+        let exchange_states: Option<HashMap<i32, ExchangeDerived>> = match group {
+            Some(g) => {
+                load_exchange_states(&state, account_id, g.id, &by_currency[&currency]).await
+            }
+            None => Some(derive_exchange_states(&[], &[], &by_currency[&currency])),
+        };
         let mut bot_list = Vec::new();
         for bot in &by_currency[&currency] {
             let junction = junction_cache.get(&bot.id).cloned().unwrap_or_default();
@@ -4408,6 +4656,9 @@ async fn get_rebalancer_state(
                         map.insert("soft_blocked".to_string(), json!(false));
                         map.insert("effective_pct".to_string(), Value::Null);
                     }
+                }
+                for (key, value) in exchange_fields(bot, exchange_states.as_ref()) {
+                    map.insert(key.to_string(), value);
                 }
             }
             bot_list.push(dumped);
@@ -4441,6 +4692,7 @@ async fn get_rebalancer_state(
             "overweight_tolerance_pct": group.map_or(5.0, |g| g.overweight_tolerance_pct),
             "enabled": group.is_none_or(|g| g.enabled),
             "adaptive_enabled": group.is_some_and(|g| g.adaptive_enabled),
+            "deal_exchange_enabled": group.is_some_and(|g| g.deal_exchange_enabled),
             "adaptive_intensity": group.map_or("medium".to_string(), |g| g.adaptive_intensity.clone()),
             "max_floor_pct": floor,
             "dynamic_max_enabled": group.is_some_and(|g| g.dynamic_max_enabled),
@@ -4453,6 +4705,133 @@ async fn get_rebalancer_state(
         }));
     }
     Ok(Json(Value::Array(out)))
+}
+
+#[derive(sqlx::FromRow)]
+struct LedgerEventRow {
+    id: i64,
+    group_id: i32,
+    base_currency: Option<String>,
+    kind: String,
+    cycle_key: String,
+    borrower_bot_id: i32,
+    borrower_points: String,
+    dust_after: Option<String>,
+    reverses_event_id: Option<i64>,
+    created_at: Option<NaiveDateTime>,
+}
+
+#[derive(sqlx::FromRow)]
+struct LedgerLegRow {
+    event_id: i64,
+    lender_bot_id: i32,
+    slots: i32,
+    points: String,
+    dust_spent: String,
+    dust_created: String,
+}
+
+/// GET /api/bots/rebalancer/ledger: paginated deal-exchange ledger for one
+/// account, newest first, events with their lender legs. Mirror of
+/// bot_rebalancer_router.get_deal_exchange_ledger (Step 1d: born dual-stack
+/// so the audit panel reads the same shape whichever stack serves it).
+/// Every query is scoped by account_id in the query itself — another
+/// account's events never load, even when their group_id points at this
+/// account's group (the group join is account-matched too).
+async fn get_deal_exchange_ledger(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let account_id = p.query_req_int("account_id");
+    let group_id = p.query_opt_int("group_id");
+    let limit = p.query_int("limit", 50, Some(1), Some(200));
+    let offset = p.query_int("offset", 0, Some(0), None);
+    p.finish()?;
+    let account_id = id_i32(account_id.expect("validated"))?;
+    let group_id = group_id.map(id_i32).transpose()?;
+
+    let accessible = accessible_account_ids(&state.db, user.user.id).await?;
+    if !accessible.contains(&account_id) {
+        return Err(ApiError::not_found("Account not found"));
+    }
+
+    let mut count_sql =
+        String::from("SELECT COUNT(*) FROM trading.deal_exchange_events WHERE account_id = $1");
+    if group_id.is_some() {
+        count_sql.push_str(" AND group_id = $2");
+    }
+    let mut count_q = sqlx::query_as::<_, (i64,)>(&count_sql).bind(account_id);
+    if let Some(g) = group_id {
+        count_q = count_q.bind(g);
+    }
+    let (total,) = count_q.fetch_one(&state.db).await?;
+
+    let mut sql = String::from(
+        "SELECT e.id, e.group_id, g.base_currency, e.kind, e.cycle_key, \
+         e.borrower_bot_id, e.borrower_points::text AS borrower_points, \
+         e.dust_after::text AS dust_after, e.reverses_event_id, e.created_at \
+         FROM trading.deal_exchange_events e \
+         LEFT JOIN trading.bot_rebalancer_groups g \
+         ON g.id = e.group_id AND g.account_id = e.account_id \
+         WHERE e.account_id = $1",
+    );
+    let mut n = 1;
+    if group_id.is_some() {
+        n += 1;
+        sql.push_str(&format!(" AND e.group_id = ${n}"));
+    }
+    sql.push_str(&format!(" ORDER BY e.id DESC LIMIT ${} OFFSET ${}", n + 1, n + 2));
+    let mut q = sqlx::query_as::<_, LedgerEventRow>(&sql).bind(account_id);
+    if let Some(g) = group_id {
+        q = q.bind(g);
+    }
+    let rows = q.bind(limit).bind(offset).fetch_all(&state.db).await?;
+
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let legs: Vec<LedgerLegRow> = sqlx::query_as(
+        "SELECT event_id, lender_bot_id, slots, points::text AS points, \
+         dust_spent::text AS dust_spent, dust_created::text AS dust_created \
+         FROM trading.deal_exchange_legs WHERE event_id = ANY($1) ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(&state.db)
+    .await?;
+    let mut legs_by_event: HashMap<i64, Vec<Value>> = HashMap::new();
+    for leg in legs {
+        legs_by_event.entry(leg.event_id).or_default().push(json!({
+            "lender_bot_id": leg.lender_bot_id,
+            "slots": leg.slots,
+            "points": dec_to_f64(dec_from_text(&leg.points)),
+            "dust_spent": dec_to_f64(dec_from_text(&leg.dust_spent)),
+            "dust_created": dec_to_f64(dec_from_text(&leg.dust_created)),
+        }));
+    }
+    let events: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.id,
+                "group_id": r.group_id,
+                "base_currency": r.base_currency,
+                "kind": r.kind,
+                "cycle_key": r.cycle_key,
+                "borrower_bot_id": r.borrower_bot_id,
+                "borrower_points": dec_to_f64(dec_from_text(&r.borrower_points)),
+                "dust_after": r.dust_after.as_deref().map(|t| dec_to_f64(dec_from_text(t))),
+                "reverses_event_id": r.reverses_event_id,
+                "created_at": r.created_at.map(|d| isoformat(&d)),
+                "legs": legs_by_event.remove(&r.id).unwrap_or_default(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "events": events,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    })))
 }
 
 /// PUT /api/bots/rebalancer: upsert the group, apply slot budgets.

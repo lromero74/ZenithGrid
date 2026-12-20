@@ -390,7 +390,7 @@ evidence.
 - **S3 off-site backups: ON HOLD** (maintainer, cost). Do not
   re-propose as urgent.
 
-## 12. Deal-exchange rebalancing — design FINAL; build COMMISSIONED, steps 0 + 1a + 1b + 1c merged (PRs #104, #123, #125, #128), external-review fixes in this PR, steps 1d–2 building
+## 12. Deal-exchange rebalancing — design FINAL; build COMMISSIONED, steps 0 + 1a + 1b + 1c merged (PRs #104, #123, #125, #128), external-review fixes merged (PR #129), step 1d in this PR, steps 1e–2 building
 
 Commissioned by Louis Dec 19, 2026 (voice call): replace
 percent-first bot-group rebalancing with a deal-slot exchange
@@ -432,7 +432,11 @@ external-review (GPT) findings against steps 1b/1c are fixed in
 this PR — ledger IntegrityError conflation and rounding/replay
 source in the pass; the zero counting max and the resolver's
 fail-closed reversal in counting — see the top HANDOFF.md entry.
-Step 1d (Rust mirror + ledger GET endpoint) is building. The Q3
+Step 1d (Rust mirror of the derivation + the rebalancer GET
+exchange fields in both stacks + the dual-stack ledger GET
+endpoint) is in this PR — see the top HANDOFF.md entry,
+including the route-ledger regeneration caveat for the ship
+chain. The Q3
 equal-share reset of Louis's own bots was attempted as a
 standalone action and STOPPED with no writes: the live adaptive
 pass would have overwritten any set value within minutes, and
