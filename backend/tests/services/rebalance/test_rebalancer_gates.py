@@ -65,7 +65,10 @@ class TestGetBotRebalancerGroup:
         db.execute = AsyncMock(return_value=mock_result)
 
         result = await get_bot_rebalancer_group(db, 42, "USD")
-        assert result is fake_group
+        # The return is an immutable snapshot of the row's scalars, never
+        # the live row itself (a cached row detaches with its session).
+        assert result is not fake_group
+        assert result.overweight_tolerance_pct == 7.0
         # Cache is populated
         assert (42, "USD") in mod._group_cache
 
@@ -98,6 +101,7 @@ class TestGetBotRebalancerGroup:
         mod._group_cache[(42, "USD")] = (old_group, 0.0)  # monotonic=0 is ancient
 
         fresh_group = MagicMock()
+        fresh_group.overweight_tolerance_pct = 3.0
         mock_result = MagicMock()
         mock_result.scalar_one_or_none.return_value = fresh_group
         db = MagicMock()
@@ -105,7 +109,8 @@ class TestGetBotRebalancerGroup:
 
         from app.services.rebalance.rebalancer_gates import get_bot_rebalancer_group
         result = await get_bot_rebalancer_group(db, 42, "USD")
-        assert result is fresh_group
+        assert result is not old_group
+        assert result.overweight_tolerance_pct == 3.0
 
 
 class TestClearFlushesGroupCache:

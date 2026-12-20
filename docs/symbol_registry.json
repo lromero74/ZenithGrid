@@ -5715,6 +5715,7 @@
   "backend/app/services/rebalance/rebalancer_gates.py": {
     "classes": {},
     "functions": [
+      "_snapshot_group",
       "borrowed_slot_exempt_actual_pct",
       "bot_overweight_actual_pct",
       "bot_overweight_allowance_pct",
