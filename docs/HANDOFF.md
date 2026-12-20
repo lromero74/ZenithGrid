@@ -1,5 +1,92 @@
 # v5 worktree handoff
 
+## Update 2026-12-19 (deal-exchange Step 1a in this PR: ledger migration 121 + models + pure exchange engine + derivation — dormant, flag off)
+
+Second slice of the deal-exchange rebalancing build (design of
+record: `docs/planning/deal-exchange-rebalancing/`, DECISIONS.md
+governs). Nothing is wired to any tick, route, or UI in this PR;
+the group flag `deal_exchange_enabled` lands DEFAULT FALSE and
+nothing reads the ledger yet.
+
+What landed:
+- Migration 121 (`backend/migrations/121_deal_exchange_ledger.py`):
+  append-only `trading.deal_exchange_events` (one row per borrow
+  EVENT, account-scoped, unique (account_id, group_id, cycle_key))
+  + `trading.deal_exchange_legs` (one row per lender leg; dust moves
+  inside legs, never as its own event kind), plus
+  `bot_rebalancer_groups.deal_exchange_enabled`. Number 120 stays
+  reserved for the unmerged trade-hold branch so the two merge in
+  either order. Idempotent; FK ondelete per repo policy (account
+  CASCADE, group/borrower/lender/reverses RESTRICT, leg→event
+  CASCADE — bot deletion is blocked while loans reference it).
+- Models `DealExchangeEvent` / `DealExchangeLeg`
+  (`backend/app/models/trading_activity.py`) + the flag on
+  `BotRebalancerGroup`; `parity/schema.sql` updated to match (the
+  parity-schema-columns test caught the omission in gate review —
+  fixed in this PR); symbol registry regenerated.
+- Pure engine `backend/app/services/rebalance/deal_exchange.py`
+  (no DB, no I/O, exact Fraction arithmetic): `Participant`,
+  `slice_points` (configured % / configured max), `plan_borrow`
+  (one slot; borrower eligible only at its effective cap — demand
+  assumed per ruling Q4; BEST-FIT lender selection per Q1: least
+  waste single lender, else least-waste combination; a leg's cover
+  contribution spends the lender's dust first), `plan_giveback`
+  (one slot per call; trigger open < configured max while holding
+  borrowed slots; LIFO across events, largest-points leg first;
+  dust unwinds by BALANCE arithmetic from the current balance, any
+  shortfall reducing restored points), and `derive_state` — the ONE
+  derivation of net borrowed slots, points gained/surrendered, dust
+  balance, and effective % (configured + gained − surrendered) per
+  bot. `deal_exchange_db.py` is the thin account+group-scoped read
+  that feeds it.
+
+Adjudicated reading (coordinator-confirmed, pinned by tests): the
+derivation REPLAYS the full append-only ledger (borrows positive,
+reversal entries negative, legs recording what was actually
+restored) rather than filtering to unreversed rows — a pure
+open-rows filter provably breaks the design's own give-back dust
+rule when a lender's dust is spent by a later event before an
+earlier event reverses (it would drive dust negative and lose the
+shortfall-reduced restoration). With zero shortfall the two are
+arithmetically identical. "Open" is the derivation's OUTPUT, not a
+row filter; the DB read still loads strictly account+group scoped.
+
+Gate evidence: 32 new tests (engine + DB read) incl. the design's
+worked example (A borrows → B lends 2 slots best-fit, effective
+44/6/10) and a 400-step randomized conservation property test —
+sum(effective %) + sum(dust) == sum(configured %) exactly, after
+every step. Full rebalance directory 266 passed. Critical-path
+selector backend leg: 9717 passed, 4 failed — two proven
+pre-existing environmental failures (public-market-data pool
+shutdown; public-request caller counts — both reproduce on pristine
+main), one pre-existing defect from PR #106 (its
+test_gen_bot_strategy_data.py is not declared in test_paths.toml;
+flagged for that stream, untouched here), and the parity-schema
+omission above, fixed in this PR (schema test + 59 collateral tests
+green after the fix). The selector's parity leg cannot complete on
+the build VM: every Rust-dependent test errors at setup with
+FileNotFoundError 'cargo' (no Rust toolchain on the VM; 104
+non-Rust tests passed). This PR changes no route and no response
+shape — the rebalancer GET builds its response from an explicit
+field list, so the new flag column does not leak; field surfacing
+is Step 1d, in both stacks together. The migration's Postgres
+branch follows migration 076's proven pattern and was smoke-tested
+on SQLite (applies, idempotent); it has not yet run against
+Postgres — the ship chain's supervised migration sequence is where
+that happens, before any deploy.
+
+Next slices (queue item 12): 1b the exchange pass on the existing
+group tick (borrow/give-back execution against the ledger,
+eligibility from scoped inputs only, fail closed on a
+missing/non-positive reserved aggregate, minimal lifecycle
+settlement — bot deletion blocked by FK RESTRICT; group
+disable/delete and config-edit settlement still to design into the
+pass; settle the event-level `dust_after` column's use there, and
+make derive_state ignore unknown future event kinds); 1c the
+effective-max counting resolver at every cap site + overweight-gate
+remedy; 1d Rust mirror + parity; 1e slot-first tick UI + audit
+panel. Step 2 (Q3 force-compliance mechanism) after Step 1.
+
 ## Update 2026-12-19 (protective-exit regression fix: M2 guard narrowed, Python)
 
 An external read-only review of PR #111 (finding M2) caught an

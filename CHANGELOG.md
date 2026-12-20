@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- Foundations for deal-exchange rebalancing are in place, dormant and switched off: an append-only ledger records deal-slot borrows between bots in a rebalancer group (one borrow event with its lender legs, give-backs as linked reversals), and a pure exchange engine plans borrows and give-backs and derives each bot's effective percentage and dust balance from the ledger. Nothing is wired to trading yet, the per-group switch defaults off, and no bot's configured percentage or deal counts change.
+
 ### Fixed
 - Reporting surfaces no longer present "unknown" as a healthy concrete number. When a bot's budget calculation fails, its stats now mark the budget as unavailable (no funds flag, no utilisation percentage) instead of reporting "not insufficient funds, 0% used". The aggregate portfolio response names any failed sub-calculation in an `errors` map with `partial: true` while keeping the fallback values, so a failed lookup is distinguishable from a genuine zero. The PropGuard widget no longer invents default drawdown limits (4.5% / 9.0%) when the backend omits them; it shows "limit not loaded" and does not scale a drawdown bar to a made-up limit, and its 30-second status poll now ignores out-of-order responses.
 - Expense coverage no longer loses a savings target's reserved amount when the account balance is below zero: a reservation can never be negative, and items below a savings target that is short of its goal are now shown as gated by that target with their own income-based verdict, instead of every item below it being stamped blocked at 0% over a gap as small as one cent. A savings target that is a cent short no longer displays 100.0% coverage either; it shows its true percentage and the gap.
