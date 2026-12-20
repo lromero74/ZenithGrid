@@ -143,31 +143,27 @@ pub struct SoftCeilingInputs<'a> {
 /// in the caller): Python only reaches step 2 after the budget and enabled
 /// checks, so a config that would raise there never raises when it short-circuits.
 ///
-/// Returns the Python value. Python's disabled branch is `_shared.py`
-/// (deal-exchange Step 1c — before 1c it returned the raw config value;
-/// the port now matches the current code):
+/// Python's disabled branch (since deal-exchange step 1c) is `_shared.py`:
 ///     if not is_soft_ceiling_enabled(bot):
 ///         configured = int(strategy.config.get("max_concurrent_deals", 1) or 1)
-///         return configured  # + net borrowed slots via the resolver when
-///                            # a DB is present; this pure port has no DB,
-///                            # so it returns the configured int, exactly
-///                            # Python's no-DB result.
-/// The enabled branch returns the int `effective_max`.
+/// — the raw value is `int()`-coerced there, with a falsy value (missing,
+/// `None`, `0`, `""`) falling back to `1` first, so a string/None/float no
+/// longer leaks through unconverted. (Step 1c's counting resolver runs on
+/// top of this configured value at the Python boundary; the golden harness
+/// models the no-DB path, which returns it unchanged.) The enabled branch
+/// returns the int `effective_max`.
 pub fn calculate_soft_ceiling(
     inputs: &SoftCeilingInputs,
     multiplier: impl FnOnce() -> PyResult<f64>,
 ) -> PyResult<Value> {
     if !inputs.enabled {
-        // `int(config.get("max_concurrent_deals", 1) or 1)`: a missing key
-        // takes the `1` default and any falsy value (null/false/0/"")
-        // falls back to 1 before the int conversion.
-        let raw = inputs
-            .config
-            .get("max_concurrent_deals")
-            .filter(|v| truthy(v))
-            .cloned()
-            .unwrap_or_else(|| json!(1));
-        return Ok(json!(py_int(&raw)?));
+        // `int(config.get("max_concurrent_deals", 1) or 1)`: a falsy raw
+        // value takes the `1` fallback before the coercion.
+        let picked = match inputs.config.get("max_concurrent_deals") {
+            Some(v) if truthy(v) => v.clone(),
+            _ => json!(1),
+        };
+        return Ok(json!(py_int(&picked)?));
     }
     if inputs.total_budget <= 0.0 {
         return Ok(json!(1));

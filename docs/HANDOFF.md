@@ -34,15 +34,12 @@ What landed:
   stored values; targets go through Python-repr float formatting
   like the counting resolver. No float math in the derivation.
 - CI also caught a Rust-mirror gap left by step 1c:
-  `calculate_soft_ceiling`'s disabled branch in
-  `backend-rs/src/engine/signal/soft_ceiling.rs` still returned
-  the RAW config value, but 1c changed Python to
-  `int(config max or 1)` (plus the resolver). No earlier CI run
-  exercised it (the rust leg is path-filtered and only runs when
-  a PR touches backend-rs). The port now mirrors the current
-  Python (falsy -> 1, then the shared `py_int` conversion), and
-  its doc comment quotes the current code. The golden
-  `calculate_soft_ceiling` cases pin it.
+  `calculate_soft_ceiling`'s disabled branch in the Rust port
+  still returned the RAW config value after 1c changed Python
+  to `int(config max or 1)`. The ship chain fixed the port
+  independently in PR #130 (same semantics: falsy -> 1, then
+  `py_int`); this PR's duplicate fix was dropped in the merge
+  with main in favor of PR #130's version.
 - New endpoint GET /api/bots/rebalancer/ledger (paginated,
   newest first, optional group filter): events with their legs,
   account-scoped through the same account-access check as the
@@ -84,6 +81,119 @@ audit panel (consumes the ledger endpoint above); step 2 (Q3
 force-compliance mechanism) after that. Flagging a first group
 on in production remains a separate owner-directed act.
 
+## Update 2026-12-19 (update hold: Rust mirror of the stable-channel cap — QUEUE item 14 landed, pending merge)
+
+The Rust mirror owed by item 14 is built on branch
+`fix/update-hold-rust-mirror`, mirroring the Python semantics in
+`backend/app/routers/system_router.py` exactly (DECISIONS.md §3/§5):
+
+- `backend-rs/src/version.rs`: `read_release_channel()` runs
+  `git show origin/main:deployment/release-channel.json` inside
+  `latest_release_tag()`'s existing 30s-TTL computation (no new lock
+  domain, no per-request network). Three states — Absent (git-level
+  failure, nothing verified earlier → legacy newest-tag), Broken
+  (read succeeded, content invalid → offer nothing, latest =
+  current, warning logged), Ok (valid pointer → cap). The cap is
+  EXACT-match (`cap_latest_tag`): only the pointer's named app tag
+  may be offered, and only when the install has fetched it; never a
+  greatest-at-or-below fallback. Read-failure policy: the last
+  verified Ok/Broken state is retained in-process
+  (`channel_sticky`) after a first verified read; before first
+  sight, Absent → legacy (documented residual risk).
+- `backend-rs/src/routes/system.rs`: the changelog-rebuild fetch
+  gains the explicit refspec
+  `+refs/heads/main:refs/remotes/origin/main`, and both changelog
+  `latest_tag` sites now go through `effective_latest_tag()`, so
+  root and changelog agree. The changelog version LIST still shows
+  all tags — only the offer is capped.
+- Tests: the Python `TestReleaseChannel` case table is ported to
+  `version.rs` unit tests (pure cap/classifier functions over
+  (tags, channel-state) inputs, plus real temp-git-repo read tests
+  for the retention policy), including the held-version-skip
+  regression and both retain-on-read-failure tests. Red-first:
+  `latest_tag_applies_channel_cap` failed against the uncapped code
+  (got v5.0.20, expected v5.0.19).
+- Gates on this branch: `cargo fmt` clean on touched files;
+  `cargo clippy --all-targets -- -D warnings` clean; lib suite
+  462 passed / 0 failed (version module 21/21, incl. all 15 ported
+  channel cases). Integration targets: the PG-backed HTTP targets
+  that fail as root (initdb refuses root) pass when run as the
+  unprivileged parity user; `golden_signal_sell` has 2 failures
+  that reproduce identically on pristine origin/main (verified by
+  stash + rebuild), i.e. pre-existing and unrelated.
+  `trader_runtime_dispatch` / `trader_state_loaders` showed
+  PG-cluster-start failures in the batch run and a clean sequential
+  rerun was cut off by a VM restart; the full parity suite on the
+  release SHA (gate 4) remains the coordinator's check. QUEUE item
+  14 is landed-pending-merge; QUEUE.md itself is updated by the
+  coordinator at merge. No CHANGELOG entry (maintainer cuts it at
+  release).
+## Update 2026-12-19 (wave-1 Rust parity mirrors: bot-stats budget markers + aggregate partial/errors)
+
+The Dec 19 code-quality wave-1 Python changes (commit `3769cf224`,
+PR #101: fail-open reporting surfaces mark unknown instead of
+healthy) changed responses on two Rust-served routes without Rust
+mirrors; the reports-port PR's full-parity CI caught them as the
+only 9 failures in an otherwise green run (9 failed / 3159 passed).
+Both mirrors are now landed in `backend-rs`:
+
+- **Bot stats** (`GET /api/bots/{id}/stats`,
+  `backend-rs/src/routes/bots.rs`): the response now always carries
+  `budget_data_available`. When no budget can be computed (no
+  exchange client for the bot's account — live/no-account bots, or a
+  failed paper aggregate), the budget fields are UNKNOWN, mirroring
+  Python's endpoint fallback: `budget_utilization_percentage: null`,
+  `insufficient_funds: null`, `budget_data_available: false`. Only a
+  resolved paper aggregate reaches the shared
+  `calculate_budget_utilization`, whose own unavailable result keeps
+  the concrete `0.0`/`false` values with
+  `budget_data_available: false`, and whose success result reports
+  `budget_data_available: true`. (The one pre-existing
+  `budget_data_available` mention in bots.rs was in the list/detail
+  `bot_response` path, which is why the stats route never emitted it.)
+- **Aggregate value** (`GET /api/account/aggregate-value`,
+  `backend-rs/src/routes/accounts.rs`): the no-client payload
+  (`empty_aggregate_response`) now carries `partial: true` and
+  `errors: {"client": "no exchange client available"}`, and
+  `build_aggregate_response` mirrors Python's `_safe_call` markers:
+  every failed sub-call (quote discovery, per-quote market budgets,
+  BTC/USD aggregates, BTC/ETH prices) keeps its `0.0` fallback value
+  but is named in `errors` (`quote_discovery`,
+  `market_values.<QUOTE>`, `aggregate_btc_value`,
+  `aggregate_usd_value`, `btc_usd_price`, `eth_usd_price`) with
+  `partial: true`; a clean run returns `partial: false`,
+  `errors: {}`.
+
+Verified locally: the two affected parity files
+(`parity/test_bots_detail.py`, `parity/test_exchange_reads.py`) went
+from exactly those 9 failures (250 passed) to fully green; cargo
+fmt/clippy/test gates pass on the final SHA (see the commit/PR for
+the run record). No Python files changed. These mirrors were the
+last known blockers between the reports port and a green gate-4
+full-parity run; gate 4 itself is re-run separately by the
+coordinator on the integrated SHA.
+## Update 2026-12-19 (ship chain: Rust mirror of the step-1c soft-ceiling disabled-path coercion — main's golden_signal_buy fixed)
+
+PR #128 (deal-exchange step 1c) changed the Python disabled branch
+of `calculate_soft_ceiling` (`signal_processor/_shared.py`) from
+returning the raw `max_concurrent_deals` config value to
+`int(config.get("max_concurrent_deals", 1) or 1)`, and regenerated
+`parity/golden/signal_buy.json` from the new Python. The Rust port
+(`backend-rs/src/engine/signal/soft_ceiling.rs`) still mirrored the
+old raw return, so `cargo test --test golden_signal_buy` failed on
+main itself (4 mismatches: disabled_str / disabled_null /
+disabled_float / disabled_bool) — proven byte-identical on pristine
+origin/main before this change; it surfaced in the ship chain when
+PR #122's CI selected the Rust golden tests.
+
+This PR updates the Rust disabled branch to the new Python
+semantics: a falsy raw value (missing, null, 0, "") takes the `1`
+fallback first, the rest is `py_int`-coerced (string "5" → 5,
+2.5 → 2, true → 1). Step 1c's counting resolver stays at the
+Python boundary (the golden harness models the no-DB path, which
+returns this configured value unchanged). Gates on the fix SHA:
+golden_signal_buy 17/17 locally (was 16/17 on main), cargo fmt
+clean, clippy `-D warnings` clean.
 ## Update 2026-12-20 (deal-exchange: external-review (GPT) fixes for steps 1b + 1c in this PR)
 
 Two findings from an external read-only review of PRs #125/#128,

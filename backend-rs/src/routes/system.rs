@@ -276,7 +276,21 @@ fn parse_changelog_markdown(text: &str) -> Map<String, Value> {
 async fn build_changelog_cache(state: &AppState) {
     let root = state.version.repo_root().to_path_buf();
     // Best-effort fetch (up to ~10 s); offline failures keep local tags.
-    run_git(&root, &["fetch", "--tags", "--quiet"], 10).await;
+    // The explicit main refspec keeps origin/main fresh alongside the
+    // tags: `git fetch --tags` alone never advances origin/main, and the
+    // stable-channel pointer is read from that ref (Python parity).
+    run_git(
+        &root,
+        &[
+            "fetch",
+            "--tags",
+            "--quiet",
+            "origin",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+        10,
+    )
+    .await;
     let tags_out = run_git(&root, &["tag", "--sort=-version:refname"], 5).await;
     let tags: Vec<String> = tags_out
         .filter(|o| o.status.success())
@@ -286,7 +300,13 @@ async fn build_changelog_cache(state: &AppState) {
     if tags.len() < 2 {
         let mut cache = CHANGELOG_CACHE.lock().expect("changelog cache poisoned");
         *cache = ChangelogCache {
-            latest_tag: tags.first().cloned(),
+            // Channel-capped like Python's build_changelog_cache: only
+            // the offer is capped; the version list below is not.
+            latest_tag: if tags.is_empty() {
+                None
+            } else {
+                Some(state.version.effective_latest_tag(&tags, &current_version))
+            },
             versions: Vec::new(),
         };
         return;
@@ -405,7 +425,7 @@ async fn build_changelog_cache(state: &AppState) {
     }
     let mut cache = CHANGELOG_CACHE.lock().expect("changelog cache poisoned");
     *cache = ChangelogCache {
-        latest_tag: tags.first().cloned(),
+        latest_tag: Some(state.version.effective_latest_tag(&tags, &current_version)),
         versions,
     };
 }
