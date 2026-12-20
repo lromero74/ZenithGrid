@@ -104,7 +104,12 @@ def _is_cycle_key_conflict(exc: IntegrityError) -> bool:
 
 
 def _dec(value: Fraction) -> Decimal:
-    """Fraction -> Numeric(12,6) Decimal (exact for ledger-scale values)."""
+    """Fraction -> Numeric(12,6) Decimal for the DISPLAY copy only.
+
+    The derivation never reads these columns back (migration 122's
+    *_frac columns carry the exact value); rounding here is a display
+    boundary, exactly where the design allows it (member-b §6).
+    """
     return (Decimal(value.numerator) / Decimal(value.denominator)).quantize(_CENT)
 
 
@@ -141,6 +146,10 @@ async def _append_event(
         kind=kind,
         borrower_bot_id=borrower_id,
         borrower_points=_dec(borrower_points),
+        # The exact rational of the same value (migration 122, Q6):
+        # the *_frac columns are the derivation's source; the Numeric
+        # columns are rounded display copies of these same Fractions.
+        borrower_points_frac=str(Fraction(borrower_points)),
         # dust_after stays NULL on purpose: per-lender dust lives in
         # the legs + derivation; there is no per-event dust figure.
         dust_after=None,
@@ -152,6 +161,9 @@ async def _append_event(
         DealExchangeLeg(
             lender_bot_id=lender_id, slots=slots, points=_dec(points),
             dust_spent=_dec(spent), dust_created=_dec(created),
+            points_frac=str(Fraction(points)),
+            dust_spent_frac=str(Fraction(spent)),
+            dust_created_frac=str(Fraction(created)),
         )
         for lender_id, slots, points, spent, created in legs
     ]
@@ -313,10 +325,12 @@ async def run_deal_exchange_pass(
                 reserved_by_bot=reserved_by_bot, aggregate=aggregate,
                 events=events, derived=derived,
             )
-            # Replay from the STORED row (Numeric(12,6)-rounded
-            # Decimals), never the plan's exact fractions: the pass's
-            # derivation must equal a derivation over the persisted
-            # rows exactly, so the stored values are the source.
+            # Replay from the STORED row, never the plan object: the
+            # pass's derivation must equal a derivation over the
+            # persisted rows exactly, so the stored values are the
+            # source. (The stored values are exact rationals since
+            # migration 122 — the *_frac columns — so this replay is
+            # also the exact-fraction derivation.)
             events = events + [_to_ledger_event(row)]
             appended += 1
             derived, participants, dust = rebuild(events)

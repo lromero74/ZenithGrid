@@ -4361,13 +4361,116 @@ async fn effective_rebalancer_weights(
 // app/services/rebalance/deal_exchange.py::derive_state, fed by the same
 // account+group-scoped ledger read as deal_exchange_db.load_exchange_events.
 //
-// The ledger stores numeric(12,6); columns are cast to text and parsed into
-// rust_decimal::Decimal so every sum is exact decimal arithmetic — the same
-// rationals Python's Fraction replay produces — with no float drift. The
-// derivation replays the full append-only ledger: borrows add,
+// Point values are exact rationals (committee Q6, migration 122): the
+// ledger's *_frac columns carry the canonical str(Fraction) text and are
+// the derivation's source; the numeric(12,6) columns are rounded display
+// copies, read only for pre-122 rows whose *_frac is NULL. Arithmetic is
+// a reduced i128 rational (Frac below), so this replay produces exactly
+// the rationals Python's Fraction replay produces — no decimal or float
+// drift. The derivation replays the full append-only ledger: borrows add,
 // giveback_reversals subtract exactly what their legs record as restored,
-// unknown kinds are ignored (forward-compat, like Python).
+// unknown kinds are ignored (forward-compat, like Python). Any parse or
+// arithmetic failure fails soft: the whole derivation returns None and
+// callers serve nulls, never a fabricated number.
 // ---------------------------------------------------------------------------
+
+/// Reduced exact rational, denominator > 0. Addition cross-cancels by
+/// gcd BEFORE multiplying, so intermediates stay near the reduced
+/// result; all ops are checked and return None on overflow (ledger
+/// values are <= a few hundred points with denominators from decimal
+/// target strings, so i128 headroom is several orders of magnitude —
+/// the checked ops exist so the theoretical case fails soft, never
+/// wraps).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Frac {
+    num: i128,
+    den: i128,
+}
+
+impl Default for Frac {
+    fn default() -> Self {
+        Frac { num: 0, den: 1 }
+    }
+}
+
+fn gcd_i128(a: i128, b: i128) -> i128 {
+    let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a as i128
+}
+
+impl Frac {
+    fn new(num: i128, den: i128) -> Option<Frac> {
+        if den == 0 {
+            return None;
+        }
+        if num == 0 {
+            return Some(Frac::default());
+        }
+        let g = gcd_i128(num, den);
+        let (mut n, mut d) = (num / g, den / g);
+        if d < 0 {
+            n = n.checked_neg()?;
+            d = -d;
+        }
+        Some(Frac { num: n, den: d })
+    }
+
+    /// Parse the canonical str(Fraction) text: "n" or "n/d".
+    fn parse(text: &str) -> Option<Frac> {
+        match text.split_once('/') {
+            Some((n, d)) => Frac::new(n.trim().parse().ok()?, d.trim().parse().ok()?),
+            None => Frac::new(text.trim().parse().ok()?, 1),
+        }
+    }
+
+    /// Exact value of a Decimal: mantissa / 10^scale.
+    fn from_decimal(d: Decimal) -> Option<Frac> {
+        let den = 10i128.checked_pow(d.scale())?;
+        Frac::new(d.mantissa(), den)
+    }
+
+    /// The stored value of one ledger field (Q6): the *_frac text when
+    /// present, else the Numeric column's text (pre-122 rows).
+    fn from_stored(frac: &Option<String>, numeric_text: &str) -> Option<Frac> {
+        match frac {
+            Some(text) => Frac::parse(text),
+            None => Frac::from_decimal(dec_from_text(numeric_text)),
+        }
+    }
+
+    fn add(self, other: Frac) -> Option<Frac> {
+        let g = gcd_i128(self.den, other.den);
+        let (d1, d2) = (self.den / g, other.den / g);
+        let n = self
+            .num
+            .checked_mul(d2)?
+            .checked_add(other.num.checked_mul(d1)?)?;
+        let d = d1.checked_mul(other.den)?;
+        Frac::new(n, d)
+    }
+
+    fn sub(self, other: Frac) -> Option<Frac> {
+        self.add(Frac {
+            num: other.num.checked_neg()?,
+            den: other.den,
+        })
+    }
+
+    fn to_f64(self) -> f64 {
+        self.num as f64 / self.den as f64
+    }
+}
+
+/// One ledger field as an f64 for a display response: the exact stored
+/// value (Q6), converted only at the response edge.
+fn stored_to_f64(frac: &Option<String>, numeric_text: &str) -> f64 {
+    Frac::from_stored(frac, numeric_text).map_or(0.0, Frac::to_f64)
+}
 
 #[derive(sqlx::FromRow)]
 struct ExchangeEventRow {
@@ -4375,6 +4478,7 @@ struct ExchangeEventRow {
     kind: String,
     borrower_bot_id: i32,
     borrower_points: String,
+    borrower_points_frac: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -4385,15 +4489,18 @@ struct ExchangeLegRow {
     points: String,
     dust_spent: String,
     dust_created: String,
+    points_frac: Option<String>,
+    dust_spent_frac: Option<String>,
+    dust_created_frac: Option<String>,
 }
 
 #[derive(Clone, Default)]
 struct ExchangeDerived {
     net_borrowed_slots: i64,
-    points_gained: Decimal,
-    points_surrendered: Decimal,
-    dust_balance: Decimal,
-    effective_pct: Decimal,
+    points_gained: Frac,
+    points_surrendered: Frac,
+    dust_balance: Frac,
+    effective_pct: Frac,
 }
 
 fn dec_from_text(text: &str) -> Decimal {
@@ -4411,14 +4518,14 @@ fn derive_exchange_states(
     events: &[ExchangeEventRow],
     legs: &[ExchangeLegRow],
     bots: &[&BotRow],
-) -> HashMap<i32, ExchangeDerived> {
+) -> Option<HashMap<i32, ExchangeDerived>> {
     let mut legs_by_event: HashMap<i64, Vec<&ExchangeLegRow>> = HashMap::new();
     for leg in legs {
         legs_by_event.entry(leg.event_id).or_default().push(leg);
     }
-    let mut gained: HashMap<i32, Decimal> = HashMap::new();
-    let mut surrendered: HashMap<i32, Decimal> = HashMap::new();
-    let mut dust: HashMap<i32, Decimal> = HashMap::new();
+    let mut gained: HashMap<i32, Frac> = HashMap::new();
+    let mut surrendered: HashMap<i32, Frac> = HashMap::new();
+    let mut dust: HashMap<i32, Frac> = HashMap::new();
     let mut net: HashMap<i32, i64> = HashMap::new();
     for event in events {
         let sign: i64 = match event.kind.as_str() {
@@ -4426,29 +4533,31 @@ fn derive_exchange_states(
             "giveback_reversal" => -1,
             _ => continue,
         };
-        let borrower_points = dec_from_text(&event.borrower_points);
+        let borrower_points =
+            Frac::from_stored(&event.borrower_points_frac, &event.borrower_points)?;
         let gained_entry = gained.entry(event.borrower_bot_id).or_default();
         *gained_entry = if sign > 0 {
-            *gained_entry + borrower_points
+            gained_entry.add(borrower_points)?
         } else {
-            *gained_entry - borrower_points
+            gained_entry.sub(borrower_points)?
         };
         *net.entry(event.borrower_bot_id).or_default() += sign;
         if let Some(event_legs) = legs_by_event.get(&event.id) {
             for leg in event_legs {
-                let points = dec_from_text(&leg.points);
+                let points = Frac::from_stored(&leg.points_frac, &leg.points)?;
                 let surrendered_entry = surrendered.entry(leg.lender_bot_id).or_default();
                 *surrendered_entry = if sign > 0 {
-                    *surrendered_entry + points
+                    surrendered_entry.add(points)?
                 } else {
-                    *surrendered_entry - points
+                    surrendered_entry.sub(points)?
                 };
-                let dust_delta = dec_from_text(&leg.dust_created) - dec_from_text(&leg.dust_spent);
+                let dust_delta = Frac::from_stored(&leg.dust_created_frac, &leg.dust_created)?
+                    .sub(Frac::from_stored(&leg.dust_spent_frac, &leg.dust_spent)?)?;
                 let dust_entry = dust.entry(leg.lender_bot_id).or_default();
                 *dust_entry = if sign > 0 {
-                    *dust_entry + dust_delta
+                    dust_entry.add(dust_delta)?
                 } else {
-                    *dust_entry - dust_delta
+                    dust_entry.sub(dust_delta)?
                 };
                 *net.entry(leg.lender_bot_id).or_default() -= sign * i64::from(leg.slots);
             }
@@ -4456,24 +4565,24 @@ fn derive_exchange_states(
     }
     let mut out = HashMap::new();
     for bot in bots {
-        let target = bot
-            .bot_rebalancer_target_pct
-            .map(|t| dec_from_text(&py_repr_float(t)))
-            .unwrap_or(Decimal::ZERO);
-        let g = gained.get(&bot.id).copied().unwrap_or(Decimal::ZERO);
-        let s = surrendered.get(&bot.id).copied().unwrap_or(Decimal::ZERO);
+        let target = match bot.bot_rebalancer_target_pct {
+            Some(t) => Frac::from_decimal(dec_from_text(&py_repr_float(t)))?,
+            None => Frac::default(),
+        };
+        let g = gained.get(&bot.id).copied().unwrap_or_default();
+        let s = surrendered.get(&bot.id).copied().unwrap_or_default();
         out.insert(
             bot.id,
             ExchangeDerived {
                 net_borrowed_slots: net.get(&bot.id).copied().unwrap_or(0),
                 points_gained: g,
                 points_surrendered: s,
-                dust_balance: dust.get(&bot.id).copied().unwrap_or(Decimal::ZERO),
-                effective_pct: target + g - s,
+                dust_balance: dust.get(&bot.id).copied().unwrap_or_default(),
+                effective_pct: target.add(g)?.sub(s)?,
             },
         );
     }
-    out
+    Some(out)
 }
 
 /// Load the group's full ledger (events + legs), oldest first, scoped by
@@ -4487,7 +4596,8 @@ async fn load_exchange_states(
     bots: &[&BotRow],
 ) -> Option<HashMap<i32, ExchangeDerived>> {
     let events: Vec<ExchangeEventRow> = sqlx::query_as(
-        "SELECT id, kind, borrower_bot_id, borrower_points::text AS borrower_points \
+        "SELECT id, kind, borrower_bot_id, borrower_points::text AS borrower_points, \
+         borrower_points_frac \
          FROM trading.deal_exchange_events WHERE account_id = $1 AND group_id = $2 \
          ORDER BY id",
     )
@@ -4499,14 +4609,161 @@ async fn load_exchange_states(
     let ids: Vec<i64> = events.iter().map(|e| e.id).collect();
     let legs: Vec<ExchangeLegRow> = sqlx::query_as(
         "SELECT event_id, lender_bot_id, slots, points::text AS points, \
-         dust_spent::text AS dust_spent, dust_created::text AS dust_created \
+         dust_spent::text AS dust_spent, dust_created::text AS dust_created, \
+         points_frac, dust_spent_frac, dust_created_frac \
          FROM trading.deal_exchange_legs WHERE event_id = ANY($1) ORDER BY id",
     )
     .bind(&ids)
     .fetch_all(&state.db)
     .await
     .ok()?;
-    Some(derive_exchange_states(&events, &legs, bots))
+    derive_exchange_states(&events, &legs, bots)
+}
+
+#[cfg(test)]
+mod deal_exchange_frac_tests {
+    use super::*;
+
+    fn bot(id: i32, target: Option<f64>) -> BotRow {
+        BotRow {
+            id,
+            user_id: None,
+            name: None,
+            description: None,
+            account_id: None,
+            exchange_type: None,
+            market_type: None,
+            strategy_type: None,
+            strategy_config: None,
+            product_id: None,
+            product_ids: None,
+            split_budget_across_pairs: None,
+            is_active: None,
+            check_interval_seconds: None,
+            reserved_btc_balance: None,
+            reserved_usd_balance: None,
+            budget_percentage: None,
+            created_at: None,
+            updated_at: None,
+            last_signal_check: None,
+            bot_rebalancer_enabled: None,
+            bot_rebalancer_target_pct: target,
+            reserved_usd_for_longs: None,
+            reserved_btc_for_shorts: None,
+            soft_ceiling_effective_max: None,
+            soft_ceiling_dynamic_max: None,
+            webhook_token: None,
+            total_running_seconds: None,
+            last_started_at: None,
+            link_group_id: None,
+        }
+    }
+
+    fn borrow_event(frac: bool) -> (ExchangeEventRow, ExchangeLegRow) {
+        // The Q6 case's first event: A borrows 1/3 from B; B surrenders
+        // one slot worth 2/3 and holds 1/3 dust. Numeric columns carry
+        // the rounded copies (0.333333 / 0.666667).
+        let f = |s: &str| if frac { Some(s.to_string()) } else { None };
+        (
+            ExchangeEventRow {
+                id: 1,
+                kind: "borrow".to_string(),
+                borrower_bot_id: 1,
+                borrower_points: "0.333333".to_string(),
+                borrower_points_frac: f("1/3"),
+            },
+            ExchangeLegRow {
+                event_id: 1,
+                lender_bot_id: 2,
+                slots: 1,
+                points: "0.666667".to_string(),
+                dust_spent: "0.000000".to_string(),
+                dust_created: "0.333333".to_string(),
+                points_frac: f("2/3"),
+                dust_spent_frac: f("0"),
+                dust_created_frac: f("1/3"),
+            },
+        )
+    }
+
+    #[test]
+    fn frac_parse_and_arithmetic_are_exact() {
+        let third = Frac::parse("1/3").expect("parse 1/3");
+        assert_eq!(third.add(Frac::parse("1/6").unwrap()), Frac::parse("1/2"));
+        assert_eq!(third.sub(third), Some(Frac::default()));
+        assert_eq!(Frac::parse("2"), Frac::new(2, 1));
+        assert_eq!(Frac::parse("-1/3").unwrap().num, -1);
+        // from_stored prefers the frac text; NULL falls back to the
+        // Numeric value with its stored (rounded) semantics intact.
+        assert_eq!(
+            Frac::from_stored(&Some("1/3".to_string()), "0.333333"),
+            Frac::parse("1/3")
+        );
+        assert_eq!(
+            Frac::from_stored(&None, "0.333333"),
+            Frac::new(333333, 1000000)
+        );
+    }
+
+    #[test]
+    fn derive_uses_frac_columns_for_thirds() {
+        let bots = [bot(1, Some(1.0)), bot(2, Some(2.0)), bot(3, Some(1.0))];
+        let refs: Vec<&BotRow> = bots.iter().collect();
+        let (event, leg) = borrow_event(true);
+        let states = derive_exchange_states(&[event], &[leg], &refs).expect("derive");
+        assert_eq!(states[&2].dust_balance, Frac::parse("1/3").unwrap());
+        assert_eq!(states[&2].effective_pct, Frac::parse("4/3").unwrap());
+        assert_eq!(states[&1].effective_pct, Frac::parse("4/3").unwrap());
+        assert_eq!(states[&1].net_borrowed_slots, 1);
+        assert_eq!(states[&2].net_borrowed_slots, -1);
+        // Conservation, exact: sum(eff) + sum(dust) == sum(targets) == 4.
+        let total = states.values().fold(Frac::default(), |acc, s| {
+            acc.add(s.effective_pct)
+                .unwrap()
+                .add(s.dust_balance)
+                .unwrap()
+        });
+        assert_eq!(total, Frac::new(4, 1).unwrap());
+    }
+
+    #[test]
+    fn derive_without_frac_columns_keeps_stored_semantics() {
+        let bots = [bot(1, Some(1.0)), bot(2, Some(2.0)), bot(3, Some(1.0))];
+        let refs: Vec<&BotRow> = bots.iter().collect();
+        let (event, leg) = borrow_event(false);
+        let states = derive_exchange_states(&[event], &[leg], &refs).expect("derive");
+        assert_eq!(states[&2].dust_balance, Frac::new(333333, 1000000).unwrap());
+    }
+
+    #[test]
+    fn derive_survives_adversarial_targets() {
+        // 17-significant-digit float targets (API-reachable, not
+        // slider-reachable) and coprime max_deals denominators: the
+        // checked, cross-cancelled i128 arithmetic must not overflow
+        // or fail — Python's Fraction handles these exactly, so the
+        // mirror must derive, not fail soft.
+        let bots = [
+            bot(1, Some(0.30000000000000004)),
+            bot(2, Some(0.7000000000000001)),
+            bot(3, Some(0.12345678901234567)),
+        ];
+        let refs: Vec<&BotRow> = bots.iter().collect();
+        let (event, mut leg) = borrow_event(true);
+        leg.points_frac = Some("7500000000000001/25000000000000000".to_string());
+        leg.dust_created_frac = Some("1/7".to_string());
+        let mut events = vec![event];
+        for i in 0..12 {
+            events.push(ExchangeEventRow {
+                id: 10 + i,
+                kind: "borrow".to_string(),
+                borrower_bot_id: 2,
+                borrower_points: "0.000000".to_string(),
+                borrower_points_frac: Some("12345678901234567/100000000000000000".to_string()),
+            });
+        }
+        let states = derive_exchange_states(&events, &[leg], &refs);
+        assert!(states.is_some(), "adversarial derivation must not fail");
+    }
 }
 
 /// `get_configured_max_concurrent_deals` (soft_ceiling_config.py): the
@@ -4561,20 +4818,20 @@ fn exchange_fields(
         ("deal_exchange_net_slots", json!(st.net_borrowed_slots)),
         (
             "deal_exchange_points_gained",
-            json!(dec_to_f64(st.points_gained)),
+            json!(st.points_gained.to_f64()),
         ),
         (
             "deal_exchange_points_surrendered",
-            json!(dec_to_f64(st.points_surrendered)),
+            json!(st.points_surrendered.to_f64()),
         ),
         (
             "deal_exchange_dust_balance",
-            json!(dec_to_f64(st.dust_balance)),
+            json!(st.dust_balance.to_f64()),
         ),
         (
             "deal_exchange_effective_pct",
             if bot.bot_rebalancer_target_pct.is_some() {
-                json!(dec_to_f64(st.effective_pct))
+                json!(st.effective_pct.to_f64())
             } else {
                 Value::Null
             },
@@ -4650,7 +4907,7 @@ async fn get_rebalancer_state(
             Some(g) => {
                 load_exchange_states(&state, account_id, g.id, &by_currency[&currency]).await
             }
-            None => Some(derive_exchange_states(&[], &[], &by_currency[&currency])),
+            None => derive_exchange_states(&[], &[], &by_currency[&currency]),
         };
         let mut bot_list = Vec::new();
         for bot in &by_currency[&currency] {
@@ -4726,6 +4983,7 @@ struct LedgerEventRow {
     cycle_key: String,
     borrower_bot_id: i32,
     borrower_points: String,
+    borrower_points_frac: Option<String>,
     dust_after: Option<String>,
     reverses_event_id: Option<i64>,
     created_at: Option<NaiveDateTime>,
@@ -4739,6 +4997,9 @@ struct LedgerLegRow {
     points: String,
     dust_spent: String,
     dust_created: String,
+    points_frac: Option<String>,
+    dust_spent_frac: Option<String>,
+    dust_created_frac: Option<String>,
 }
 
 /// GET /api/bots/rebalancer/ledger: paginated deal-exchange ledger for one
@@ -4781,6 +5042,7 @@ async fn get_deal_exchange_ledger(
     let mut sql = String::from(
         "SELECT e.id, e.group_id, g.base_currency, e.kind, e.cycle_key, \
          e.borrower_bot_id, e.borrower_points::text AS borrower_points, \
+         e.borrower_points_frac, \
          e.dust_after::text AS dust_after, e.reverses_event_id, e.created_at \
          FROM trading.deal_exchange_events e \
          LEFT JOIN trading.bot_rebalancer_groups g \
@@ -4806,7 +5068,8 @@ async fn get_deal_exchange_ledger(
     let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
     let legs: Vec<LedgerLegRow> = sqlx::query_as(
         "SELECT event_id, lender_bot_id, slots, points::text AS points, \
-         dust_spent::text AS dust_spent, dust_created::text AS dust_created \
+         dust_spent::text AS dust_spent, dust_created::text AS dust_created, \
+         points_frac, dust_spent_frac, dust_created_frac \
          FROM trading.deal_exchange_legs WHERE event_id = ANY($1) ORDER BY id",
     )
     .bind(&ids)
@@ -4817,9 +5080,9 @@ async fn get_deal_exchange_ledger(
         legs_by_event.entry(leg.event_id).or_default().push(json!({
             "lender_bot_id": leg.lender_bot_id,
             "slots": leg.slots,
-            "points": dec_to_f64(dec_from_text(&leg.points)),
-            "dust_spent": dec_to_f64(dec_from_text(&leg.dust_spent)),
-            "dust_created": dec_to_f64(dec_from_text(&leg.dust_created)),
+            "points": stored_to_f64(&leg.points_frac, &leg.points),
+            "dust_spent": stored_to_f64(&leg.dust_spent_frac, &leg.dust_spent),
+            "dust_created": stored_to_f64(&leg.dust_created_frac, &leg.dust_created),
         }));
     }
     let events: Vec<Value> = rows
@@ -4832,7 +5095,7 @@ async fn get_deal_exchange_ledger(
                 "kind": r.kind,
                 "cycle_key": r.cycle_key,
                 "borrower_bot_id": r.borrower_bot_id,
-                "borrower_points": dec_to_f64(dec_from_text(&r.borrower_points)),
+                "borrower_points": stored_to_f64(&r.borrower_points_frac, &r.borrower_points),
                 "dust_after": r.dust_after.as_deref().map(|t| dec_to_f64(dec_from_text(t))),
                 "reverses_event_id": r.reverses_event_id,
                 "created_at": r.created_at.map(|d| isoformat(&d)),

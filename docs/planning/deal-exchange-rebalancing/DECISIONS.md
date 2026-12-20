@@ -88,6 +88,100 @@ never his vision for rebalancing.
 
 ---
 
+## Q6 — Dust precision: EXACT RATIONAL persistence (committee ruling, Dec 20, 2026)
+
+**Status note (Dec 20, 2026):** the build this file said was "not
+commissioned" was commissioned by Louis's Dec 19 blanket go and is
+COMPLETE (steps 0, 1a–1f, 2; QUEUE item 12). The group flag remains
+OFF; enabling any group is Louis's own act. This ruling was made and
+implemented BEFORE any group is enabled, at an external reviewer's
+request, and is a precondition for that act.
+
+**The case.** Participants A (target 1, max 3, open 3), B (2, 3, 2),
+C (1, 3, 3). A borrows once from B: B surrenders one slot worth 2/3
+points, A is credited 1/3, B holds 1/3 dust. C, also at cap, then
+borrows against that dust alone — the zero-slot loan SYNTHESIS §4
+adopts in so many words ("a lend whose need is fully met by dust
+surrenders zero deals"). Reproduced against the merged code's actual
+`plan_borrow`, `_dec`, and `derive_state`: with the original event's
+exact fractions, C's loan funds; with the event as persisted —
+every point value rounded by `_dec` into the ledger's NUMERIC(12,6)
+columns — B's dust reads 333333/1000000, C's plan returns None, and
+the stored replay breaks the derivation's own conservation identity
+(Σ effective + Σ dust = 3999999/1000000 ≠ 4 = Σ configured targets).
+PR #129 had already made same-pass and reload agree with each other;
+the open question was which behavior is correct.
+
+**Options weighed.** (a) Exact-fraction dust end-to-end: the ledger
+persists rationals; derivation computes exactly; rounding only at
+display/API boundaries. (b) Canonical rounded state: the stored
+NUMERIC(12,6) values ARE the state and the denial is correct as
+designed. (c) An epsilon/tolerance in the planner treating a
+shortfall within rounding error as covered.
+
+**Ruling: (a).** Migration 122 adds exact-rational columns
+(`borrower_points_frac` on events; `points_frac`, `dust_spent_frac`,
+`dust_created_frac` on legs) holding the canonical `str(Fraction)`
+text. The single writer stores both copies from the same Fraction —
+the *_frac columns are the derivation's source in both stacks (the
+Rust mirror does checked, gcd-cross-cancelled i128 rational
+arithmetic and fails soft to its nulls path on any parse/overflow
+failure); the NUMERIC columns remain as rounded display copies, and
+both ledger GETs serve the exact value with float conversion only at
+the response edge. Readers fall back to the NUMERIC value for
+pre-122 rows (frac NULL). The migration's backfill is
+value-preserving — a row's frac text is Fraction(its stored
+Numeric), the exact rational of the value already on record — so
+history is not rewritten and no stored value moves by a single
+micro-point; only future writes gain exactness. `_dec` rounding
+survives only where the design always allowed it: display.
+
+**Rationale.** (b) fails on the design's own text: member-b §6
+mandates dust "kept in exact rational arithmetic internally (floats
+displayed rounded to 2 dp only)" and SYNTHESIS §4 promises
+conservation "at every step" and give-backs that reverse "exactly";
+the 6-decimal column was a storage accident of migration 121, not a
+decision, and under (b) whether a bot may borrow is decided by that
+accident — including in the granting direction, where rounded-UP
+dust (1/6 stored as 0.166667) would fund loans exact math denies,
+minting percentage from nothing. The error also compounds under
+(b): `plan_giveback`'s balance arithmetic manufactures spurious
+shortfalls from independently rounded legs, leaking micro-points on
+every lend/give-back cycle. (c) fails on the cover equation: an
+epsilon that covers `need` with `dust = need − ε` makes
+`dust_created` negative in `_solo_leg`, so each clamp mints up to ε
+points per cycle, and the conservation identity stays broken on
+stored replay forever; a tolerance would have to infect five planner
+sites to stay consistent. Under (a) the pure engine, the stored
+ledger, the give-back reversal, and both stacks' derivations are
+the same arithmetic — the property every prior fix in this build
+(PR #129 included) was converging on. The zero-slot loan itself is
+not an anomaly to be designed away: B already surrendered a real
+slot to create the dust, and C's deal is backed by that surrender.
+
+**Explicit non-changes.** The event-level `dust_after` column stays
+NULL with no frac twin (per-lender dust lives in the legs, by
+design). Payload snapshots are unchanged — they already store exact
+`str(Fraction)` derived strings and simply become consistent with
+the derivation under this ruling.
+
+**Deploy note.** Migration 122 must land before binaries that write
+frac columns (the Python pass would fail on an un-migrated schema);
+the repo's migration protocol (writers stopped, migrate, then
+deploy) already orders this. Rolling back to a 121-era binary is
+safe: it writes numeric-only rows, which the new readers derive via
+the fallback — with rounded-state semantics for rows written during
+the rollback window, and exact semantics resuming on re-deploy.
+
+**Named pre-existing gap (not fixed by this ruling).** The
+SYNTHESIS §4 dust write-down rule — a config edit that would strand
+dust above the lender's new bound writes the excess down in the
+ledger — is implemented nowhere in `deal_exchange*.py`. It was owed
+under every option, zero-slot loans do not discharge it, and it
+remains owed before or alongside any group enablement review.
+
+---
+
 ## What this settles
 
 - The synthesis's design stands as amended by Q3 and Q4 above.

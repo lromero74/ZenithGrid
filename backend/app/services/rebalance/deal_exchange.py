@@ -12,9 +12,12 @@ and configured max deals are read-only inputs (Invariant 1), and sizing
 never sees the exchange (Invariant 2).
 
 All points arithmetic is exact rational (Fraction — member-b §6: "kept
-in exact rational arithmetic internally"). Values persist as
-numeric(12,6); Fraction(Decimal) is exact, so derivation from stored
-rows stays exact.
+in exact rational arithmetic internally"). Values persist exactly as
+rationals in the *_frac columns (migration 122, committee Q6: the
+numeric(12,6) columns alone rounded 1/3 to 0.333333, which broke
+conservation on replay and denied dust-funded loans). The numeric
+columns remain as rounded display copies; derivation reads the *_frac
+columns and falls back to the numeric value only for pre-122 rows.
 
 Ledger semantics the derivation relies on:
 

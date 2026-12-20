@@ -491,6 +491,24 @@ until then; its configured targets were already the equal share —
 the inequality lived entirely in the engine-rewritten
 `budget_percentage`).
 
+**Q6 dust-precision ruling (Dec 20, 2026, external-review case,
+decided and implemented BEFORE any group is enabled):** the
+ledger's NUMERIC(12,6) storage rounded non-terminating slices
+(1/3 → 0.333333), which denied a zero-slot loan B's dust should
+have funded exactly and broke conservation on stored replay
+(3.999999 ≠ 4). The committee ruled for exact rational
+persistence — DECISIONS.md Q6: migration 122 adds *_frac columns
+(canonical str(Fraction)); the single writer stores exact +
+rounded-display copies from the same Fraction; both stacks derive
+from the exact columns (Rust: checked i128 rational arithmetic,
+fail-soft to nulls); pre-122 rows fall back to their stored
+Numeric values, and the backfill is value-preserving, so no
+recorded history changes. GPT's exact A/B/C scenario is a
+regression test at pass, DB, Rust-unit, and parity levels. Still
+owed, named in Q6 and NOT discharged by it: the SYNTHESIS §4
+dust write-down on config edit is implemented nowhere — it
+remains owed before or alongside any group enablement review.
+
 ## 13. Update hold (release promotion) — mechanism BUILT (Python/installer/zgctl + Rust mirror, item 14), rides the next train
 
 Design + decision of record: `update-hold/DECISIONS.md` in this

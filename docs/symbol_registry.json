@@ -5595,6 +5595,7 @@
   "backend/app/services/rebalance/deal_exchange_db.py": {
     "classes": {},
     "functions": [
+      "_exact",
       "_to_ledger_event",
       "load_derived_state",
       "load_exchange_events"

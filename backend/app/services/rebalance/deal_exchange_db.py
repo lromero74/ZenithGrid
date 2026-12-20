@@ -11,6 +11,7 @@ the derivation. "Open" state is the derivation's output, not a row
 filter. Nothing here writes.
 """
 
+from fractions import Fraction
 from typing import Dict, Iterable, List
 
 from sqlalchemy import select
@@ -22,8 +23,22 @@ from app.services.rebalance.deal_exchange import (
     LedgerEvent,
     LedgerLeg,
     Participant,
+    _frac,
     derive_state,
 )
+
+
+def _exact(frac_text, numeric) -> Fraction:
+    """The stored value of one ledger point field, exactly (Q6).
+
+    The *_frac column (migration 122) is the source when present;
+    pre-122 rows (frac NULL — including any row a pre-122 binary
+    writes in a mixed-version window) fall back to the Numeric value,
+    coerced exactly (Fraction(Decimal) is exact for what was stored).
+    """
+    if frac_text is not None:
+        return Fraction(frac_text)
+    return _frac(numeric)
 
 
 def _to_ledger_event(row: DealExchangeEvent) -> LedgerEvent:
@@ -31,14 +46,14 @@ def _to_ledger_event(row: DealExchangeEvent) -> LedgerEvent:
         id=row.id,
         kind=row.kind,
         borrower_bot_id=row.borrower_bot_id,
-        borrower_points=row.borrower_points,
+        borrower_points=_exact(row.borrower_points_frac, row.borrower_points),
         legs=tuple(
             LedgerLeg(
                 lender_bot_id=leg.lender_bot_id,
                 slots=leg.slots,
-                points=leg.points,
-                dust_spent=leg.dust_spent,
-                dust_created=leg.dust_created,
+                points=_exact(leg.points_frac, leg.points),
+                dust_spent=_exact(leg.dust_spent_frac, leg.dust_spent),
+                dust_created=_exact(leg.dust_created_frac, leg.dust_created),
             )
             for leg in row.legs
         ),
