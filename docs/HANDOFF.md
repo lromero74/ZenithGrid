@@ -50,6 +50,92 @@ not run (coordinator runs it on the release SHA).
 
 This unblocks PR #119's Rust leg and the ship chain's cargo-test gate
 (PR #122's merge gate was blocked on the same golden failure).
+## Update 2026-12-19 (deal-exchange Step 1b in this PR: the exchange pass runs on the group tick — still dormant, no group flagged on)
+
+Third slice of the deal-exchange rebalancing build (design of
+record: `docs/planning/deal-exchange-rebalancing/`, DECISIONS.md
+governs). The pass is wired and live in the trader's tick, but no
+group has `deal_exchange_enabled` set, so production behavior is
+unchanged until a group is deliberately flagged on.
+
+What landed:
+- `backend/app/services/rebalance/deal_exchange_pass.py` —
+  `run_deal_exchange_pass(db, exchange, account_id, base_currency,
+  cycle_id=None)` returning a status dict (completed / skipped /
+  already_done). Per cycle, for one exchange-enabled group:
+  participants are the group's rebalancer-enabled, active bots
+  with target > 0 and configured max >= 1 (grid and bull-flag bots
+  stay out), open counts from the same `get_active_positions` the
+  adaptive pass uses, and the group row read by a direct
+  account+currency-scoped query (never the rebalancer-gates TTL
+  cache — the flag decides whether ledger rows get written, so it
+  must never act on a stale cached row).
+- Fail-closed eligibility (design prerequisite): the exchange
+  market aggregate must be known and positive AND every
+  participant's `Bot.get_reserved_balance` must be present AND the
+  summed reserved total must be > 0 — otherwise nothing is
+  written, the skip is logged with its reason, and the pass
+  returns `skipped`.
+- Order inside a cycle: give-backs first (one per borrower per
+  cycle, newest open borrow, via the engine's `plan_giveback`),
+  then borrows via `plan_borrow` with derived state recomputed
+  after every appended event, hard-bounded by total configured
+  group slots. Every event carries a payload snapshot of the
+  cycle inputs (open counts, per-bot reserved, reserved
+  aggregate, ledger length as the derived-state version, derived
+  state). `events.dust_after` stays NULL — per-lender dust lives
+  in legs + derivation (commented in the pass).
+- Idempotency: cycle_key is `<cycle_id>:<seq>:<kind>:<borrower>`,
+  with the driver passing `cycle_id = "tick-<unix_time // 300>"`
+  (the adaptive throttle window). A pre-check for existing keys
+  with the cycle prefix plus an IntegrityError catch on flush
+  both map a re-run to `already_done` — never a duplicate, never
+  a tick crash.
+- Driver wiring (`adaptive_budgets.py`): the due-pass scan now
+  selects enabled groups with `adaptive_enabled OR
+  deal_exchange_enabled`; an exchange-enabled group runs the
+  exchange pass INSTEAD of the adaptive pass (mutual exclusion),
+  and `run_adaptive_budget_pass` returns 0 immediately for
+  exchange groups so the per-bot path can't apply adaptive
+  treatment either. Disabled groups run neither pass — open
+  loans freeze while a group is disabled (commented in both
+  files).
+- `derive_state` now ignores unknown event kinds instead of
+  raising (forward-compatibility for future ledger kinds).
+
+Adjudicated reading (coordinator-confirmed, pinned by the pass
+tests): borrow CANDIDACY at pass level requires open_deals >=
+configured max, in addition to the engine's own effective-cap
+rule. Without it, a lender that just lent down to its open count
+(effective allowance == open) instantly re-borrows from another
+lender in the same pass — circular slot shuffling that nets the
+group nothing and contradicts the design's worked example (one
+borrow event). Louis's model is that a bot borrows when it is
+maxed out; a bot below its configured max has its own slots and
+does not borrow. The pure engine is unchanged; the gate is a
+pass-level candidacy filter. If the committee record is ever
+read the other way, this one filter is the line to revisit.
+
+Gate evidence: 11 new pass tests (borrow execution matching the
+engine plan exactly, give-back reversal, repeat borrows until
+cover exhausted, cycle idempotency, both fail-closed branches,
+mutual exclusion, two-account scoping, disabled-group freeze,
+unknown-kind derivation); full rebalance directory 277 passed,
+zero warnings; flake8 clean; symbol registry current. The
+selector backend leg and the parity leg are the coordinator's
+integration gates (the parity leg cannot run on the build VM —
+no cargo toolchain there); this PR changes no route or response
+shape.
+
+Next slices (queue item 12): 1c the effective-max counting
+resolver at every cap site on the adversarial-on-c Attack 2 list
++ the overweight-gate remedy at both gate sites; 1d Rust mirror
++ parity (GET rebalancer fields land in both stacks together);
+1e the slot-first tick UI + ledger audit panel. Step 2 (Q3
+force-compliance mechanism) after Step 1. Flagging a first group
+on in production is a separate owner-directed act, not part of
+the build.
+
 ## Update 2026-12-19 (deal-exchange Step 1a in this PR: ledger migration 121 + models + pure exchange engine + derivation — dormant, flag off)
 
 Second slice of the deal-exchange rebalancing build (design of
