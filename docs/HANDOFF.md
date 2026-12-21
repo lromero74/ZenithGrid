@@ -1,5 +1,17 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (v5.1.0: shared-games v1.9.0 outcome contract in War and Spades)
+
+SharedGames v1.9.0 (generic MatchResult outcome contract, reviewed in the
+shared-games-contract agent room) is integrated on the ZenithGrid side:
+War and Spades build the engine's canonical match result at game end
+(appId zenithgrid) and record the local score through the existing
+high-score sync, at-most-once per deal, via one shared helper
+(`frontend/src/pages/games/utils/engineOutcome.ts`, tested). Spades ties
+now report draw instead of loss. Subagent adversarial review: first pass
+NO-GO (team-win misclassified as draw), fixed with teammate-aware
+placement, re-review GO. Release commit follows on main as v5.1.0.
+
 ## Update 2026-12-20 (price-gate cancellation defect — fixed on main, enters the re-cut)
 
 An external read-only review of PR #144 (merged head `4fc94c739`)

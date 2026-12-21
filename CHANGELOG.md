@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [v5.1.0] - 2026-12-20
+
 ### Added
 - The War and Spades games now report their results through the SharedGames outcome contract (package updated to v1.9.0): at game end each game builds the engine's canonical match result and records the local score through the existing high-score sync, with at-most-once reporting per deal. A tied Spades final score now shows as a draw (shared first place) instead of a loss.
 
