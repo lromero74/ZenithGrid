@@ -462,16 +462,19 @@ impl Credentials {
 
 /// Minimal HTTP surface the client needs; a mock impl drives the retry tests
 /// with recorded responses (no sockets, no live network).
-#[allow(async_fn_in_trait)]
+///
+/// The `+ Send` future bound is load-bearing: the public price gate
+/// (account_client::price_gate) shares one in-flight `send` across
+/// concurrent handler tasks, which requires the future to be `Send`.
 #[cfg_attr(test, allow(dead_code))]
 pub trait Transport: Send + Sync {
-    async fn send(
+    fn send(
         &self,
         method: &str,
         url: &str,
         headers: &HashMap<String, String>,
         body: Option<&str>,
-    ) -> Result<(u16, Value), ExchangeError>;
+    ) -> impl std::future::Future<Output = Result<(u16, Value), ExchangeError>> + Send;
 }
 
 /// Production transport over reqwest (30s timeout, set by caller).

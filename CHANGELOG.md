@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- The Rust backend's exchange-feed fallback pricing (the per-holding price lookups used when the bulk price list cannot price a holding) now shares one paced, bounded path, matching the Python backend: simultaneous lookups of the same holding collapse into a single exchange call, at most four lookups are in flight at once, lookups start at most one every 200 milliseconds, and if the exchange answers "too many requests" (HTTP 429), new lookups pause for 60 seconds instead of continuing to call. Previously the Rust fallback could fire one unthrottled call per unpriced holding per portfolio view, multiplying exchange traffic exactly when price coverage was degraded.
+
 ## [v5.0.22] - 2026-12-20
 
 ### Added

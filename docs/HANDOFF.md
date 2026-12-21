@@ -1,5 +1,62 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (Rust exchange-feed fallback pacing — NOT in the v5.0.22 cut)
+
+A committee check of the decision-29 fallback (PR #90 Python,
+PR #143 Rust) confirmed the reviewer's static-risk concern on the
+Rust side only. Python's fallback is bounded end to end
+(`api_cache.get_or_fetch` single-flight + `public_market_data`
+pacer: max 4 physical requests in flight, 200ms minimum emission
+interval, process-global 60s cooldown on 429 with one retry;
+verified by fake-transport exercise: 30 missing symbols = 30 paced
+calls, 3 overlapping refreshes of the same 10 = 10 calls, a 429
+delays even unrelated symbols). Rust's `public_mid_price` had the
+caches (60s price / 300s negative, same as Python) but NO pacing,
+NO in-flight dedup, and NO 429 cooldown: a fake-transport exercise
+showed 30 missing symbols = 30 simultaneous sends, the same
+product requested 3x concurrently = 3 sends, two overlapping
+portfolio refreshes over 6 missing = 12 sends, and a 429 followed
+by an immediate second send.
+
+Fix (this PR, branch `fix/rust-public-price-pacing`, based on
+origin/main `6ec7432fd`): a process-global price gate inside
+`backend-rs/src/account_client.rs` (`price_gate`) now sits under
+`public_mid_price_via`'s cache-miss path, mirroring Python:
+single-flight per product, max 4 physical fetches in flight,
+emissions paced >=200ms apart, and a 429 stamps a process-global
+60s cooldown during which new fetches fail fast with NO upstream
+send. One deliberate divergence, recorded in the module docs:
+Python sleeps out the cooldown inside the request and retries
+once; Rust fails fast (the fallback already treats a fetch error
+as "unpriced"), so call-volume protection is identical and only
+the latency shape differs. `price_altcoins_usd`'s `join_all` is
+unchanged — the gate below it bounds physical calls, exactly as
+Python's unbounded `asyncio.gather` sits over its pacer. The
+`exchange::Transport` trait's `send` gained a `+ Send` future
+bound (load-bearing for the shared fetch; no `dyn Transport`
+exists). Tests are fake-transport only (no live Coinbase calls):
+429 cooldown blocks same- and other-product fetches with zero
+extra sends, concurrent same-product misses share one fetch,
+an 8-product fan-out stays <=4 in flight and paced, and two
+overlapping `price_altcoins_usd` refreshes over 6 missing
+products make 6 sends total. Full Rust lib suite: 472 passed,
+0 failed (run with TMPDIR on a roomy filesystem — with the shared
+/tmp tmpfs full, 31 unrelated file-fixture tests fail identically
+on pristine main; that is the /tmp-full artifact, not this
+change). Clippy `-D warnings` and `cargo fmt --check` clean
+(both also re-run green inside `select_tests.py --run`, whose
+selector picks the Rust suite for this diff; its PG-backed
+integration tests cannot run on this VM at all — no PostgreSQL 16
+is installed (`initdb not found` at harness setup) — and fail
+identically on pristine main, verified on
+`--test account_portfolio_http`). Symbol registry `--verify`:
+current.
+
+**Release coordination:** this fix is NOT in the v5.0.22 /
+rust-0.9.94 cut described in the next section (the cut predates
+it). Nothing has deployed; whether the train re-cuts to include
+it is the coordinator's call.
+
 ## Update 2026-12-20 (v5.0.22 / rust-0.9.94 close-out train — release cut)
 
 Release **v5.0.22** (Rust **rust-0.9.94**) cut from main
