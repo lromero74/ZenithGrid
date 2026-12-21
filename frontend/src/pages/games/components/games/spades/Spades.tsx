@@ -146,6 +146,8 @@ function SpadesSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultip
           { ref: 'seat:2', kind: 'ai' },
           { ref: 'seat:3', kind: 'ai' },
         ]),
+        // Partnership: seat:2 shares the local placement on team wins.
+        teammates: ['seat:2'],
         saveScore,
       })
       if (outcome === null) {

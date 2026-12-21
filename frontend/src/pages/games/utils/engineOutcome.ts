@@ -40,12 +40,16 @@ export interface LocalOutcome {
 
 /**
  * Derive the local player's outcome from a canonical MatchResult.
+ * In team games, teammates share the local placement: pass their refs so
+ * a team win is not mistaken for a shared-first draw. Only a
+ * non-teammate sharing 1st place (a genuine tie) is a draw.
  * Throws when the local seat is absent: recording a wrong result
  * (e.g. a loss for a win) is worse than failing loudly.
  */
 export function localOutcome(
   match: MatchResult,
   localRef = 'seat:0',
+  teammates: string[] = [],
 ): LocalOutcome {
   const local = match.seats.find((s) => s.ref === localRef)
   if (!local) {
@@ -55,7 +59,10 @@ export function localOutcome(
   }
   if (local.placement === 1) {
     const shared = match.seats.some(
-      (s) => s.ref !== localRef && s.placement === 1,
+      (s) =>
+        s.ref !== localRef &&
+        !teammates.includes(s.ref) &&
+        s.placement === 1,
     )
     return { outcome: shared ? 'draw' : 'win', score: local.score }
   }
@@ -69,6 +76,8 @@ export interface ReportEngineOutcomeArgs {
   dealId: string
   match: MatchResult
   localRef?: string
+  /** Teammate seat refs sharing the local placement (team games). */
+  teammates?: string[]
   saveScore: (gameId: string, score: number) => void
 }
 
@@ -76,19 +85,22 @@ export interface ReportEngineOutcomeArgs {
  * Record one engine outcome: persist the local score through the
  * existing high-score sink and return win/loss/draw for display and
  * race/room flows. Returns null when this deal already reported.
+ * The deal is marked only after the outcome derives cleanly, so a
+ * throw never consumes the id.
  */
 export function reportEngineOutcome({
   gameId,
   dealId,
   match,
   localRef,
+  teammates,
   saveScore,
 }: ReportEngineOutcomeArgs): EngineOutcome | null {
   if (reportedDealIds.has(dealId)) {
     return null
   }
+  const { outcome, score } = localOutcome(match, localRef, teammates)
   reportedDealIds.add(dealId)
-  const { outcome, score } = localOutcome(match, localRef)
   saveScore(gameId, score)
   return outcome
 }
