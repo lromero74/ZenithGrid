@@ -236,12 +236,47 @@ mod price_gate {
         *GATE.write().unwrap() = Arc::new(Gate::new(interval, cooldown));
     }
 
+    /// Removes a creator's in-flight entry when the creator's
+    /// `shared` call ends — by settling or by being dropped — so the
+    /// entry, and the fetch future it pins (semaphore permit
+    /// included), can never outlive the call that created it.
+    struct EntryCleanup {
+        gate: Arc<Gate>,
+        product_id: String,
+        shared: Arc<SharedFetch>,
+    }
+
+    impl Drop for EntryCleanup {
+        fn drop(&mut self) {
+            let Ok(mut map) = self.gate.in_flight.lock() else {
+                return;
+            };
+            if map
+                .get(&self.product_id)
+                .is_some_and(|existing| Arc::ptr_eq(existing, &self.shared))
+            {
+                map.remove(&self.product_id);
+            }
+        }
+    }
+
     /// Run `fetch` for `product_id`, sharing one in-flight execution
     /// across concurrent callers (single-flight, like Python's
     /// `get_or_fetch`): the first caller's fetch runs, followers await
-    /// the same outcome. The creator drops the entry once its await
-    /// settles, so a later caller starts fresh (by then the price
-    /// cache normally serves it).
+    /// the same outcome. The creator holds the entry through an
+    /// [`EntryCleanup`] guard, so the entry is removed when the
+    /// creator's call settles OR when the creator is dropped mid-await
+    /// (request timeout/cancel): a cancelled creator can neither
+    /// strand the entry — later callers would await a fetch nobody
+    /// drives, and the fetch's semaphore permit would never be
+    /// released — nor leave a settled result parked in the map past
+    /// the price cache's TTL. Whoever drives the fetch to completion,
+    /// its result lives only in the price cache (and errors only in
+    /// the designed 404 negative cache). One corner widens: if the
+    /// creator is dropped while a follower still drives the fetch, a
+    /// new caller starts a second fetch for the product instead of
+    /// joining the orphaned one; the semaphore and pacer still bound
+    /// the upstream cost.
     pub async fn shared<F, Fut>(product_id: &str, fetch: F) -> Result<f64, String>
     where
         F: FnOnce() -> Fut,
@@ -261,17 +296,12 @@ mod price_gate {
                 (arc, true)
             }
         };
-        let result = (*shared).clone().await;
-        if creator {
-            let mut map = gate.in_flight.lock().unwrap();
-            if map
-                .get(product_id)
-                .is_some_and(|existing| Arc::ptr_eq(existing, &shared))
-            {
-                map.remove(product_id);
-            }
-        }
-        result
+        let _cleanup = creator.then(|| EntryCleanup {
+            gate: gate.clone(),
+            product_id: product_id.to_string(),
+            shared: shared.clone(),
+        });
+        (*shared).clone().await
     }
 
     /// Gate one physical fetch: fail fast while a 429 cooldown is
@@ -818,5 +848,293 @@ mod tests {
         )
         .await;
         assert_eq!(res.unwrap(), 5.0);
+    }
+
+    use std::future::Future;
+    use std::pin::Pin;
+
+    /// A price-gate fetch with production's shape — permit first,
+    /// then the "send" — that blocks until the test opens the release
+    /// channel, so a test can cancel callers while a fetch is
+    /// mid-flight. `started` counts fetches that hold a permit.
+    fn blocking_gate_fetch(
+        pid: String,
+        release: tokio::sync::watch::Sender<bool>,
+        started: Arc<Mutex<usize>>,
+        outcome: Result<f64, String>,
+    ) -> impl FnOnce() -> Pin<Box<dyn Future<Output = Result<f64, String>> + Send>> {
+        let mut rx = release.subscribe();
+        move || {
+            Box::pin(async move {
+                let _permit = price_gate::acquire(&pid).await?;
+                *started.lock().unwrap() += 1;
+                let _ = rx.wait_for(|open| *open).await;
+                outcome
+            })
+        }
+    }
+
+    async fn wait_started(started: &Arc<Mutex<usize>>, n: usize) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while *started.lock().unwrap() < n {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "blocked fetches did not start"
+            );
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// Let a just-spawned follower run until it has attached to the
+    /// in-flight entry (its first poll runs synchronously to the
+    /// shared await, so a handful of yields is ample).
+    async fn let_follower_attach() {
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn price_gate_cancelled_creators_free_permits_and_entries() {
+        // Regression: the in-flight entry was removed only by the
+        // creator after its own await settled, so a creator cancelled
+        // mid-fetch (request dropped / timed out) stranded the entry
+        // and the fetch's semaphore permit — the shared future is
+        // never polled again — and four abandoned lookups exhausted
+        // the gate, stalling every unrelated price indefinitely.
+        let _guard = PRICE_GATE_TEST_LOCK.lock().await;
+        price_gate::reset_for_test(
+            std::time::Duration::from_millis(1),
+            std::time::Duration::from_secs(60),
+        );
+        let (release, _) = tokio::sync::watch::channel(false);
+        let started = Arc::new(Mutex::new(0usize));
+        let mut creators = Vec::new();
+        for i in 0..4 {
+            let pid = format!("CNX{i}-USD");
+            let fetch = blocking_gate_fetch(pid.clone(), release.clone(), started.clone(), Ok(1.0));
+            creators.push(tokio::spawn(async move {
+                price_gate::shared(&pid, fetch).await
+            }));
+        }
+        wait_started(&started, 4).await;
+        for c in &creators {
+            c.abort();
+        }
+        // Releasing the blocked sends cannot rescue the abandoned
+        // futures (nobody polls them); the permits must already be
+        // free, so this unrelated lookup completes.
+        let _ = release.send(true);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        let fifth = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            price_gate::shared("CNX9-USD", || async {
+                let _permit = price_gate::acquire("CNX9-USD").await?;
+                Ok(9.0)
+            }),
+        )
+        .await
+        .expect("fifth lookup stalled: cancelled creators leaked gate permits");
+        assert_eq!(fifth.unwrap(), 9.0);
+        // An abandoned product starts a fresh fetch instead of
+        // re-attaching to the stranded entry.
+        let ran = Arc::new(Mutex::new(0usize));
+        let ran2 = ran.clone();
+        let again = price_gate::shared("CNX0-USD", move || async move {
+            *ran2.lock().unwrap() += 1;
+            Ok(5.0)
+        })
+        .await;
+        assert_eq!(again.unwrap(), 5.0);
+        assert_eq!(*ran.lock().unwrap(), 1);
+        price_gate::reset_for_test(price_gate::DEFAULT_INTERVAL, price_gate::DEFAULT_COOLDOWN);
+    }
+
+    #[tokio::test]
+    async fn price_gate_follower_survives_creator_cancellation() {
+        // The creator is cancelled mid-fetch while a follower awaits
+        // the same shared fetch: the follower still receives the
+        // result, and the entry is released — a later lookup starts
+        // fresh instead of being served the retained result.
+        let _guard = PRICE_GATE_TEST_LOCK.lock().await;
+        price_gate::reset_for_test(
+            std::time::Duration::from_millis(1),
+            std::time::Duration::from_secs(60),
+        );
+        let (release, _) = tokio::sync::watch::channel(false);
+        let started = Arc::new(Mutex::new(0usize));
+        let pid = "FLW-USD";
+        let creator = tokio::spawn(price_gate::shared(
+            pid,
+            blocking_gate_fetch(pid.to_string(), release.clone(), started.clone(), Ok(42.0)),
+        ));
+        wait_started(&started, 1).await;
+        let follower_fetch_calls = Arc::new(Mutex::new(0usize));
+        let ffc = follower_fetch_calls.clone();
+        let follower = tokio::spawn(price_gate::shared(pid, move || async move {
+            *ffc.lock().unwrap() += 1;
+            Ok(43.0)
+        }));
+        let_follower_attach().await;
+        creator.abort();
+        let _ = release.send(true);
+        let got = tokio::time::timeout(std::time::Duration::from_secs(5), follower)
+            .await
+            .expect("follower stalled after creator cancellation")
+            .unwrap();
+        assert_eq!(got.unwrap(), 42.0);
+        // Single-flight held: the follower's own fetch never ran.
+        assert_eq!(*follower_fetch_calls.lock().unwrap(), 0);
+        assert_eq!(*started.lock().unwrap(), 1);
+        // Entry released: a fresh lookup runs a new fetch.
+        let ran = Arc::new(Mutex::new(0usize));
+        let ran2 = ran.clone();
+        let fresh = price_gate::shared(pid, move || async move {
+            *ran2.lock().unwrap() += 1;
+            Ok(7.0)
+        })
+        .await;
+        assert_eq!(fresh.unwrap(), 7.0);
+        assert_eq!(*ran.lock().unwrap(), 1);
+        price_gate::reset_for_test(price_gate::DEFAULT_INTERVAL, price_gate::DEFAULT_COOLDOWN);
+    }
+
+    #[tokio::test]
+    async fn price_gate_error_result_is_not_retained_after_creator_cancellation() {
+        // Errors live only in the designed negative cache (404s,
+        // inside the fetch): when the creator is cancelled and a
+        // follower drives the fetch to an error, a later lookup must
+        // fetch again rather than be served the retained error from
+        // the in-flight map.
+        let _guard = PRICE_GATE_TEST_LOCK.lock().await;
+        price_gate::reset_for_test(
+            std::time::Duration::from_millis(1),
+            std::time::Duration::from_secs(60),
+        );
+        let (release, _) = tokio::sync::watch::channel(false);
+        let started = Arc::new(Mutex::new(0usize));
+        let pid = "GER-USD";
+        let creator = tokio::spawn(price_gate::shared(
+            pid,
+            blocking_gate_fetch(
+                pid.to_string(),
+                release.clone(),
+                started.clone(),
+                Err("boom".to_string()),
+            ),
+        ));
+        wait_started(&started, 1).await;
+        let follower = tokio::spawn(price_gate::shared(pid, || async { Ok(43.0) }));
+        let_follower_attach().await;
+        creator.abort();
+        let _ = release.send(true);
+        let got = tokio::time::timeout(std::time::Duration::from_secs(5), follower)
+            .await
+            .expect("follower stalled after creator cancellation")
+            .unwrap();
+        assert_eq!(got.unwrap_err(), "boom");
+        let ran = Arc::new(Mutex::new(0usize));
+        let ran2 = ran.clone();
+        let fresh = price_gate::shared(pid, move || async move {
+            *ran2.lock().unwrap() += 1;
+            Ok(3.0)
+        })
+        .await;
+        assert_eq!(fresh.unwrap(), 3.0);
+        assert_eq!(*ran.lock().unwrap(), 1);
+        price_gate::reset_for_test(price_gate::DEFAULT_INTERVAL, price_gate::DEFAULT_COOLDOWN);
+    }
+
+    /// Transport whose sends block until the test opens the release
+    /// channel, then answer from a FIFO script; counts sends.
+    #[derive(Clone)]
+    struct Gated {
+        script: Arc<Mutex<std::collections::VecDeque<(u16, Value)>>>,
+        sends: Arc<Mutex<usize>>,
+        started: Arc<Mutex<usize>>,
+        release: tokio::sync::watch::Sender<bool>,
+    }
+
+    impl Gated {
+        fn new(release: &tokio::sync::watch::Sender<bool>, script: Vec<(u16, Value)>) -> Self {
+            Gated {
+                script: Arc::new(Mutex::new(script.into())),
+                sends: Arc::new(Mutex::new(0)),
+                started: Arc::new(Mutex::new(0)),
+                release: release.clone(),
+            }
+        }
+        fn sends(&self) -> usize {
+            *self.sends.lock().unwrap()
+        }
+    }
+
+    impl exchange::Transport for Gated {
+        async fn send(
+            &self,
+            _method: &str,
+            _url: &str,
+            _headers: &HashMap<String, String>,
+            _body: Option<&str>,
+        ) -> Result<(u16, Value), exchange::ExchangeError> {
+            *self.started.lock().unwrap() += 1;
+            *self.sends.lock().unwrap() += 1;
+            let mut rx = self.release.subscribe();
+            let _ = rx.wait_for(|open| *open).await;
+            self.script
+                .lock()
+                .unwrap()
+                .pop_front()
+                .ok_or_else(|| exchange::ExchangeError::Local("script exhausted".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn public_price_follower_completed_fetch_is_not_served_past_ttl() {
+        // A follower completes the fetch after the creator was
+        // cancelled: the price is cached for its normal TTL, but once
+        // that cache entry is gone (TTL expiry, simulated here by
+        // deleting the entry — the state expiry leaves behind) a
+        // fresh lookup must go upstream again; the in-flight map
+        // must not keep serving the settled result.
+        let _guard = PRICE_GATE_TEST_LOCK.lock().await;
+        price_gate::reset_for_test(
+            std::time::Duration::from_millis(1),
+            std::time::Duration::from_secs(60),
+        );
+        let (release, _) = tokio::sync::watch::channel(false);
+        let pid = "TTL-USD";
+        let first = Gated::new(
+            &release,
+            vec![(200, json!({"best_bid": "10", "best_ask": "12"}))],
+        );
+        let t1 = first.clone();
+        let creator = tokio::spawn(async move { public_mid_price_via(|| Ok(t1), pid).await });
+        wait_started(&first.started, 1).await;
+        let second = Gated::new(&release, vec![]);
+        let t2 = second.clone();
+        let follower = tokio::spawn(async move { public_mid_price_via(|| Ok(t2), pid).await });
+        let_follower_attach().await;
+        creator.abort();
+        let _ = release.send(true);
+        let got = tokio::time::timeout(std::time::Duration::from_secs(5), follower)
+            .await
+            .expect("follower stalled after creator cancellation")
+            .unwrap();
+        assert_eq!(got.unwrap(), 11.0);
+        assert_eq!(first.sends(), 1);
+        assert_eq!(second.sends(), 0);
+        // The price-cache TTL lapses.
+        portfolio_cache::global().delete(&portfolio_cache::price_key(pid));
+        // A fresh lookup goes upstream again and sees the new price.
+        let third = Gated::new(
+            &release,
+            vec![(200, json!({"best_bid": "20", "best_ask": "22"}))],
+        );
+        let t3 = third.clone();
+        let res = public_mid_price_via(|| Ok(t3), pid).await;
+        assert_eq!(res.unwrap(), 21.0);
+        assert_eq!(third.sends(), 1);
+        price_gate::reset_for_test(price_gate::DEFAULT_INTERVAL, price_gate::DEFAULT_COOLDOWN);
     }
 }

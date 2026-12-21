@@ -232,6 +232,20 @@ That branch is based on origin/main `6ec7432fd` and is **not in
 the v5.0.22 cut** — the coordinator decides whether the train
 re-cuts to include it.
 
+**Update (Dec 20, 2026 — cancellation defect in the price gate
+found and fixed):** an external review of PR #144 as merged
+(`4fc94c739`) found that the gate's in-flight entry was removed
+only by its creator after its own await settled: a creator
+cancelled mid-fetch stranded the entry and the fetch's semaphore
+permit forever (four abandoned lookups stalled all other prices),
+and a follower-completed result, errors included, was served from
+the map past the price cache's TTL. Fixed on branch
+`fix/price-gate-cancellation` (creator holds the entry through a
+Drop guard; entry removed on settle or drop; three cancellation
+regression scenarios red-first, fake transports only). The parent
+has decided the release re-cuts from main on resume, so the fix
+enters the cut automatically; see the top HANDOFF section.
+
 ## 4. PR #81 — dependency hygiene: gate unrun
 
 OPEN (head `35276eb07`): 17 requirements pinned freeze-diff-proven,

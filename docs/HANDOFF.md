@@ -1,5 +1,58 @@
 # v5 worktree handoff
 
+## Update 2026-12-20 (price-gate cancellation defect — fixed on main, enters the re-cut)
+
+An external read-only review of PR #144 (merged head `4fc94c739`)
+found a cancellation defect in the Rust price gate
+(`backend-rs/src/account_client.rs`, `price_gate::shared`). The
+in-flight map entry was removed only by the CREATOR after its own
+await settled. If the creator was cancelled mid-fetch (request
+dropped / timed out), the entry stayed in the map forever, pinning
+the shared fetch future — and the `OwnedSemaphorePermit` inside
+it — so the fetch was never polled again and its permit never
+released: four abandoned distinct lookups exhausted all 4 permits
+and stalled every unrelated price indefinitely. Second flaw: if a
+FOLLOWER drove the fetch to completion after the creator was
+cancelled, the settled result (errors included) stayed in the map
+and was served to later callers past the price cache's TTL.
+
+Fix (this PR, branch `fix/price-gate-cancellation`, based on
+origin/main `4fc94c739`): the creator now holds the entry through
+an `EntryCleanup` Drop guard, so the entry is removed when the
+creator's call settles OR when it is dropped, however it ends. A
+cancelled creator drops the last map reference to the shared
+future, so the fetch future is dropped and its permit released; a
+result's lifetime is the price cache's TTL again, whoever
+completed the fetch, and errors live only in the designed 404
+negative cache. One documented corner widens: a caller arriving
+after the creator dropped, while a follower still drives the
+orphaned fetch, starts a second fetch for that product instead of
+joining it — the semaphore and pacer still bound upstream cost.
+The #144 contract is otherwise unchanged (single-flight, max 4
+in flight, >=200ms pacing, global 60s fail-fast 429 cooldown).
+
+Tests (fake/blocking transports only, no Coinbase traffic), all
+red on `4fc94c739` and green after the fix: (1) four blocked
+fetches with all creators aborted, then an unrelated fifth lookup
+completes and an abandoned product refetches; (2) a follower
+survives creator cancellation, receives the result, and the entry
+is released (fresh lookup refetches); (3) a follower-completed
+error is not retained (fresh lookup refetches), and at the
+`public_mid_price_via` level a follower-completed price is not
+served past the price-cache TTL. Full Rust lib suite: 476 passed,
+0 failed; clippy `-D warnings` and `cargo fmt --check` clean;
+symbol registry `--verify` current. The selector's PG-backed Rust
+integration targets fail at harness setup on this VM (no
+PostgreSQL 16, `initdb` cannot start a throwaway cluster) —
+verified byte-identical on pristine origin/main (`--test
+trader_state_loaders`: 12 failed / 0 passed both trees), so that
+leg is environmental, not this change.
+
+**Release coordination:** the v5.0.22 / rust-0.9.94 tags point at
+`6ec7432fd`, which predates both PR #144 and this fix. Nothing has
+deployed. The parent has decided the release re-cuts from main on
+resume, so this merge enters the cut automatically.
+
 ## Update 2026-12-20 (Rust exchange-feed fallback pacing — NOT in the v5.0.22 cut)
 
 A committee check of the decision-29 fallback (PR #90 Python,
