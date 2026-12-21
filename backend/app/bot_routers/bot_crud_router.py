@@ -22,7 +22,7 @@ from app.services.reports.report_link_service import get_linked_accounts_map
 from app.bot_routers.schemas import BotCreate, BotResponse, BotStats, BotUpdate
 from app.database import get_db
 from app.exceptions import ExchangeUnavailableError
-from app.models import Account, Bot, BotProduct, Position, User
+from app.models import Account, Bot, BotProduct, DealExchangeEvent, DealExchangeLeg, Position, User
 from app.auth.dependencies import get_current_user, get_current_user_cached, require_permission, Perm
 from app.services.rebalance.rebalancer_gates import (
     clear_gated,
@@ -438,8 +438,16 @@ async def list_bots(
 
         pnl = calculate_bot_pnl(bot, closed_positions, open_positions, projection_timeframe)
         market_budgets_by_quote = aggregates_by_account.get(bot.account_id)
+        # Step 1c: the insufficient-funds verdict counts slots against
+        # the deal-exchange counting max (configured + net borrowed).
+        from app.services.rebalance.deal_exchange_resolver import effective_counting_max
+        from app.trading_engine.soft_ceiling_config import get_configured_max_concurrent_deals
+        counting_max = await effective_counting_max(
+            db, bot, get_configured_max_concurrent_deals(bot.strategy_config or {}),
+        )
         budget = calculate_budget_utilization(
             bot, open_positions, position_prices, market_budgets_by_quote,
+            counting_max_deals=counting_max,
         )
 
         bot_response = BotResponse.model_validate(bot)
@@ -591,11 +599,20 @@ async def update_bot(
 
     if bot_update.product_ids is not None:
         bot.product_ids = bot_update.product_ids
-        # Sync bot_products junction table: delete old, insert new
-        await db.execute(delete(BotProduct).where(BotProduct.bot_id == bot.id))
-        for pid in bot_update.product_ids:
-            if pid:
-                db.add(BotProduct(bot_id=bot.id, product_id=pid))
+        # Sync the junction mirror: selected pairs flip deselected off,
+        # unselected rows stay as deselection memory (never deleted, or
+        # the pair monitor resurrects them as "new" listings).
+        selected = {pid for pid in bot_update.product_ids if pid}
+        existing = {
+            bp.product_id: bp
+            for bp in (await db.execute(
+                select(BotProduct).where(BotProduct.bot_id == bot.id)
+            )).scalars().all()
+        }
+        for pid, row in existing.items():
+            row.deselected = pid not in selected
+        for pid in sorted(selected - set(existing)):
+            db.add(BotProduct(bot_id=bot.id, product_id=pid))
     elif (
         bot_update.product_id is not None
         and not bot.product_ids
@@ -739,6 +756,23 @@ async def delete_bot(
     open_result = await db.execute(open_pos_query)
     if open_result.scalars().first():
         raise HTTPException(status_code=400, detail="Cannot delete bot with open positions. Close positions first.")
+
+    # Deal-exchange history blocks deletion BEFORE any side effect: the
+    # append-only ledger RESTRICT-references bots as borrower (events) and
+    # lender (legs) — reversed loans included — so without this check the
+    # DB would reject the delete only after orders were already cancelled.
+    as_borrower = await db.execute(
+        select(DealExchangeEvent.id).where(DealExchangeEvent.borrower_bot_id == bot.id).limit(1)
+    )
+    as_lender = await db.execute(
+        select(DealExchangeLeg.id).where(DealExchangeLeg.lender_bot_id == bot.id).limit(1)
+    )
+    if as_borrower.scalars().first() is not None or as_lender.scalars().first() is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot delete bot with deal-exchange history. "
+                   "Bots that have borrowed or lent deals cannot be deleted.",
+        )
 
     # Best-effort cancel resting exchange orders so delete does not orphan makers
     try:
@@ -1052,15 +1086,22 @@ async def get_bot_stats(
             coinbase,
             [position.product_id for position in open_positions if position.product_id],
         )
+        # Step 1c: count slots against the deal-exchange counting max.
+        from app.services.rebalance.deal_exchange_resolver import effective_counting_max
+        counting_max = await effective_counting_max(db, bot, max_concurrent_deals)
         budget = calculate_budget_utilization(
             bot, open_positions, position_prices, {quote_currency: aggregate_value},
+            counting_max_deals=counting_max,
         )
     except Exception as e:
         logger.error(f"Error calculating budget for bot {bot_id}: {e}")
-        # Don't fail the whole request if budget calc fails
+        # Don't fail the whole request if budget calc fails, but mark the
+        # budget UNKNOWN (None + budget_data_available=False) — never report
+        # a broken budget as healthy (insufficient_funds=False / 0.0%).
         budget = {
-            "insufficient_funds": False,
-            "budget_utilization_percentage": 0.0,
+            "insufficient_funds": None,
+            "budget_utilization_percentage": None,
+            "budget_data_available": False,
         }
 
     return BotStats(
@@ -1074,4 +1115,5 @@ async def get_bot_stats(
         win_rate=win_rate,
         insufficient_funds=budget["insufficient_funds"],
         budget_utilization_percentage=budget["budget_utilization_percentage"],
+        budget_data_available=budget.get("budget_data_available", True),
     )

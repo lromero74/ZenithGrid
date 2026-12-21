@@ -18,9 +18,16 @@ import {
   isEnglishCapableVoiceId,
   isLocalVoiceId,
   resolveEnglishArticleVoice,
-  sanitizeVoiceCache,
 } from '../constants/voices'
 import { useWakeLock } from './articleReader/useWakeLock'
+import {
+  loadStoredReaderPrefs,
+  storeReadNext,
+  storeVoiceCache,
+  storeVoiceCycleEnabled,
+  trimVoiceCache,
+} from './articleReader/readerStorage'
+import { fetchArticleContentText, flagArticleIssueRequest } from './articleReader/articleApi'
 import type {
   ArticleItem,
   ArticleReaderContextType,
@@ -43,9 +50,7 @@ interface ArticleReaderProviderProps {
   children: ReactNode
 }
 
-// Storage keys
-const VOICE_CACHE_KEY = 'article-reader-voice-cache'
-const VOICE_CYCLE_ENABLED_KEY = 'article-reader-voice-cycle-enabled'
+// Storage keys (preference keys live in articleReader/readerStorage)
 const TTS_SESSION_KEY = 'article-reader-session'
 
 // Offline wait bounds: a dead zone freezes the playlist (same article retried
@@ -72,11 +77,12 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     () => cycleIdsForSubscriptions(voiceEnabled),
     [voiceEnabled],
   )
-  const [continuousPlay, setContinuousPlay] = useState(true)
+  const [readNext, setReadNextState] = useState(true)
   const [pendingResume, setPendingResume] = useState<TTSSession | null>(null)
 
   const playlistRef = useRef<ArticleItem[]>([])
-  const continuousPlayRef = useRef(true)
+  const readNextRef = useRef(true)
+  const filteredSetRef = useRef<ArticleItem[]>([])
   const hasPlaybackStartedRef = useRef(false)  // Track if audio ever started for current article
   const keepaliveAudioRef = useRef<HTMLAudioElement | null>(null)
   const autoResumeTriggeredRef = useRef(false)
@@ -147,37 +153,36 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   }, [playlist])
 
   useEffect(() => {
-    continuousPlayRef.current = continuousPlay
-  }, [continuousPlay])
+    readNextRef.current = readNext
+  }, [readNext])
+
+  // Read Next: auto-advance to the next article when one finishes.
+  // Persisted like the other reader preferences; starting playback
+  // (Read All, a manual click, a playlist jump) never overrides it.
+  const setReadNext = useCallback((enabled: boolean) => {
+    readNextRef.current = enabled
+    setReadNextState(enabled)
+    storeReadNext(enabled)
+  }, [])
+
+  // The news list's current filtered set, synced by ArticleSection on
+  // every filter/page change. Auto-advance follows this set, located by
+  // article URL, instead of a playlist snapshot frozen at start time.
+  const setFilteredSet = useCallback((articles: ArticleItem[]) => {
+    filteredSetRef.current = articles
+  }, [])
 
   // Keep a ref to the latest loadAndPlayArticle (for use in timeout callbacks)
   const loadAndPlayRef = useRef<typeof loadAndPlayArticle | null>(null)
 
-  // Load voice cache and cycle preference from localStorage
+  // Load voice cache and reader preferences from localStorage
   useEffect(() => {
-    try {
-      const savedCache = localStorage.getItem(VOICE_CACHE_KEY)
-      if (savedCache) {
-        const sanitized = sanitizeVoiceCache(JSON.parse(savedCache) || {})
-        setVoiceCache(sanitized)
-        localStorage.setItem(VOICE_CACHE_KEY, JSON.stringify(sanitized))
-      }
-      // Check if we've migrated the voice cycling setting (v1.20.6 fix)
-      const migrated = localStorage.getItem('voice-cycle-migrated-v1206')
-      if (!migrated) {
-        // One-time migration: reset to true to fix stale 'false' values
-        localStorage.setItem(VOICE_CYCLE_ENABLED_KEY, 'true')
-        localStorage.setItem('voice-cycle-migrated-v1206', 'true')
-        setVoiceCycleEnabled(true)
-      } else {
-        // Normal behavior: load from localStorage
-        const savedCycleEnabled = localStorage.getItem(VOICE_CYCLE_ENABLED_KEY)
-        if (savedCycleEnabled !== null) {
-          setVoiceCycleEnabled(savedCycleEnabled === 'true')
-        }
-      }
-    } catch {
-      // Ignore localStorage errors
+    const { voiceCache: storedCache, voiceCycleEnabled: storedCycle, readNext: storedReadNext } = loadStoredReaderPrefs()
+    if (storedCache) setVoiceCache(storedCache)
+    if (storedCycle !== null) setVoiceCycleEnabled(storedCycle)
+    if (storedReadNext !== null) {
+      setReadNextState(storedReadNext)
+      readNextRef.current = storedReadNext
     }
   }, [])
 
@@ -185,11 +190,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   const toggleVoiceCycle = useCallback(() => {
     setVoiceCycleEnabled(prev => {
       const newValue = !prev
-      try {
-        localStorage.setItem(VOICE_CYCLE_ENABLED_KEY, String(newValue))
-      } catch {
-        // Ignore localStorage errors
-      }
+      storeVoiceCycleEnabled(newValue)
       return newValue
     })
   }, [])
@@ -214,23 +215,11 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     }).catch(() => {})
   }, [])
 
-  // Save voice cache to localStorage
+  // Save voice cache to localStorage (trimmed to the entry cap)
   const saveVoiceCache = useCallback((cache: ArticleVoiceCache) => {
-    // Cap voice cache at 200 entries to prevent unbounded growth
-    const keys = Object.keys(cache)
-    if (keys.length > 200) {
-      const trimmed: ArticleVoiceCache = {}
-      for (const k of keys.slice(-200)) {
-        trimmed[k] = cache[k]
-      }
-      cache = trimmed
-    }
-    setVoiceCache(cache)
-    try {
-      localStorage.setItem(VOICE_CACHE_KEY, JSON.stringify(cache))
-    } catch {
-      // Ignore localStorage errors
-    }
+    const trimmed = trimVoiceCache(cache)
+    setVoiceCache(trimmed)
+    storeVoiceCache(trimmed)
   }, [])
 
   // Get voice for an article (from cache for display purposes)
@@ -250,18 +239,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
   const fetchArticleContent = useCallback(async (url: string): Promise<string | null> => {
     setArticleContentLoading(true)
     try {
-      const response = await authFetch(`/api/news/article-content?url=${encodeURIComponent(url)}`)
-      if (!response.ok) {
-        throw new Error('Failed to fetch article')
-      }
-      const data = await response.json()
-      if (data.success && data.content) {
-        return data.content
-      }
-      return null
-    } catch (err) {
-      console.error('Failed to fetch article content:', err)
-      return null
+      return await fetchArticleContentText(url)
     } finally {
       setArticleContentLoading(false)
     }
@@ -269,12 +247,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
   // Flag an article as having an issue (fire-and-forget)
   const flagArticleIssue = useCallback((articleId: number | undefined, hasIssue = true) => {
-    if (!articleId) return
-    authFetch('/api/news/article-issue', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ article_id: articleId, has_issue: hasIssue }),
-    }).catch(() => {})
+    flagArticleIssueRequest(articleId, hasIssue)
   }, [])
 
   // Load and play an article
@@ -551,7 +524,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
         playlist: windowPlaylist,
         currentIndex: 0,
         timestamp: Date.now(),
-        continuousPlay,
+        readNext,
         currentTime,
         voice: currentVoice || tts.currentVoice,
         playbackRate: tts.playbackRate,
@@ -565,7 +538,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     saveSessionRef.current()
     const interval = setInterval(() => saveSessionRef.current(), 5000)
     return () => clearInterval(interval)
-  }, [isPlaying, playlist, currentIndex, continuousPlay])
+  }, [isPlaying, playlist, currentIndex, readNext])
 
   // Check for saved TTS session on mount — show resume prompt instead of auto-resuming
   useEffect(() => {
@@ -593,8 +566,10 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
 
   // ===========================================================================
 
-  // Start a new playlist
-  const startPlaylist = useCallback((articles: ArticleItem[], startIndex: number = 0, startExpanded: boolean = false, startContinuousPlay: boolean = true, userInitiated: boolean = false, retryBroken: boolean = false) => {
+  // Start a new playlist. Starting playback never touches the Read Next
+  // preference — entry points that want auto-advance (Read All) enable
+  // it explicitly via setReadNext.
+  const startPlaylist = useCallback((articles: ArticleItem[], startIndex: number = 0, startExpanded: boolean = false, userInitiated: boolean = false, retryBroken: boolean = false) => {
     if (articles.length === 0) return
     // Stop video player if playing (mutually exclusive)
     stopVideoPlayer()
@@ -610,14 +585,13 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     setIsPlaying(true)
     setShowMiniPlayer(true)
     setIsExpanded(startExpanded)
-    setContinuousPlay(startContinuousPlay)
 
     // Load and play the first article (pass index for voice cycling)
     loadAndPlayArticle(articles[clampedIndex], clampedIndex, undefined, userInitiated || retryBroken)
   }, [loadAndPlayArticle, tts, exitOfflineWait])
 
   // Open a single article (expanded view) - optionally with surrounding articles for navigation
-  // Single article click → continuous play OFF by default
+  // A manual click honors the persisted Read Next preference like any other start.
   const openArticle = useCallback((article: ArticleItem, allArticles?: ArticleItem[]) => {
     // If this article is already loaded, just expand the mini-player
     if (showMiniPlayer && currentArticle?.url === article.url) {
@@ -629,12 +603,12 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
       // Find the index of the clicked article in the full list
       const index = allArticles.findIndex(a => a.url === article.url)
       if (index >= 0) {
-        startPlaylist(allArticles, index, true, false, true)
+        startPlaylist(allArticles, index, true, true)
         return
       }
     }
     // Single article, create a one-item playlist
-    startPlaylist([article], 0, true, false, true)
+    startPlaylist([article], 0, true, true)
   }, [startPlaylist, showMiniPlayer, currentArticle?.url])
 
   // Stop playlist
@@ -677,23 +651,62 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     }
   }, [tts, loadAndPlayArticle, exitOfflineWait])
 
-  // Go to next article
+  // Go to next article. With Read Next on, the advance follows the
+  // CURRENT filtered set (synced by ArticleSection): the article after
+  // the one that just finished, wherever playback was re-anchored by a
+  // manual jump — jumped-over articles are skipped, not replayed. The
+  // set is adopted as the playlist so "Now reading X/N" stays truthful.
   const nextArticle = useCallback(() => {
-    if (continuousPlayRef.current) {
-      if (currentIndex < playlistRef.current.length - 1) {
-        playArticle(currentIndex + 1)
-      } else {
-        // End of playlist
-        stopPlaylist()
-      }
-    } else {
-      // Continuous play OFF: stop playback but keep mini-player visible
+    if (!readNextRef.current) {
+      // Read Next OFF: stop playback but keep mini-player visible
       tts.stop()
       exitOfflineWait()
       setIsPlaying(false)
-      // showMiniPlayer stays true so user can toggle continuous play or manually advance
+      // showMiniPlayer stays true so user can toggle Read Next or manually advance
+      return
     }
-  }, [currentIndex, playArticle, stopPlaylist, tts, exitOfflineWait])
+
+    const set = filteredSetRef.current
+    const current = playlistRef.current[currentIndex]
+    if (set.length > 0 && current) {
+      const setIndex = set.findIndex(a => a.url === current.url)
+      if (setIndex >= 0 && setIndex < set.length - 1) {
+        const nextIdx = setIndex + 1
+        tts.stop()
+        exitOfflineWait()
+        setOfflineWaitMessage(null)
+        setPlaylist(set)
+        playlistRef.current = set
+        setCurrentIndex(nextIdx)
+        loadAndPlayArticle(set[nextIdx], nextIdx, undefined, true)
+        return
+      }
+      if (setIndex >= 0) {
+        // Finished the last article of the filtered set
+        stopPlaylist()
+        return
+      }
+      // The current article was filtered out mid-playback: continue with
+      // the first article of the new set — the user just told the reader
+      // what they want to hear.
+      tts.stop()
+      exitOfflineWait()
+      setOfflineWaitMessage(null)
+      setPlaylist(set)
+      playlistRef.current = set
+      setCurrentIndex(0)
+      loadAndPlayArticle(set[0], 0, undefined, true)
+      return
+    }
+
+    // No filtered set synced (reader started away from the news list):
+    // advance within the playlist, as before.
+    if (currentIndex < playlistRef.current.length - 1) {
+      playArticle(currentIndex + 1)
+    } else {
+      stopPlaylist()
+    }
+  }, [currentIndex, playArticle, stopPlaylist, tts, exitOfflineWait, loadAndPlayArticle])
 
   // Go to previous article
   const previousArticle = useCallback(() => {
@@ -1000,7 +1013,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
       setCurrentIndex(idx)
       setIsPlaying(true)
       setShowMiniPlayer(true)
-      setContinuousPlay(session.continuousPlay ?? true)
+      setReadNext(session.readNext ?? session.continuousPlay ?? true)
 
       // Restore playback rate before loading
       if (session.playbackRate && session.playbackRate !== tts.playbackRate) {
@@ -1022,7 +1035,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
       setIsPlaying(false)
       setShowMiniPlayer(false)
     }
-  }, [pendingResume, tts])
+  }, [pendingResume, tts, setReadNext])
 
   // Dismiss the resume prompt
   const dismissResume = useCallback(() => {
@@ -1083,9 +1096,10 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     voiceEnabled,
     setVoiceSubscription,
 
-    // Continuous play
-    continuousPlay,
-    setContinuousPlay,
+    // Read Next (auto-advance)
+    readNext,
+    setReadNext,
+    setFilteredSet,
 
     // Offline wait (dead-zone guard)
     isWaitingForConnection,
@@ -1142,7 +1156,7 @@ export function ArticleReaderProvider({ children }: ArticleReaderProviderProps) 
     // playback. Consumers needing real-time playback state should use tts.getPlaybackState() instead.
     articleContent, articleContentLoading, isSummaryOnly, voiceCycleEnabled, toggleVoiceCycle,
     voiceEnabled, setVoiceSubscription,
-    continuousPlay, isWaitingForConnection, offlineWaitMessage,
+    readNext, setReadNext, setFilteredSet, isWaitingForConnection, offlineWaitMessage,
     pendingResume, resumeSession, dismissResume,
     openArticle, startPlaylist, stopPlaylist, playArticle, nextArticle, previousArticle, retryArticle,
     toggleExpanded, closeMiniPlayer,

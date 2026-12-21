@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -208,7 +209,12 @@ def rust_bin() -> Path:
     a broken build cannot pass as an empty result downstream.
     """
     root = _HERE.parent
-    binary = root / "backend-rs" / "target" / "debug" / "cycle_intents"
+    # Honour CARGO_TARGET_DIR like conftest's rust_binary fixture does
+    # (parallel agents/worktrees build into their own dirs).
+    target = Path(os.environ.get("CARGO_TARGET_DIR") or root / "backend-rs" / "target")
+    if not target.is_absolute():
+        target = root / "backend-rs" / target
+    binary = target / "debug" / "cycle_intents"
     proc = subprocess.run(
         ["cargo", "build", "--bin", "cycle_intents", "--quiet"],
         cwd=root / "backend-rs", capture_output=True, text=True,

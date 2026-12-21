@@ -13,6 +13,7 @@ Handles system-level endpoints:
 
 import asyncio
 import hashlib
+import json
 import logging
 from app.utils.timeutil import utcnow
 import re
@@ -45,6 +46,7 @@ from app.schemas import (
     SignalResponse,
     TradeResponse,
 )
+from app.services import maintenance_window
 from app.services.account.account_access import accessible_account_ids as _acc_ids
 from app.services.shutdown_manager import shutdown_manager
 from app.utils.resource_paths import get_repo_root
@@ -92,7 +94,11 @@ def get_git_version() -> str:
     """
     try:
         result = subprocess.run(
-            ["git", "describe", "--tags", "--always"],
+            # Scope to vX.Y.Z release tags: a commit can also carry rust-*
+            # and frontend-*-rc.* tags, and plain describe may report one
+            # of those as the app version.
+            ["git", "describe", "--tags", "--always",
+             "--match", "v[0-9]*.[0-9]*.[0-9]*", "--exclude", "*-*"],
             capture_output=True,
             text=True,
             cwd=str(get_repo_root()),
@@ -115,11 +121,88 @@ def get_git_version_cached() -> str:
     return _version_cache
 
 
+# Stable-channel pointer: deployment/release-channel.json, read from the
+# fetched origin/main ref (never the checked-out tree — a production
+# checkout sits on a release tag whose tree predates the pointer). The
+# channel names the newest PROMOTED app release; tags above it exist on
+# origin (the project's own deploys need them) but are not offered as
+# updates until the pointer advances. See docs/planning/update-hold/.
+_RELEASE_CHANNEL_PATH = "deployment/release-channel.json"
+
+
+# Last channel state this process actually read (ok or broken). Once an
+# install has seen the channel, a later git-level read failure retains
+# that verified state instead of reverting to legacy newest-tag behavior
+# (which could surface a held release); before the first successful read
+# there is nothing verified to retain, so the legacy behavior stands.
+# See docs/planning/update-hold/DECISIONS.md (read-failure policy).
+_channel_sticky: Optional[tuple] = None
+
+
+def read_release_channel() -> tuple:
+    """Read the stable-channel pointer from origin/main.
+
+    Returns (state, app_version): state is "ok" (pointer read, app_version
+    is the promoted vX.Y.Z), "broken" (the pointer file was read but is not
+    valid — offer nothing), or "absent" (git-level failure — no origin/main
+    ref, no pointer at that ref, git unavailable — AND no earlier verified
+    state to retain: legacy newest-tag behavior). A git-level failure
+    AFTER a successful read returns the retained state instead.
+    """
+    global _channel_sticky
+    try:
+        result = subprocess.run(
+            ["git", "show", f"origin/main:{_RELEASE_CHANNEL_PATH}"],
+            capture_output=True,
+            text=True,
+            cwd=str(get_repo_root()),
+            timeout=5,
+        )
+    except Exception:
+        logger.debug("best-effort git query failed", exc_info=True)
+        return _channel_sticky if _channel_sticky is not None else ("absent", None)
+    if result.returncode != 0:
+        return _channel_sticky if _channel_sticky is not None else ("absent", None)
+    try:
+        app = json.loads(result.stdout)["app"]
+        if not _RELEASE_TAG.match(app):
+            raise ValueError(f"channel app is not a release tag: {app!r}")
+    except Exception:
+        logger.warning("release channel pointer on origin/main is invalid; offering no update")
+        _channel_sticky = ("broken", None)
+        return _channel_sticky
+    _channel_sticky = ("ok", app)
+    return _channel_sticky
+
+
+def effective_latest_tag(tags: list, current_version: str) -> str:
+    """Newest tag an install may be offered, after the channel cap.
+
+    ``tags`` is the newest-first release-tag list. With a valid channel,
+    ONLY the exact promoted tag may be offered, and only when the install
+    has fetched it — a greatest-at-or-below rule would implicitly promote
+    every version the pointer skipped over, including a deliberately held
+    one. A broken channel, or a promoted tag the install has not fetched,
+    offers nothing (the current version).
+    """
+    if not tags:
+        return current_version
+    state, channel_app = read_release_channel()
+    if state == "absent":
+        return tags[0]
+    if state == "broken":
+        return current_version
+    return channel_app if channel_app in tags else current_version
+
+
 def get_latest_git_tag_cached() -> str:
     """Return the newest locally available tag without fetching the network.
 
     Request paths use this so they never wait on GitHub; only an explicit
     changelog rebuild (``build_changelog_cache``) fetches tags from origin.
+    The result is capped by the stable-channel pointer (see
+    ``effective_latest_tag``): a tag that exists but is not yet promoted is
+    not reported as the latest version.
     """
     global _latest_tag_cache, _latest_tag_cache_at
     now = time.time()
@@ -135,7 +218,7 @@ def get_latest_git_tag_cached() -> str:
             timeout=5,
         )
         releases = release_tags(result.stdout) if result.returncode == 0 else []
-        _latest_tag_cache = releases[0] if releases else get_git_version_cached()
+        _latest_tag_cache = effective_latest_tag(releases, get_git_version_cached())
     except Exception:
         _latest_tag_cache = get_git_version_cached()
     _latest_tag_cache_at = now
@@ -207,6 +290,17 @@ def is_update_available(current_version: str, latest_version: str) -> bool:
 
     # Fallback for non-git environments: preserve the old string comparison.
     return latest_version != current_version
+
+
+@router.get("/api/system/maintenance-window")
+async def get_maintenance_window(current_user: User = Depends(get_current_user)):
+    """Whether Coinbase is in an exchange-wide maintenance window.
+
+    Derived from the public product catalog (see
+    app.services.maintenance_window); fails open to inactive when the
+    catalog is unavailable.
+    """
+    return await maintenance_window.maintenance_status()
 
 
 @router.get("/api/health")
@@ -364,10 +458,14 @@ def build_changelog_cache() -> None:
     global _changelog_cache
     repo_root = str(get_repo_root())
 
-    # Fetch latest tags from origin (only done when rebuilding cache)
+    # Fetch latest tags from origin (only done when rebuilding cache). The
+    # explicit main refspec keeps origin/main fresh alongside the tags:
+    # `git fetch --tags` alone never advances origin/main, and the
+    # stable-channel pointer is read from that ref.
     try:
         subprocess.run(
-            ["git", "fetch", "--tags", "--quiet"],
+            ["git", "fetch", "--tags", "--quiet", "origin",
+             "+refs/heads/main:refs/remotes/origin/main"],
             capture_output=True,
             cwd=repo_root,
             timeout=10
@@ -380,7 +478,7 @@ def build_changelog_cache() -> None:
 
     if len(tags) < 2:
         _changelog_cache = {
-            "latest_tag": tags[0] if tags else None,
+            "latest_tag": effective_latest_tag(tags, current_version) if tags else None,
             "versions": [],
             "current_version": current_version
         }
@@ -484,7 +582,7 @@ def build_changelog_cache() -> None:
         logger.debug("CHANGELOG.md unavailable for changelog cache", exc_info=True)
 
     _changelog_cache = {
-        "latest_tag": tags[0] if tags else None,
+        "latest_tag": effective_latest_tag(tags, current_version) if tags else None,
         "versions": versions,
         "current_version": current_version
     }

@@ -135,10 +135,24 @@ async def _get_user_trading_metrics(
     return await get_user_trading_metrics(db, user_id, is_btc=is_btc, account_id=account_id)
 
 
-async def _get_user_annual_return_pct(db: AsyncSession, user_id: int, is_btc: bool = False) -> float:
+async def _get_user_trading_metrics_vintage(
+    db: AsyncSession, user_id: int, is_btc: bool = False, account_id: int = None
+) -> tuple:
+    """Delegate to report_data_service.get_user_trading_metrics_vintage.
+
+    Returns (annual_return_pct, account_balance, balance_as_of) so coverage
+    callers can carry the balance vintage into compute_expense_coverage.
+    """
+    from app.services.reports.report_data_service import get_user_trading_metrics_vintage
+    return await get_user_trading_metrics_vintage(db, user_id, is_btc=is_btc, account_id=account_id)
+
+
+async def _get_user_annual_return_pct(
+    db: AsyncSession, user_id: int, is_btc: bool = False, account_id: int = None
+) -> float:
     """Delegate to report_data_service.get_annual_return_pct."""
     from app.services.reports.report_data_service import get_annual_return_pct
-    return await get_annual_return_pct(db, user_id, is_btc=is_btc)
+    return await get_annual_return_pct(db, user_id, is_btc=is_btc, account_id=account_id)
 
 
 def _expense_item_to_dict(
@@ -337,15 +351,23 @@ async def list_expense_items(
     is_btc = goal.target_currency == "BTC"
     tax_pct = goal.tax_withholding_pct or 0.0
 
-    annual_return_pct, account_balance = await _get_user_trading_metrics(
+    annual_return_pct, account_balance, balance_as_of = await _get_user_trading_metrics_vintage(
         db, goal.user_id, is_btc=is_btc, account_id=goal.account_id or None
     )
 
-    # Compute projected monthly income from account balance and growth rate
-    from app.services.reports.report_data_service import compute_monthly_growth_rate
-    monthly_rate = compute_monthly_growth_rate(annual_return_pct)
-    if account_balance > 0 and monthly_rate > 0:
-        projected_monthly = account_balance * monthly_rate
+    # F4: projected income is the realized-profit run-rate from the income
+    # flow's own history — never account_balance x growth rate, which made
+    # income proportional to the balance vintage (S7 Grid B inversion).
+    from app.services.reports.report_data_service import get_realized_profit_run_rate
+    period_days_map = {"weekly": 7, "monthly": 30, "quarterly": 91, "yearly": 365}
+    # H2: an account-less goal gets NO blended figures into the waterfall —
+    # balance stays None (from _get_user_trading_metrics) and projected
+    # income stays 0.0 rather than a cross-account profit run-rate.
+    if goal.account_id:
+        projected_monthly = await get_realized_profit_run_rate(
+            db, goal.user_id, is_btc=is_btc, account_id=goal.account_id,
+            period_days=period_days_map.get(goal.expense_period or "monthly", 30),
+        )
     else:
         projected_monthly = 0.0
 
@@ -355,6 +377,7 @@ async def list_expense_items(
         sort_mode="custom",
         account_annual_return_pct=annual_return_pct,
         account_balance=account_balance,
+        balance_as_of=balance_as_of,
     )
 
     # Build a lookup of item_id → waterfall dynamic fields

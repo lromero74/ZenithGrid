@@ -122,6 +122,49 @@ describe('PnLChart layout', () => {
     expect(localStorage.getItem('zenith-bots-pnl-log-scale')).toBe('1')
   })
 
+  test('prefers backend range_stats over the client-side summary computation', async () => {
+    localStorage.clear()
+    vi.mocked(authFetch).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        summary: [{
+          timestamp: '2026-06-18T05:35:55',
+          date: '2026-06-18',
+          cumulative_pnl_usd: 0.05,
+          cumulative_pnl_btc: 0.0000008,
+          profit_usd: 0.05,
+          profit_btc: 0.0000008,
+          product_id: 'FORTH-USD',
+          bot_id: 41,
+          bot_name: 'RSI OVERSOLD (USD)',
+        }],
+        by_day: [],
+        by_pair: [],
+        active_trades: 0,
+        most_profitable_bot: null,
+        // Deliberately different from anything the summary rows sum to:
+        // the stat cards must show the backend aggregate verbatim.
+        range_stats: {
+          range: '30d',
+          total_pnl_usd: 999.5,
+          total_pnl_btc: 0.01,
+          closed_trades: 42,
+          by_pair: [{ pair: 'FORTH-USD', total_pnl_usd: 999.5, total_pnl_btc: 0.01 }],
+          most_profitable_bot: { bot_id: 41, bot_name: 'RSI OVERSOLD (USD)', total_pnl_usd: 999.5, total_pnl_btc: 0.01 },
+        },
+      }),
+    } as Response)
+
+    renderChart()
+
+    // 999.50 shows in the total, best-pair, and most-profitable-bot cards —
+    // none of which the summary rows (0.05) could produce.
+    expect((await screen.findAllByText(/999\.50/)).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getByText('42')).toBeInTheDocument()
+    // The request carries the selected range for the backend aggregate.
+    expect(vi.mocked(authFetch).mock.calls[0][0]).toContain('range_key=')
+  })
+
   test('BTC and USD PnL axes place zero on the same horizontal line', async () => {
     localStorage.clear()
     vi.mocked(authFetch).mockResolvedValue({

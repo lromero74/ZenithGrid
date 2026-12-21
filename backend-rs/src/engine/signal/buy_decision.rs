@@ -270,10 +270,10 @@ pub struct NewPositionInputs<'a> {
     pub strategy_config: &'a Map<String, Value>,
     /// `get_open_positions_count(db, bot)` (the locked re-fetch).
     pub open_positions_count: i64,
-    /// The pre-computed soft-ceiling-clamped max deals — the RAW
-    /// `calculate_soft_ceiling` value (Python returns
-    /// `strategy.config.get("max_concurrent_deals", 1)` unconverted when the
-    /// ceiling is disabled, and the ceiling comparison is its first numeric use).
+    /// The pre-computed soft-ceiling-clamped max deals — the
+    /// `calculate_soft_ceiling` value (since deal-exchange Step 1c the
+    /// disabled branch returns `int(config max or 1)` plus any net
+    /// borrowed slots, and the ceiling comparison is its first numeric use).
     pub max_deals: &'a Value,
     /// `is_soft_ceiling_enabled(bot)` (names the cap in the block reason).
     pub soft_ceiling_enabled: bool,

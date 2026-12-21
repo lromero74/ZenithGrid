@@ -64,8 +64,8 @@ def _pin_frontend_dist() -> None:
 
 _pin_frontend_dist()
 
-RUN_DB = "zenith_parity_run"
-SEED_DB = "zenith_parity_seed"
+RUN_DB = pgcluster.RUN_DB
+SEED_DB = pgcluster.SEED_DB
 JWT_SECRET = "parity-jwt-secret-not-for-production-0123456789abcdef"
 
 # Environment shared by both backends. Set BEFORE importing app.* so the

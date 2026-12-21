@@ -863,3 +863,26 @@ describe('beLabelHidden (BE label yields to crowded below-bar neighbors)', () =>
     expect(beLabelHidden(62, [55], BE_SO_GAP)).toBe(false)
   })
 })
+
+describe('priceBarLabelShift (edge labels hang inward, never bleed off the card)', () => {
+  test('left-edge markers shift the label right of the tick', async () => {
+    const { priceBarLabelShift } = await import('./positionUtils')
+    expect(priceBarLabelShift(0)).toBe('translateX(50%)')
+    expect(priceBarLabelShift(10)).toBe('translateX(50%)')
+    expect(priceBarLabelShift(20)).toBe('translateX(50%)')
+  })
+
+  test('right-edge markers shift the label left of the tick', async () => {
+    const { priceBarLabelShift } = await import('./positionUtils')
+    expect(priceBarLabelShift(80)).toBe('translateX(-50%)')
+    expect(priceBarLabelShift(90)).toBe('translateX(-50%)')
+    expect(priceBarLabelShift(100)).toBe('translateX(-50%)')
+  })
+
+  test('mid-track markers keep the label centered (no shift)', async () => {
+    const { priceBarLabelShift } = await import('./positionUtils')
+    expect(priceBarLabelShift(21)).toBeUndefined()
+    expect(priceBarLabelShift(50)).toBeUndefined()
+    expect(priceBarLabelShift(79)).toBeUndefined()
+  })
+})

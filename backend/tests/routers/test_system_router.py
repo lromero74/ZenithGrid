@@ -66,6 +66,77 @@ class TestGetGitVersion:
         assert v1 == v2
 
 
+def _describe_repo(tmp_path, tags, extra_commits=0):
+    """A throwaway git repo whose HEAD carries `tags`, plus later commits."""
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True, text=True)
+
+    git("init", "-q")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    (tmp_path / "f.txt").write_text("x")
+    git("add", ".")
+    git("commit", "-qm", "c1")
+    for tag in tags:
+        git("tag", tag)
+    for i in range(extra_commits):
+        (tmp_path / f"f{i}.txt").write_text("y")
+        git("add", ".")
+        git("commit", "-qm", f"c{i + 2}")
+    return tmp_path
+
+
+class TestGitDescribeHardening:
+    """get_git_version must report the vX.Y.Z release tag even when Rust and
+    frontend tags share the commit (git describe otherwise picks one of
+    those, and the app reports a non-release version)."""
+
+    def _version_in(self, monkeypatch, repo):
+        import app.routers.system_router as sr
+
+        monkeypatch.setattr(sr, "get_repo_root", lambda: repo)
+        return sr.get_git_version()
+
+    def test_multi_tag_commit_reports_release_tag(self, monkeypatch, tmp_path):
+        repo = _describe_repo(tmp_path, ["v5.0.1", "rust-0.9.86", "frontend-v5.0.0-rc.7"])
+        assert self._version_in(monkeypatch, repo) == "v5.0.1"
+
+    def test_post_tag_commit_reports_release_distance(self, monkeypatch, tmp_path):
+        repo = _describe_repo(tmp_path, ["v5.0.1", "rust-0.9.86"], extra_commits=1)
+        version = self._version_in(monkeypatch, repo)
+        assert version.startswith("v5.0.1-1-g")
+
+    def test_rust_only_repo_falls_back_to_sha(self, monkeypatch, tmp_path):
+        import subprocess
+
+        repo = _describe_repo(tmp_path, ["rust-0.9.86"])
+        version = self._version_in(monkeypatch, repo)
+        sha = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=repo, check=True, capture_output=True, text=True
+        ).stdout.strip()
+        assert sha.startswith(version) and len(version) >= 7
+        assert not version.startswith("rust-")
+
+    def test_describe_argv_is_hardened(self, monkeypatch):
+        import subprocess
+
+        import app.routers.system_router as sr
+
+        seen = []
+
+        def run(args, *a, **k):
+            seen.append(list(args))
+            return subprocess.CompletedProcess(args, 0, "v5.0.1\n", "")
+
+        monkeypatch.setattr(sr.subprocess, "run", run)
+        assert sr.get_git_version() == "v5.0.1"
+        assert seen[0][:4] == ["git", "describe", "--tags", "--always"]
+        assert "--match" in seen[0] and "v[0-9]*.[0-9]*.[0-9]*" in seen[0]
+        assert "--exclude" in seen[0] and "*-*" in seen[0]
+
+
 class TestGetSortedTags:
     """Tests for get_sorted_tags()"""
 
@@ -937,10 +1008,14 @@ class TestReleaseTagsOnly:
     def _run(self, stdout):
         from types import SimpleNamespace
 
-        return patch(
-            "app.routers.system_router.subprocess.run",
-            return_value=SimpleNamespace(returncode=0, stdout=stdout, stderr=""),
-        )
+        def run(args, *a, **k):
+            if args[:2] == ["git", "show"]:
+                # No stable-channel pointer in these scenarios: the legacy
+                # newest-tag behavior under test is the absent-channel case.
+                return SimpleNamespace(returncode=128, stdout="", stderr="")
+            return SimpleNamespace(returncode=0, stdout=stdout, stderr="")
+
+        return patch("app.routers.system_router.subprocess.run", side_effect=run)
 
     def test_sorted_tags_are_release_tags_only(self):
         from app.routers.system_router import get_sorted_tags
@@ -952,6 +1027,10 @@ class TestReleaseTagsOnly:
         import app.routers.system_router as sr
 
         sr._latest_tag_cache, sr._latest_tag_cache_at = None, 0.0
+        # This scenario is a pre-channel install: clear any channel state
+        # retained by an earlier test in the process (the sticky is
+        # per-process by design).
+        sr._channel_sticky = None
         with self._run("zz-experiment\n" + self._TAGS):
             assert sr.get_latest_git_tag_cached() == "v3.54.2"
         sr._latest_tag_cache, sr._latest_tag_cache_at = None, 0.0
@@ -961,3 +1040,154 @@ class TestReleaseTagsOnly:
 
         with self._run("rust-0.1.0\n"):
             assert get_sorted_tags() == []
+
+
+class TestReleaseChannel:
+    """Stable-channel pointer: deployment/release-channel.json on origin/main.
+
+    The channel names the newest PROMOTED release. Tags above it exist on
+    origin (our own deploys need them) but must not be offered as updates
+    until the pointer advances. See docs/planning/update-hold/.
+    """
+
+    TAGS = ["v5.0.20", "v5.0.19", "v5.0.18"]  # newest first
+
+    @pytest.fixture(autouse=True)
+    def _reset_channel_sticky(self):
+        import app.routers.system_router as sr
+
+        sr._channel_sticky = None
+        yield
+        sr._channel_sticky = None
+
+    def test_absent_channel_keeps_newest_tag(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        monkeypatch.setattr(sr, "read_release_channel", lambda: ("absent", None))
+        assert sr.effective_latest_tag(self.TAGS, "v5.0.19") == "v5.0.20"
+
+    def test_channel_caps_latest_at_promoted_version(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        monkeypatch.setattr(sr, "read_release_channel", lambda: ("ok", "v5.0.19"))
+        assert sr.effective_latest_tag(self.TAGS, "v5.0.18") == "v5.0.19"
+
+    def test_channel_never_names_an_unfetched_tag(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        monkeypatch.setattr(sr, "read_release_channel", lambda: ("ok", "v5.0.21"))
+        assert sr.effective_latest_tag(self.TAGS, "v5.0.19") == "v5.0.19"
+
+    def test_channel_skipping_a_held_version_never_offers_it(self, monkeypatch):
+        # Regression (external review, Dec 19): the pointer promotes
+        # v5.0.21, jumping over v5.0.20, which was HELD and never
+        # promoted. An install that has fetched v5.0.20 but not yet
+        # v5.0.21 must NOT be offered v5.0.20 — only the exact promoted
+        # tag is offerable. (A greatest-at-or-below cap offered it.)
+        import app.routers.system_router as sr
+
+        monkeypatch.setattr(sr, "read_release_channel", lambda: ("ok", "v5.0.21"))
+        assert sr.effective_latest_tag(self.TAGS, "v5.0.19") == "v5.0.19"
+
+    def test_channel_below_every_local_tag_offers_nothing(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        monkeypatch.setattr(sr, "read_release_channel", lambda: ("ok", "v5.0.10"))
+        assert sr.effective_latest_tag(self.TAGS, "v5.0.19") == "v5.0.19"
+
+    def test_broken_channel_offers_nothing(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        monkeypatch.setattr(sr, "read_release_channel", lambda: ("broken", None))
+        assert sr.effective_latest_tag(self.TAGS, "v5.0.19") == "v5.0.19"
+
+    def test_no_tags_returns_current(self):
+        import app.routers.system_router as sr
+
+        assert sr.effective_latest_tag([], "v5.0.19") == "v5.0.19"
+
+    def _fake_show(self, monkeypatch, *, returncode=0, stdout="", raises=False):
+        import subprocess
+
+        import app.routers.system_router as sr
+
+        def run(args, *a, **k):
+            if raises:
+                raise OSError("git not available")
+            assert args[:2] == ["git", "show"]
+            return subprocess.CompletedProcess(args, returncode, stdout, "")
+
+        monkeypatch.setattr(sr.subprocess, "run", run)
+
+    def test_channel_read_missing_ref_is_absent(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        self._fake_show(monkeypatch, returncode=128, stdout="")
+        assert sr.read_release_channel() == ("absent", None)
+
+    def test_channel_read_spawn_failure_is_absent(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        self._fake_show(monkeypatch, raises=True)
+        assert sr.read_release_channel() == ("absent", None)
+
+    def test_channel_read_valid_pointer_is_ok(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        self._fake_show(monkeypatch, stdout='{"app": "v5.0.19", "installer": "installer-v5.0.18"}')
+        assert sr.read_release_channel() == ("ok", "v5.0.19")
+
+    def test_channel_read_malformed_json_is_broken(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        self._fake_show(monkeypatch, stdout="not json")
+        assert sr.read_release_channel() == ("broken", None)
+
+    def test_channel_read_non_release_app_is_broken(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        self._fake_show(monkeypatch, stdout='{"app": "rust-0.9.92"}')
+        assert sr.read_release_channel() == ("broken", None)
+
+    def test_channel_read_failure_after_ok_read_retains_promotion(self, monkeypatch):
+        # Read-failure policy: once this install has verified the
+        # channel, a later git-level failure retains the verified
+        # promotion instead of reverting to legacy newest-tag behavior
+        # (which could surface a held release).
+        import app.routers.system_router as sr
+
+        self._fake_show(monkeypatch, stdout='{"app": "v5.0.19"}')
+        assert sr.read_release_channel() == ("ok", "v5.0.19")
+        self._fake_show(monkeypatch, returncode=128, stdout="")
+        assert sr.read_release_channel() == ("ok", "v5.0.19")
+
+    def test_channel_read_failure_after_broken_read_retains_broken(self, monkeypatch):
+        import app.routers.system_router as sr
+
+        self._fake_show(monkeypatch, stdout="not json")
+        assert sr.read_release_channel() == ("broken", None)
+        self._fake_show(monkeypatch, raises=True)
+        assert sr.read_release_channel() == ("broken", None)
+
+    def test_latest_tag_cached_applies_channel_cap(self, monkeypatch):
+        import subprocess
+
+        import app.routers.system_router as sr
+
+        def run(args, *a, **k):
+            if args[:2] == ["git", "tag"]:
+                return subprocess.CompletedProcess(args, 0, "v5.0.20\nv5.0.19\nv5.0.18\n", "")
+            if args[:2] == ["git", "show"]:
+                return subprocess.CompletedProcess(args, 0, '{"app": "v5.0.19"}', "")
+            if args[:2] == ["git", "describe"]:
+                return subprocess.CompletedProcess(args, 0, "v5.0.19", "")
+            raise AssertionError(f"unexpected git call: {args}")
+
+        monkeypatch.setattr(sr.subprocess, "run", run)
+        sr._latest_tag_cache = None
+        sr._latest_tag_cache_at = 0.0
+        try:
+            assert sr.get_latest_git_tag_cached() == "v5.0.19"
+        finally:
+            sr._latest_tag_cache = None
+            sr._latest_tag_cache_at = 0.0

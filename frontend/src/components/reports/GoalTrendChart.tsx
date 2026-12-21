@@ -7,6 +7,7 @@ import {
 import { TrendingUp, X } from 'lucide-react'
 import { reportsApi } from '../../services/api'
 import type { GoalTrendData, GoalTrendPoint } from '../../types'
+import { formatUsd } from '../../utils/numberFormat'
 import { isPaceOnTrack } from './goalTrendStatus'
 import { formatShortDate } from '../../utils/dateFormat'
 
@@ -129,7 +130,7 @@ function CustomTooltip({ active, payload, label, targetCurrency, targetType }: {
   const format = (v: number) =>
     isBtc
       ? `${v.toFixed(8)} BTC`
-      : `$${v.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+      : formatUsd(v)
 
   return (
     <div className="bg-slate-800 border border-slate-600 rounded-lg p-3 shadow-lg">

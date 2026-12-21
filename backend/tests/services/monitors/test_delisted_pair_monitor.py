@@ -337,9 +337,43 @@ class TestCheckAndSyncPairs:
         mock_db.commit.assert_awaited_once()
 
     @pytest.mark.asyncio
+    async def test_auto_add_never_resurrects_deselected_pairs(self):
+        """A deselected pair stays deselected across monitor passes.
+
+        Regression (MACD, Dec 16 2026): a sync heal narrowed the bot to
+        its 386 selected pairs; minutes later the monitor re-added the
+        16 deselected pairs (candidates were simply every available
+        pair not currently selected). Deselection is remembered on the
+        junction row; only genuinely new listings auto-add.
+        """
+        deselected = MagicMock(product_id="GRASS-USDC", deselected=True)
+        selected = MagicMock(product_id="ETH-USDC", deselected=False)
+        bot = MagicMock()
+        bot.id = 7
+        bot.name = "MACD (USDC)"
+        bot.product_id = "ETH-USDC"
+        bot.product_ids = ["ETH-USDC"]
+        bot.products = [selected, deselected]
+        bot.get_trading_pairs.return_value = ["ETH-USDC"]
+        bot.strategy_config = {"auto_add_new_pairs": True}
+        db = MagicMock()
+        db.delete = AsyncMock()
+        monitor = TradingPairMonitor()
+        results = {"pairs_removed": 0, "pairs_added": 0, "affected_bots": []}
+
+        await monitor._sync_multi_pair_bot(
+            db, bot, {"ETH-USDC", "GRASS-USDC", "NEWCOIN-USDC"}, results, set(),
+        )
+
+        assert bot.product_ids == ["ETH-USDC", "NEWCOIN-USDC"]
+        assert results["pairs_added"] == 1
+        added = {call.args[0].product_id for call in db.add.call_args_list}
+        assert "GRASS-USDC" not in added
+
+    @pytest.mark.asyncio
     async def test_sync_uses_canonical_usdc_pairs_instead_of_stale_usd_junction(self):
         """Stale USD rows must not steer auto-add maintenance for a USDC bot."""
-        stale_product = MagicMock(product_id="BTC-USD")
+        stale_product = MagicMock(product_id="BTC-USD", deselected=False)
         bot = MagicMock()
         bot.id = 1
         bot.name = "Converted USDC Bot"
@@ -371,7 +405,9 @@ class TestCheckAndSyncPairs:
 
         bot.get_trading_pairs.assert_called_once_with()
         assert bot.product_id == "ETH-USDC"
-        assert bot.product_ids == ["ETH-USDC"]
+        # Auto-add writes both pair stores: product_ids mirrors the
+        # junction, so the selected set never lags stored rows.
+        assert bot.product_ids == ["ETH-USDC", "SOL-USDC"]
         assert results["pairs_added"] == 1
         added_products = {
             (call.args[0].bot_id, call.args[0].product_id)

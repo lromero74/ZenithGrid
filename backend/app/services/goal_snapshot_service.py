@@ -58,47 +58,52 @@ async def capture_goal_snapshots(
         return 0
 
     # Build per-account snapshot values from today's AccountValueSnapshots
-    # (includes ALL accounts — real and paper)
+    # (includes ALL accounts — real and paper). Append-only vintages: when an
+    # account was captured more than once today, only its latest-created
+    # capture counts — earlier same-day vintages must not be summed in.
+    # H1: values stay per-account — there is deliberately NO cross-account
+    # total. An account-less goal must never receive a blended sum.
     acct_val_result = await db.execute(
-        select(
-            AccountValueSnapshot.account_id,
-            func.sum(AccountValueSnapshot.total_value_usd),
-            func.sum(AccountValueSnapshot.total_value_btc),
-        )
+        select(AccountValueSnapshot)
         .where(
             AccountValueSnapshot.user_id == user_id,
             AccountValueSnapshot.snapshot_date == snapshot_date,
         )
-        .group_by(AccountValueSnapshot.account_id)
+        .order_by(
+            AccountValueSnapshot.created_at,
+            AccountValueSnapshot.id,
+        )
     )
+    latest_by_account: dict = {}
+    for snap in acct_val_result.scalars().all():
+        latest_by_account[snap.account_id] = snap  # last in order = latest vintage
     acct_values: dict = {}
-    total_usd = 0.0
-    total_btc = 0.0
-    for row in acct_val_result:
-        usd_val = row[1] or 0.0
-        btc_val = row[2] or 0.0
-        acct_values[row[0]] = {"usd": usd_val, "btc": btc_val}
-        total_usd += usd_val
-        total_btc += btc_val
+    for account_id, snap in latest_by_account.items():
+        acct_values[account_id] = {
+            "usd": snap.total_value_usd or 0.0,
+            "btc": snap.total_value_btc or 0.0,
+        }
 
-    # Group goals by account_id for efficient profit queries
-    account_ids = {g.account_id for g in goals}
+    # Group goals by account_id for efficient profit queries.
+    # Account-less goals are excluded: their profit would be a pooled
+    # cross-account sum, and they get no snapshot below (except expenses
+    # goals, whose values come from their own items — see the loop).
+    account_ids = {g.account_id for g in goals if g.account_id is not None}
 
-    # Pre-compute profits per account_id (None = all accounts)
+    # Pre-compute profits per account_id (always account-scoped)
     profit_cache: dict = {}
     for acct_id in account_ids:
         usd_filters = [
             Position.user_id == user_id,
             Position.status == "closed",
+            Position.account_id == acct_id,
         ]
         btc_filters = [
             Position.user_id == user_id,
             Position.status == "closed",
             Position.product_id.like("%-BTC"),
+            Position.account_id == acct_id,
         ]
-        if acct_id is not None:
-            usd_filters.append(Position.account_id == acct_id)
-            btc_filters.append(Position.account_id == acct_id)
 
         profit_result = await db.execute(
             select(func.sum(Position.profit_usd)).where(*usd_filters)
@@ -129,17 +134,26 @@ async def capture_goal_snapshots(
 
     count = 0
     for goal in goals:
+        # H1: an account-less balance/profit/both goal has no scoped value
+        # to snapshot — leave it unassigned (no snapshot row) rather than
+        # writing a blended cross-account total. Expenses goals are exempt:
+        # their snapshot values derive from the goal's own expense items,
+        # not from account totals.
+        if goal.account_id is None and goal.target_type != "expenses":
+            continue
+
         profits = profit_cache.get(goal.account_id, {"usd": 0.0, "btc": 0.0})
         profit_usd = profits["usd"]
         profit_btc = profits["btc"]
 
-        # Use per-account values for account-specific goals, totals for global goals
+        # Per-account values only; an account with no snapshot today reads
+        # 0.0 for its own goal, never the cross-account total.
         if goal.account_id is not None and goal.account_id in acct_values:
             goal_usd = acct_values[goal.account_id]["usd"]
             goal_btc = acct_values[goal.account_id]["btc"]
         else:
-            goal_usd = total_usd
-            goal_btc = total_btc
+            goal_usd = 0.0
+            goal_btc = 0.0
 
         if goal.target_type == "expenses":
             current_value, target = await _get_expense_snapshot_values(
@@ -263,6 +277,7 @@ async def _get_expense_snapshot_values(
     coverage = compute_expense_coverage(
         expense_items, expense_period, projected_income, tax_pct,
         sort_mode="custom",
+        account_balance=None,  # F5: goal snapshots have no balance context (income fallback)
     )
 
     return (coverage["income_after_tax"], coverage["total_expenses"])
@@ -287,6 +302,12 @@ async def backfill_goal_snapshots(
     if goal.target_type == "expenses":
         return await _backfill_expense_goal_snapshots(db, goal)
 
+    # H1: same rule as capture — an account-less goal gets no backfill from
+    # pooled cross-account snapshots.
+    if goal.account_id is None:
+        logger.info(f"Skipping backfill for account-less goal {goal.id}")
+        return 0
+
     today = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
     start = goal.start_date.replace(hour=0, minute=0, second=0, microsecond=0)
 
@@ -294,8 +315,8 @@ async def backfill_goal_snapshots(
         return 0
 
     # Get account value snapshots for this user from start to today.
-    # When goal is linked to a specific account, only use that account's snapshots.
-    # Otherwise, include all accounts (real and paper).
+    # The goal is account-scoped here (account-less goals returned above),
+    # so only that account's snapshots are used.
     snap_filters = [
         AccountValueSnapshot.user_id == goal.user_id,
         AccountValueSnapshot.snapshot_date >= start,
@@ -307,7 +328,11 @@ async def backfill_goal_snapshots(
         select(AccountValueSnapshot)
         .join(Account, AccountValueSnapshot.account_id == Account.id)
         .where(*snap_filters, Account.is_active.is_(True))
-        .order_by(AccountValueSnapshot.snapshot_date)
+        .order_by(
+            AccountValueSnapshot.snapshot_date,
+            AccountValueSnapshot.created_at,
+            AccountValueSnapshot.id,
+        )
     )
     all_snapshots = snap_result.scalars().all()
 
@@ -315,12 +340,17 @@ async def backfill_goal_snapshots(
         logger.info(f"No account snapshots found for goal {goal.id} backfill")
         return 0
 
-    # Group snapshots by date, summing across accounts
-    daily_values: Dict[str, Dict[str, float]] = {}
+    # Group snapshots by date, summing across accounts. Append-only vintages:
+    # per (account, date) only the latest-created capture counts, so a
+    # same-day re-capture replaces the earlier vintage instead of adding to it.
+    latest_by_account_date: Dict[tuple, Any] = {}
     for snap in all_snapshots:
         date_key = snap.snapshot_date.replace(
             hour=0, minute=0, second=0, microsecond=0
         ).isoformat()
+        latest_by_account_date[(snap.account_id, date_key)] = snap  # last wins
+    daily_values: Dict[str, Dict[str, float]] = {}
+    for (_account_id, date_key), snap in latest_by_account_date.items():
         if date_key not in daily_values:
             daily_values[date_key] = {"usd": 0.0, "btc": 0.0}
         daily_values[date_key]["usd"] += snap.total_value_usd
@@ -584,6 +614,7 @@ async def _backfill_expense_goal_snapshots(
         coverage = compute_expense_coverage(
             expense_items, expense_period, projected_income, tax_pct,
             sort_mode="custom",
+            account_balance=None,  # F5: goal snapshots have no balance context (income fallback)
         )
 
         income_after_tax = coverage["income_after_tax"]

@@ -104,3 +104,25 @@ class TestGcTuner:
             Settings(gc_threshold0=0)
         with pytest.raises(ValidationError):
             Settings(gc_freeze_interval_seconds=-5)
+
+
+class TestWindowsWithoutResourceModule:
+    def test_module_imports_and_rss_degrades_without_resource(self, monkeypatch):
+        """Windows has no stdlib `resource`: importing gc_tuning must not be
+        fatal there, and _rss_mb() must degrade to None (its Optional contract)."""
+        import builtins
+        import importlib
+        import sys
+
+        real_import = builtins.__import__
+
+        def _blocked(name, *args, **kwargs):
+            if name == "resource":
+                raise ImportError("No module named 'resource'")
+            return real_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", _blocked)
+        monkeypatch.delitem(sys.modules, "app.services.gc_tuning", raising=False)
+        module = importlib.import_module("app.services.gc_tuning")
+        assert module.resource is None
+        assert module._rss_mb() is None

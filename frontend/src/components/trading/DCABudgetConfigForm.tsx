@@ -214,6 +214,9 @@ function DCABudgetConfigForm({
         config.safety_order_type ?? 'percentage_of_base'
       )
 
+      // L2: no budget → no breakdown; never write fabricated sizes.
+      if (!breakdown) return
+
       // Only update if values have changed to avoid infinite loop
       const baseOrderKey = 'base_order_size'
       const safetyOrderKey = 'safety_order_size'
@@ -945,6 +948,14 @@ function DCABudgetConfigForm({
                 config.safety_order_percentage ?? 50.0,
                 config.safety_order_type ?? 'percentage_of_base'
               )
+
+              if (!breakdown) {
+                return (
+                  <p className="text-xs text-slate-500">
+                    Set a budget percentage above 0 to see the DCA budget breakdown.
+                  </p>
+                )
+              }
 
               return (
                 <div className="text-xs text-slate-400 space-y-1">

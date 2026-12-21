@@ -3,10 +3,9 @@ Goal-progress computation for reports — income and expense goal trajectories.
 """
 
 from app.utils.timeutil import utcnow
-import math
 from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import GoalProgressSnapshot, Position, ReportGoal
 
@@ -21,6 +20,7 @@ async def compute_goal_progress(
     period_start: Optional[datetime] = None,
     period_end: Optional[datetime] = None,
     account_id: Optional[int] = None,
+    balance_as_of: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """
     Compute progress towards a goal.
@@ -28,6 +28,10 @@ async def compute_goal_progress(
     For income goals, queries closed positions to calculate income rate.
     The lookback window comes from the schedule's period bounds
     (period_start/period_end), not from goal.lookback_days.
+
+    balance_as_of is the balance vintage (snapshot capture time) the
+    current_usd/current_btc values came from; expenses goals forward it
+    to the coverage waterfall, which echoes it in its result.
     """
     if goal.target_type == "income":
         return await _compute_income_goal_progress(
@@ -39,6 +43,7 @@ async def compute_goal_progress(
         return await _compute_expenses_goal_progress(
             db, goal, current_usd, current_btc,
             period_start, period_end, account_id,
+            balance_as_of=balance_as_of,
         )
 
     is_btc = goal.target_currency == "BTC"
@@ -291,6 +296,39 @@ async def _expense_trajectory_on_track(
     return projected >= 100.0, projected
 
 
+async def _average_snapshot_balance(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    account_id: Optional[int],
+    is_btc: bool,
+    lookback_start: datetime,
+    lookback_end: datetime,
+    fallback: float,
+) -> float:
+    """Average AccountValueSnapshot balance over the lookback window (F4).
+
+    Falls back to ``fallback`` (the current account value) when the window
+    holds no snapshots.
+    """
+    from app.models import AccountValueSnapshot
+
+    value_col = (
+        AccountValueSnapshot.total_value_btc if is_btc
+        else AccountValueSnapshot.total_value_usd
+    )
+    filters = [
+        AccountValueSnapshot.user_id == user_id,
+        AccountValueSnapshot.snapshot_date >= lookback_start,
+        AccountValueSnapshot.snapshot_date <= lookback_end,
+    ]
+    if account_id:
+        filters.append(AccountValueSnapshot.account_id == account_id)
+    result = await db.execute(select(func.avg(value_col)).where(*filters))
+    avg_value = result.scalar()
+    return float(avg_value) if avg_value else fallback
+
+
 async def _compute_expenses_goal_progress(
     db: AsyncSession,
     goal: ReportGoal,
@@ -299,6 +337,7 @@ async def _compute_expenses_goal_progress(
     period_start: Optional[datetime] = None,
     period_end: Optional[datetime] = None,
     account_id: Optional[int] = None,
+    balance_as_of: Optional[datetime] = None,
 ) -> Dict[str, Any]:
     """
     Compute expenses goal progress by analyzing income vs expense items.
@@ -344,16 +383,33 @@ async def _compute_expenses_goal_progress(
     )
     expense_items = items_result.scalars().all()
 
-    # Compute account return rate first so savings targets can use it
+    # Compute account return rate first so savings targets can use it.
+    # F4: the return comes from the income flow's own history — realized
+    # profit over the lookback relative to the AVERAGE snapshot balance over
+    # the same lookback — never re-derived from a point balance, and never
+    # the compound (1 + daily_income/account_value)^365 - 1 annualization.
+    # (No configured/user return source exists on ReportGoal, so the
+    # history-based derivation is the source.)
+    from app.services.reports.report_data_service import annual_return_from_history
+
+    average_balance = account_value
+    if daily_income > 0:
+        average_balance = await _average_snapshot_balance(
+            db, user_id=goal.user_id, account_id=account_id, is_btc=is_btc,
+            lookback_start=lookback_start, lookback_end=lookback_end,
+            fallback=account_value,
+        )
+
     daily_return_rate = 0.0
     projected_income_compound = 0.0
-    if account_value > 0 and daily_income > 0:
-        daily_return_rate = daily_income / account_value
-        projected_income_compound = account_value * (
+    if average_balance > 0 and daily_income > 0:
+        daily_return_rate = daily_income / average_balance
+        projected_income_compound = average_balance * (
             (1 + daily_return_rate) ** period_days - 1
         )
-    # Compound annualization: (1 + daily_rate)^365 - 1, consistent with Dashboard projections
-    account_annual_return_pct = (math.pow(1 + daily_return_rate, 365) - 1) * 100 if daily_return_rate > 0 else 0.0
+    account_annual_return_pct = annual_return_from_history(
+        total_profit, lookback_days_actual, average_balance
+    )
 
     # Run coverage waterfall using user-defined order, passing live account return
     # and full account balance so savings targets can reserve dynamically in sort order
@@ -362,6 +418,7 @@ async def _compute_expenses_goal_progress(
         sort_mode="custom",
         account_annual_return_pct=account_annual_return_pct,
         account_balance=account_value,
+        balance_as_of=balance_as_of,
     )
 
     # Compound projection already computed above

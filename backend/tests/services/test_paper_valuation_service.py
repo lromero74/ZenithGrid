@@ -75,8 +75,9 @@ class TestBuildPaperHoldingsAndTotals:
 
     @pytest.mark.asyncio
     async def test_coin_missing_from_both_bulk_fetches_valued_at_zero(self):
-        """Failure case: a coin unpriceable via either hop (e.g. delisted)
-        contributes zero rather than crashing or blocking on a per-coin retry."""
+        """Failure case: a coin unpriceable via either bulk hop AND the
+        exchange-feed fallback (e.g. delisted) contributes zero rather than
+        crashing or blocking on a per-coin retry."""
         from app.services.paper_valuation_service import build_paper_holdings_and_totals
 
         account = MagicMock()
@@ -88,6 +89,9 @@ class TestBuildPaperHoldingsAndTotals:
         ), patch(
             "app.services.paper_valuation_service.bulk_prices_for_products",
             new=AsyncMock(return_value={}),
+        ), patch(
+            "app.services.paper_valuation_service.get_current_price",
+            new=AsyncMock(side_effect=ValueError("no price")),
         ):
             first = await build_paper_holdings_and_totals(account)
             second = await build_paper_holdings_and_totals(account)
@@ -117,6 +121,124 @@ class TestBuildPaperHoldingsAndTotals:
         assert result["total_usd_value"] == pytest.approx(100.0)
         mock_bulk.assert_not_called()
 
+
+class TestExchangeFallbackPricing:
+    """Decision 29: a holding missing from BOTH bulk price fetches is priced
+    from the per-product exchange feed (get_current_price) instead of being
+    silently valued at $0, and the price source is labeled per holding."""
+
+    @pytest.mark.asyncio
+    async def test_bulk_missing_symbol_priced_from_exchange_and_labeled(self):
+        """(a) Bulk-missing symbol with a balance is valued at the mocked
+        exchange price, labeled source "exchange", and listed as
+        fallback-priced."""
+        from app.services.paper_valuation_service import build_paper_holdings_and_totals
+
+        account = MagicMock()
+        account.paper_balances = json.dumps({"USD": 100.0, "XYZCOIN": 10.0})
+
+        with patch(
+            "app.services.paper_valuation_service.get_public_btc_usd_price",
+            new=AsyncMock(return_value=80000.0),
+        ), patch(
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={}),
+        ), patch(
+            "app.services.paper_valuation_service.get_current_price",
+            new=AsyncMock(return_value=2.5),
+        ) as mock_exchange:
+            result = await build_paper_holdings_and_totals(account)
+
+        # 100 USD + 10 XYZCOIN * $2.50 = 125
+        assert result["total_usd_value"] == pytest.approx(125.0)
+        holding = next(h for h in result["holdings"] if h["asset"] == "XYZCOIN")
+        assert holding["current_price_usd"] == pytest.approx(2.5)
+        assert holding["usd_value"] == pytest.approx(25.0)
+        assert holding["price_source"] == "exchange"
+        assert result["fallback_priced_symbols"] == ["XYZCOIN"]
+        mock_exchange.assert_awaited_once_with("XYZCOIN-USD")
+
+    @pytest.mark.asyncio
+    async def test_exchange_fetch_failure_stays_zero_with_source_none(self):
+        """(b) When the exchange fetch also fails, the holding stays at $0
+        with source "none" and is NOT listed as fallback-priced."""
+        from app.services.paper_valuation_service import build_paper_holdings_and_totals
+
+        account = MagicMock()
+        account.paper_balances = json.dumps({"USD": 50.0, "RONIN": 10.0})
+
+        with patch(
+            "app.services.paper_valuation_service.get_public_btc_usd_price",
+            new=AsyncMock(return_value=80000.0),
+        ), patch(
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={}),
+        ), patch(
+            "app.services.paper_valuation_service.get_current_price",
+            new=AsyncMock(side_effect=ValueError("no price")),
+        ):
+            result = await build_paper_holdings_and_totals(account)
+
+        assert result["total_usd_value"] == pytest.approx(50.0)
+        holding = next(h for h in result["holdings"] if h["asset"] == "RONIN")
+        assert holding["current_price_usd"] == pytest.approx(0.0)
+        assert holding["price_source"] == "none"
+        assert result["fallback_priced_symbols"] == []
+
+    @pytest.mark.asyncio
+    async def test_bulk_present_symbol_makes_no_exchange_call(self):
+        """(c) A symbol priced by the bulk list never triggers an exchange
+        call and is labeled source "bulk"."""
+        from app.services.paper_valuation_service import build_paper_holdings_and_totals
+
+        account = MagicMock()
+        account.paper_balances = json.dumps({"ETH": 2.0})
+
+        with patch(
+            "app.services.paper_valuation_service.get_public_btc_usd_price",
+            new=AsyncMock(return_value=100000.0),
+        ), patch(
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={"ETH-USD": 3000.0}),
+        ), patch(
+            "app.services.paper_valuation_service.get_current_price",
+            new=AsyncMock(return_value=9999.0),
+        ) as mock_exchange:
+            result = await build_paper_holdings_and_totals(account)
+
+        assert result["total_usd_value"] == pytest.approx(6000.0)
+        holding = result["holdings"][0]
+        assert holding["price_source"] == "bulk"
+        assert result["fallback_priced_symbols"] == []
+        mock_exchange.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_zero_balance_missing_symbol_makes_no_exchange_call(self):
+        """(d) A zero-balance symbol missing from the bulk list is skipped
+        entirely — no exchange call, no holding row."""
+        from app.services.paper_valuation_service import build_paper_holdings_and_totals
+
+        account = MagicMock()
+        account.paper_balances = json.dumps({"USD": 100.0, "ZEROCOIN": 0.0})
+
+        with patch(
+            "app.services.paper_valuation_service.get_public_btc_usd_price",
+            new=AsyncMock(return_value=80000.0),
+        ), patch(
+            "app.services.paper_valuation_service.bulk_prices_for_products",
+            new=AsyncMock(return_value={}),
+        ), patch(
+            "app.services.paper_valuation_service.get_current_price",
+            new=AsyncMock(return_value=2.5),
+        ) as mock_exchange:
+            result = await build_paper_holdings_and_totals(account)
+
+        assert result["total_usd_value"] == pytest.approx(100.0)
+        assert all(h["asset"] != "ZEROCOIN" for h in result["holdings"])
+        mock_exchange.assert_not_called()
+
+
+class TestBuildPaperHoldingsAndTotalsExisting:
     @pytest.mark.asyncio
     async def test_no_altcoins_never_calls_bulk_fetch(self):
         """Edge case: an account holding only BTC/fiat never triggers a bulk

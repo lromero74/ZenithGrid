@@ -177,6 +177,10 @@ class TestAccessibleAccountsFilter:
 
 # Paper valuation prices altcoins via one bulk public lookup — fake it (no network).
 _bulk_prices = "app.services.paper_valuation_service.bulk_prices_for_products"
+# Decision-29 fallback: bulk-missing symbols go to the per-product exchange
+# feed imported into paper_valuation_service's own namespace — fake it too
+# (finds nothing, so bulk-missing symbols stay unpriced).
+_valuation_feed = "app.services.paper_valuation_service.get_current_price"
 
 
 class TestGetPortfolioForAccountAccess:
@@ -194,7 +198,8 @@ class TestGetPortfolioForAccountAccess:
         _price_module = "app.coinbase_api.public_endpoints"
         with patch(f"{_price_module}.get_btc_usd_price", new=AsyncMock(return_value=50000.0)), \
              patch(f"{_price_module}.get_current_price", new=AsyncMock(return_value=0.05)), \
-             patch(_bulk_prices, new=AsyncMock(return_value={})):
+             patch(_bulk_prices, new=AsyncMock(return_value={})), \
+             patch(_valuation_feed, new=AsyncMock(return_value=None)):
             result = await get_portfolio_for_account(db_session, owner, acct.id)
 
         assert result is not None
@@ -214,7 +219,8 @@ class TestGetPortfolioForAccountAccess:
         _price_module = "app.coinbase_api.public_endpoints"
         with patch(f"{_price_module}.get_btc_usd_price", new=AsyncMock(return_value=50000.0)), \
              patch(f"{_price_module}.get_current_price", new=AsyncMock(return_value=0.05)), \
-             patch(_bulk_prices, new=AsyncMock(return_value={})):
+             patch(_bulk_prices, new=AsyncMock(return_value={})), \
+             patch(_valuation_feed, new=AsyncMock(return_value=None)):
             result = await get_portfolio_for_account(db_session, member, acct.id)
 
         assert result is not None

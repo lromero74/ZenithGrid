@@ -25,6 +25,11 @@ def _ratio(a, b):
     return f"{a / b:.1f}x" if a and b else "n/a"
 
 
+def _fmt(v):
+    # A side that errored on every request records None latencies.
+    return "n/a" if v is None else v
+
+
 def render() -> str:
     runs = [json.loads(p.read_text()) for p in sorted(DATA.glob("rust-*.json"), key=_key)]
     lines = [
@@ -38,14 +43,18 @@ def render() -> str:
         "",
         "## Summary per release",
         "",
-        "| Release | Routes on Rust | Benchmarked | Median p50 speedup | Median p99 speedup | Throughput gain | RSS Python web / Rust |",
+        "| Release | Routes on Rust | Benchmarked | Median p50 speedup | Median p99 speedup |"
+        " Throughput gain | RSS Python web / Rust |",
         "|---|---|---|---|---|---|---|",
     ]
     for run in runs:
         routes = run["routes"].values()
-        p50 = sorted(r["python"]["p50_ms"] / r["rust"]["p50_ms"] for r in routes if r["rust"]["p50_ms"])
-        p99 = sorted(r["python"]["p99_ms"] / r["rust"]["p99_ms"] for r in routes if r["rust"]["p99_ms"])
-        rps = sorted(r["rust"]["rps"] / r["python"]["rps"] for r in routes if r["python"]["rps"])
+        p50 = sorted(r["python"]["p50_ms"] / r["rust"]["p50_ms"]
+                     for r in routes if r["python"]["p50_ms"] and r["rust"]["p50_ms"])
+        p99 = sorted(r["python"]["p99_ms"] / r["rust"]["p99_ms"]
+                     for r in routes if r["python"]["p99_ms"] and r["rust"]["p99_ms"])
+        rps = sorted(r["rust"]["rps"] / r["python"]["rps"]
+                     for r in routes if r["python"]["rps"] and r["rust"]["rps"])
         mid = lambda xs: f"{xs[len(xs) // 2]:.1f}x" if xs else "n/a"  # noqa: E731
         rss = run.get("rss_kb", {})
         mem = (
@@ -69,8 +78,9 @@ def render() -> str:
         for path, r in run["routes"].items():
             py, rs = r["python"], r["rust"]
             lines.append(
-                f"| `GET {path}` | {py['p50_ms']} / {py['p99_ms']} | {rs['p50_ms']} / {rs['p99_ms']} | "
-                f"{_ratio(py['p50_ms'], rs['p50_ms'])} | {py['rps']} | {rs['rps']} |"
+                f"| `GET {path}` | {_fmt(py['p50_ms'])} / {_fmt(py['p99_ms'])} | "
+                f"{_fmt(rs['p50_ms'])} / {_fmt(rs['p99_ms'])} | "
+                f"{_ratio(py['p50_ms'], rs['p50_ms'])} | {_fmt(py['rps'])} | {_fmt(rs['rps'])} |"
             )
     return "\n".join(lines) + "\n"
 

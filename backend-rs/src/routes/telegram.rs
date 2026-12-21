@@ -387,7 +387,8 @@ async fn cmd_status(state: &AppState, user_id: i32) -> ApiResult<Option<String>>
     }
     let ids: Vec<i32> = bots.iter().map(|b| b.id).collect();
     let junction: Vec<(i32, String)> = sqlx::query_as(
-        "SELECT bot_id, product_id FROM trading.bot_products WHERE bot_id = ANY($1) ORDER BY id",
+        "SELECT bot_id, product_id FROM trading.bot_products \
+         WHERE bot_id = ANY($1) AND NOT deselected ORDER BY id",
     )
     .bind(&ids)
     .fetch_all(&state.db)

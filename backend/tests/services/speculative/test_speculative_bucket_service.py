@@ -641,6 +641,100 @@ class TestRebalanceFloorWarning:
 
 
 # ---------------------------------------------------------------------------
+# realized_pnl_usd — backend-owned aggregate (code-quality FE M2)
+# ---------------------------------------------------------------------------
+
+
+class TestRealizedSpeculativePnl:
+    """info["realized_pnl_usd"] sums profit_usd over the account's CLOSED
+    positions whose strategy snapshot flags them speculative — the sum the
+    Dashboard card used to compute client-side over a capped fetch."""
+
+    async def _closed_position(self, db_session, *, bot, profit_usd,
+                               snapshot, status="closed"):
+        pos = Position(
+            bot_id=bot.id,
+            account_id=bot.account_id,
+            product_id="HYPE-USD",
+            status=status,
+            initial_quote_balance=50.0,
+            max_quote_allowed=50.0,
+            total_quote_spent=50.0,
+            total_base_acquired=50.0,
+            average_buy_price=1.0,
+            profit_usd=profit_usd,
+            strategy_config_snapshot=snapshot,
+        )
+        db_session.add(pos)
+        await db_session.flush()
+        return pos
+
+    @pytest.mark.asyncio
+    async def test_sums_only_speculative_closed_positions(self, db_session):
+        user, account = await _make_user_account(db_session, allocation_pct=5.0)
+        bot = await _make_bot(db_session, user=user, account=account)
+        await self._closed_position(db_session, bot=bot, profit_usd=45.0,
+                                    snapshot={"is_speculative": "true"})
+        await self._closed_position(db_session, bot=bot, profit_usd=-12.0,
+                                    snapshot={"is_speculative": "true"})
+        await self._closed_position(db_session, bot=bot, profit_usd=800.0,
+                                    snapshot={})
+
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+        )
+
+        assert info["realized_pnl_usd"] == 33.0
+
+    @pytest.mark.asyncio
+    async def test_open_positions_are_excluded(self, db_session):
+        user, account = await _make_user_account(db_session, allocation_pct=5.0)
+        bot = await _make_bot(db_session, user=user, account=account)
+        await self._closed_position(db_session, bot=bot, profit_usd=500.0,
+                                    snapshot={"is_speculative": "true"},
+                                    status="open")
+
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+        )
+
+        assert info["realized_pnl_usd"] == 0.0
+
+    @pytest.mark.asyncio
+    async def test_other_accounts_do_not_bleed_in(self, db_session):
+        """Same user, second account (and a different user's account):
+        their speculative closes never enter this account's total."""
+        user, account = await _make_user_account(db_session, allocation_pct=5.0)
+        bot = await _make_bot(db_session, user=user, account=account)
+        await self._closed_position(db_session, bot=bot, profit_usd=10.0,
+                                    snapshot={"is_speculative": "true"})
+
+        _, account2 = await _make_user_account(
+            db_session, email="second@test.com", allocation_pct=5.0, name="Second",
+        )
+        bot2 = await _make_bot(db_session, user=user, account=account2, name="SpecBot2")
+        await self._closed_position(db_session, bot=bot2, profit_usd=999.0,
+                                    snapshot={"is_speculative": "true"})
+
+        other_user, account3 = await _make_user_account(
+            db_session, email="other@test.com", allocation_pct=5.0, name="Other",
+        )
+        bot3 = await _make_bot(db_session, user=other_user, account=account3)
+        await self._closed_position(db_session, bot=bot3, profit_usd=777.0,
+                                    snapshot={"is_speculative": "true"})
+
+        info = await get_speculative_bucket_info(
+            db_session, account.id, aggregate_usd_value=10_000.0,
+        )
+        info2 = await get_speculative_bucket_info(
+            db_session, account2.id, aggregate_usd_value=10_000.0,
+        )
+
+        assert info["realized_pnl_usd"] == 10.0
+        assert info2["realized_pnl_usd"] == 999.0
+
+
+# ---------------------------------------------------------------------------
 # _get_quote_currency — delegates to app.currency_utils, USD-safe fallback
 # ---------------------------------------------------------------------------
 

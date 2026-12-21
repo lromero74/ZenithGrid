@@ -24,7 +24,8 @@ MAX_FILE_LINES = 1130
 MAX_FUNCTION_LINES = 220
 
 # Pure-data modules (tables/constants, no logic) — exempt from the file cap.
-# Currently empty: every app module fits the cap. Add entries sparingly.
+# Add entries sparingly. (Empty since the Python L2 split broke the
+# 1,329-line news_sources.py into per-family modules under the cap.)
 FILE_EXEMPT: set = set()
 
 

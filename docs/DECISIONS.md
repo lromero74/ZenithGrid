@@ -4,6 +4,18 @@ Newest first. Louis (CEO) sets direction and delegates prioritization; Claude (o
 drives the work, keeps Louis informed with short updates, and records each decision here with the reason.
 Only things that need a physical action or a spend decision go to Louis.
 
+## 2026-12-15
+
+**Reconciled `fix/installer-venv-selfref` into v5.0.6; old branch deleted after merge.** Diffed the parked
+Windows/Nuitka branch (16 commits) against v5: the hand port in 0c7339a8 already carries the venv
+self-reference fix, `python -m pip`, the cross-platform verifier, UTF-8 wizard serving, and every MSVC/Nuitka
+memory lever (`/Zm2000`, MSYS2 CL guard, `--disable-ccache`, `--jobs=1 --low-memory`, throwaway Redis and JWT
+secret for verification), in several places improved (wizard-token redaction, shared verifier deadline,
+SHA-pinned actions, constant-time token compare). The one functional piece the port dropped was the Defender
+workspace exclusion in `build-installers.yml`; v5.0.6 restores it with its README rationale, since a Defender
+kill seconds after launch is indistinguishable from a crashed verify step and no verifier retry can fix it.
+The branch's remaining deltas were superseded by main and were not replayed.
+
 ## 2026-12-13
 
 **Authority.** Louis: "I want you to decide prioritization. I'm trying to just be the CEO. Drive most things you

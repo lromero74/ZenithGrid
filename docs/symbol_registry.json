@@ -482,6 +482,11 @@
   "backend/app/bot_routers/bot_rebalancer_router.py": {
     "classes": {},
     "functions": [
+      "_configured_max_deals",
+      "_exchange_fields",
+      "_exchange_participant",
+      "_load_exchange_states",
+      "get_deal_exchange_ledger",
       "get_rebalancer_state",
       "save_rebalancer"
     ]
@@ -848,6 +853,12 @@
     },
     "functions": []
   },
+  "backend/app/exchange_clients/bulk_pricing.py": {
+    "classes": {},
+    "functions": [
+      "bulk_price_total"
+    ]
+  },
   "backend/app/exchange_clients/bybit_adapter.py": {
     "classes": {
       "ByBitAdapter": [
@@ -1127,6 +1138,8 @@
         "__init__",
         "_get_status",
         "_heartbeat",
+        "_record_equity",
+        "_record_equity_failure",
         "_request",
         "buy_eth_with_btc",
         "buy_with_usd",
@@ -1138,6 +1151,7 @@
         "close_all_positions",
         "create_limit_order",
         "create_market_order",
+        "equity_staleness",
         "get_account",
         "get_accounts",
         "get_balance",
@@ -1217,7 +1231,6 @@
     "classes": {
       "PaperTradingClient": [
         "__init__",
-        "_bulk_price_total",
         "_calculate_vwap_fill_price",
         "_is_known_unresolvable",
         "_lock_target",
@@ -2255,6 +2268,7 @@
         "_notify_terminal",
         "_process_work",
         "_restart_worker",
+        "_revive_worker",
         "_run_with_retries",
         "_spawn_worker",
         "_worker_done",
@@ -3341,7 +3355,9 @@
         "_slice_new_entry_pairs"
       ]
     },
-    "functions": []
+    "functions": [
+      "_exchange_gate_adjustment"
+    ]
   },
   "backend/app/monitor/scheduler.py": {
     "classes": {},
@@ -4024,6 +4040,7 @@
       "_expense_item_to_dict",
       "_get_user_annual_return_pct",
       "_get_user_trading_metrics",
+      "_get_user_trading_metrics_vintage",
       "create_expense_item",
       "delete_expense_item",
       "generate_report",
@@ -4100,6 +4117,7 @@
       "_published_stream_health",
       "build_changelog_cache",
       "cancel_shutdown",
+      "effective_latest_tag",
       "get_ai_provider_info",
       "get_brand_config",
       "get_brand_image",
@@ -4109,6 +4127,7 @@
       "get_git_version",
       "get_git_version_cached",
       "get_latest_git_tag_cached",
+      "get_maintenance_window",
       "get_market_data",
       "get_market_stream_health",
       "get_market_stream_warmup",
@@ -4126,6 +4145,7 @@
       "is_update_available",
       "parse_changelog_markdown",
       "prepare_shutdown",
+      "read_release_channel",
       "release_tags",
       "root",
       "set_trading_pair_monitor",
@@ -4473,10 +4493,13 @@
   "backend/app/services/bots/bot_link_service.py": {
     "classes": {},
     "functions": [
+      "_pair_quote",
       "bot_sync_diff",
       "bots_in_sync_map",
+      "canonical_bot_pairs",
       "clone_bot_to_account",
       "compare_bot_config",
+      "normalized_strategy_config",
       "resolve_bot_sync_targets",
       "sync_bot_config",
       "unlink_bot"
@@ -5103,6 +5126,13 @@
       "health_snapshot"
     ]
   },
+  "backend/app/services/maintenance_window.py": {
+    "classes": {},
+    "functions": [
+      "catalog_shows_maintenance",
+      "maintenance_status"
+    ]
+  },
   "backend/app/services/manual_trade_service.py": {
     "classes": {},
     "functions": [
@@ -5406,10 +5436,13 @@
   "backend/app/services/pnl_service.py": {
     "classes": {},
     "functions": [
+      "build_range_stats",
       "calculate_profit",
       "calculate_realized_short_profit",
       "calculate_realized_spot_profit",
+      "empty_range_stats",
       "fee_adjusted_tp_floor",
+      "pnl_range_cutoff",
       "position_exit_fee_rate",
       "resolve_btc_usd_price",
       "resolve_take_profit_mode",
@@ -5519,6 +5552,76 @@
       "run_due_adaptive_passes"
     ]
   },
+  "backend/app/services/rebalance/deal_exchange.py": {
+    "classes": {
+      "BorrowLeg": [
+        "__post_init__",
+        "contribution"
+      ],
+      "BorrowPlan": [
+        "__post_init__",
+        "dust_created_total",
+        "to_event"
+      ],
+      "GiveBackLeg": [
+        "__post_init__"
+      ],
+      "GiveBackPlan": [
+        "__post_init__",
+        "to_event"
+      ],
+      "LedgerEvent": [
+        "__post_init__"
+      ],
+      "LedgerLeg": [
+        "__post_init__"
+      ],
+      "Participant": [
+        "__post_init__",
+        "effective_allowance"
+      ]
+    },
+    "functions": [
+      "_ceil_div",
+      "_frac",
+      "_full_leg",
+      "_solo_leg",
+      "_spare_slots",
+      "derive_state",
+      "plan_borrow",
+      "plan_giveback",
+      "slice_points"
+    ]
+  },
+  "backend/app/services/rebalance/deal_exchange_db.py": {
+    "classes": {},
+    "functions": [
+      "_exact",
+      "_to_ledger_event",
+      "load_derived_state",
+      "load_exchange_events"
+    ]
+  },
+  "backend/app/services/rebalance/deal_exchange_pass.py": {
+    "classes": {},
+    "functions": [
+      "_append_event",
+      "_dec",
+      "_existing_cycle_keys",
+      "_is_cycle_key_conflict",
+      "_payload_snapshot",
+      "run_deal_exchange_pass"
+    ]
+  },
+  "backend/app/services/rebalance/deal_exchange_resolver.py": {
+    "classes": {},
+    "functions": [
+      "_is_participant",
+      "_load_state",
+      "effective_counting_max",
+      "load_bot_derived_state"
+    ]
+  },
   "backend/app/services/rebalance/dynamic_max.py": {
     "classes": {},
     "functions": [
@@ -5535,6 +5638,12 @@
       "scale_targets_to_effective_max",
       "stamp_dynamic_max_status",
       "stored_dynamic_max_status"
+    ]
+  },
+  "backend/app/services/rebalance/force_compliance.py": {
+    "classes": {},
+    "functions": [
+      "force_rebalancer_compliance"
     ]
   },
   "backend/app/services/rebalance/rebalance_basis.py": {
@@ -5607,7 +5716,10 @@
   "backend/app/services/rebalance/rebalancer_gates.py": {
     "classes": {},
     "functions": [
+      "_snapshot_group",
+      "borrowed_slot_exempt_actual_pct",
       "bot_overweight_actual_pct",
+      "bot_overweight_allowance_pct",
       "clear_gated",
       "clear_overweight",
       "clear_rebalancer_gates_for_account",
@@ -5677,9 +5789,13 @@
   "backend/app/services/reports/report_data_service.py": {
     "classes": {},
     "functions": [
+      "annual_return_from_history",
       "compute_monthly_growth_rate",
       "get_annual_return_pct",
-      "get_user_trading_metrics"
+      "get_realized_profit_run_rate",
+      "get_user_trading_metrics",
+      "get_user_trading_metrics_vintage",
+      "realized_profit_run_rate"
     ]
   },
   "backend/app/services/reports/report_figure_validation.py": {
@@ -5844,6 +5960,7 @@
   "backend/app/services/reports/report_goal_progress.py": {
     "classes": {},
     "functions": [
+      "_average_snapshot_balance",
       "_compute_expenses_goal_progress",
       "_compute_income_goal_progress",
       "_compute_pace_catchup_deposit",
@@ -6054,6 +6171,7 @@
       "_open_positions_for_bots",
       "_parse_components",
       "_position_cost_basis_usd",
+      "_realized_speculative_pnl_usd",
       "_speculative_bot_filter",
       "_speculative_bots_for_account",
       "analyze_speculative_calibration",
@@ -6397,10 +6515,12 @@
         "_check_speculative_max_hold",
         "_conditions_for_direction",
         "_evaluate_phase_conditions",
+        "_profit_and_track",
         "analyze_signal",
         "get_definition",
         "should_buy",
         "should_sell",
+        "should_sell_protective",
         "validate_config"
       ]
     },

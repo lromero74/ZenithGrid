@@ -14,14 +14,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import '@testing-library/jest-dom'
 
 const mockGetBucket = vi.fn()
-const mockGetClosed = vi.fn()
 
 vi.mock('../../services/api', () => ({
   speculativeBucketApi: {
     get: (...args: unknown[]) => mockGetBucket(...args),
-  },
-  positionsApi: {
-    getAll: (...args: unknown[]) => mockGetClosed(...args),
   },
 }))
 
@@ -37,8 +33,6 @@ function renderWithQuery(ui: React.ReactElement) {
 describe('SpeculativeBucketCard', () => {
   beforeEach(() => {
     mockGetBucket.mockReset()
-    mockGetClosed.mockReset()
-    mockGetClosed.mockResolvedValue([])
   })
 
   it('renders nothing when bucket_pct is 0 (bucket not configured)', async () => {
@@ -47,6 +41,7 @@ describe('SpeculativeBucketCard', () => {
       deployed_cost_basis_usd: 0, available_usd: 0,
       active_bot_count: 0, open_position_count: 0,
       max_concurrent_slots: 0, per_slot_budget_usd: 0,
+      realized_pnl_usd: 0,
       warnings: [],
     })
     const { container } = renderWithQuery(<SpeculativeBucketCard accountId={1} />)
@@ -63,6 +58,7 @@ describe('SpeculativeBucketCard', () => {
       deployed_cost_basis_usd: 200, available_usd: 300,
       active_bot_count: 2, open_position_count: 3,
       max_concurrent_slots: 10, per_slot_budget_usd: 30,
+      realized_pnl_usd: 0,
       warnings: [],
     })
     renderWithQuery(<SpeculativeBucketCard accountId={1} />)
@@ -72,21 +68,18 @@ describe('SpeculativeBucketCard', () => {
     expect(screen.getByText(/\$300\.00/)).toBeInTheDocument()
   })
 
-  it('computes realized speculative PnL from closed speculative-bot positions', async () => {
+  it('shows the backend-provided realized speculative PnL', async () => {
     mockGetBucket.mockResolvedValue({
       bucket_pct: 5, bucket_usd: 500,
       deployed_cost_basis_usd: 100, available_usd: 400,
       active_bot_count: 1, open_position_count: 1,
       max_concurrent_slots: 5, per_slot_budget_usd: 80,
+      realized_pnl_usd: 33,
       warnings: [],
     })
-    mockGetClosed.mockResolvedValue([
-      { id: 1, status: 'closed', strategy_config_snapshot: { is_speculative: 'true' }, profit_usd: 45 },
-      { id: 2, status: 'closed', strategy_config_snapshot: { is_speculative: 'true' }, profit_usd: -12 },
-      { id: 3, status: 'closed', strategy_config_snapshot: {}, profit_usd: 800 },
-    ])
     renderWithQuery(<SpeculativeBucketCard accountId={1} />)
-    // Only speculative closed positions are counted: 45 - 12 = 33
+    // The aggregate is computed by the bucket endpoint (closed speculative
+    // positions only); the card renders it verbatim.
     expect(await screen.findByText(/\+\$33\.00/)).toBeInTheDocument()
   })
 
@@ -96,6 +89,7 @@ describe('SpeculativeBucketCard', () => {
       deployed_cost_basis_usd: 0, available_usd: 500,
       active_bot_count: 1, open_position_count: 0,
       max_concurrent_slots: 1, per_slot_budget_usd: 500,
+      realized_pnl_usd: 0,
       warnings: [
         {
           code: 'rebalance_floor_too_low',
@@ -115,6 +109,7 @@ describe('SpeculativeBucketCard', () => {
       deployed_cost_basis_usd: 0, available_usd: 500,
       active_bot_count: 1, open_position_count: 0,
       max_concurrent_slots: 1, per_slot_budget_usd: 500,
+      realized_pnl_usd: 0,
       warnings: [],
     })
     renderWithQuery(<SpeculativeBucketCard accountId={1} />)
@@ -129,6 +124,7 @@ describe('SpeculativeBucketCard', () => {
       deployed_cost_basis_usd: 100, available_usd: 300,
       active_bot_count: 1, open_position_count: 1,
       max_concurrent_slots: 5, per_slot_budget_usd: 75,
+      realized_pnl_usd: 0,
       warnings: [],
     })
     renderWithQuery(<SpeculativeBucketCard accountId={1} />)

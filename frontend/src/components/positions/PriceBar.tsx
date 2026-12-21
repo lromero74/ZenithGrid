@@ -17,6 +17,7 @@ import {
   isExitPending,
   isTakeProfitPrimed,
   lockedPlanGraceLevels,
+  priceBarLabelShift,
   takeProfitFallbackPrice,
   takeProfitNeedsCriteria,
 } from './positionUtils'
@@ -540,6 +541,11 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
   const labelShadow = fx.enabled ? { textShadow: '0 0 3px #0b1220, 0 0 3px #0b1220' } : {}
   const currentTier = tierClasses(tiers.current, currentPos)
   const targetTier = tierClasses(tiers.target, targetPos)
+  // Edge labels hang off their tick's inner side so the text never bleeds
+  // outside the card; the ticks stay at the true price positions.
+  const buyLabelShift = priceBarLabelShift(clampPct(priceData.entryPosition))
+  const currentLabelShift = priceBarLabelShift(clampPct(priceData.currentPosition))
+  const targetLabelShift = priceBarLabelShift(clampPct(priceData.targetPosition))
 
   return (
     <div>
@@ -607,7 +613,7 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
               ...(buyPos === 'top' ? { bottom: '100%' } : { top: '100%' })
             }}
           >
-            <div ref={buyLabelRef} className={`text-[9px] text-slate-400 whitespace-nowrap ${buyPos === 'top' ? 'mb-0.5' : 'mt-0.5'}`}>
+            <div ref={buyLabelRef} style={{ transform: buyLabelShift }} className={`text-[9px] text-slate-400 whitespace-nowrap ${buyPos === 'top' ? 'mb-0.5' : 'mt-0.5'}`}>
               Buy {formatPrice(priceData.entryPrice, position.product_id || 'ETH-BTC')}
             </div>
             {buyPos === 'top' && <div className="w-px h-3 bg-slate-400" />}
@@ -624,7 +630,7 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
             }}
           >
             {currentPos === 'bottom' && <div className={`w-px ${currentTier.tick} ${currentTickColor}`} />}
-            <div ref={currentLabelRef} className={`text-[9px] whitespace-nowrap font-semibold ${currentLabelColor} ${currentTier.margin}`}>
+            <div ref={currentLabelRef} style={{ transform: currentLabelShift }} className={`text-[9px] whitespace-nowrap font-semibold ${currentLabelColor} ${currentTier.margin}`}>
               {pnl.percent >= 0 ? '+' : ''}{pnl.percent.toFixed(2)}% {formatPrice(priceData.currentPriceValue, position.product_id || 'ETH-BTC')}
             </div>
             {currentPos === 'top' && <div className={`w-px ${currentTier.tick} ${currentTickColor}`} />}
@@ -641,7 +647,7 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
             }}
           >
             {targetPos === 'bottom' && <div className={`w-px ${targetTier.tick} bg-emerald-400`} />}
-            <div ref={targetLabelRef} className={`text-[9px] text-emerald-400 whitespace-nowrap ${targetTier.margin}`}>
+            <div ref={targetLabelRef} style={{ transform: targetLabelShift }} className={`text-[9px] text-emerald-400 whitespace-nowrap ${targetTier.margin}`}>
               MP {formatPrice(priceData.targetPrice, position.product_id || 'ETH-BTC')}
             </div>
             {targetPos === 'top' && <div className={`w-px ${targetTier.tick} bg-emerald-400`} />}
@@ -683,7 +689,10 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
               >
                 <div className="w-px h-2 bg-amber-500" />
                 {!hideBeLabel && (
-                  <div className="text-[8px] text-amber-500 whitespace-nowrap mt-0.5">
+                  <div
+                    className="text-[8px] text-amber-500 whitespace-nowrap mt-0.5"
+                    style={{ transform: priceBarLabelShift(clampPct(priceData.breakevenPosition as number)) }}
+                  >
                     BE {formatPrice(bePrice, position.product_id || 'ETH-BTC')}
                   </div>
                 )}
@@ -715,7 +724,10 @@ export const PriceBar = memo(({ position, currentPrice: _currentPrice, pnl, stra
                 }}
               >
                 <div className={`w-px ${idx === 0 ? 'h-3' : 'h-2'} ${tickColor}`} />
-                <div className={`text-[8px] ${textColor} whitespace-nowrap ${idx % 2 === 0 ? 'mt-0.5' : 'mt-3'}`}>
+                <div
+                  className={`text-[8px] ${textColor} whitespace-nowrap ${idx % 2 === 0 ? 'mt-0.5' : 'mt-3'}`}
+                  style={{ transform: priceBarLabelShift(clampPct(dcaBarPosition)) }}
+                >
                   {label}
                 </div>
               </div>

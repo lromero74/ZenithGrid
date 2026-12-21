@@ -71,6 +71,23 @@ def test_lowercase_bearer_scheme_is_accepted(pair):
     ("session-ended", claims(sid=seed.SESSION_ENDED), None),
     ("session-unknown", claims(sid="00000000-0000-4000-8000-00000000ffff"), None),
     ("non-numeric-sub", claims(sub="abc"), None),
+], ids=[
+    "expired",
+    "wrong-signature",
+    "refresh-type",
+    "no-type",
+    "revoked-jti",
+    "no-jti-ok",
+    "no-exp-ok",
+    "unknown-user",
+    "inactive-user",
+    "bulk-revoked",
+    "bulk-revoked-no-iat-ok",
+    "session-ok",
+    "session-expired",
+    "session-ended",
+    "session-unknown",
+    "non-numeric-sub"
 ])
 def test_token_branches(pair, name, token_claims, secret):
     call(pair, seed.raw_token(token_claims, secret)).assert_same()

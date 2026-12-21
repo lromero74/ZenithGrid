@@ -181,41 +181,24 @@ async def capture_account_snapshot(db: AsyncSession, account: Account, session_m
         # Create snapshot with today's date (00:00:00)
         snapshot_date = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
 
-        # Check if snapshot already exists for today
-        result = await db.execute(
-            select(AccountValueSnapshot).where(
-                AccountValueSnapshot.account_id == account.id,
-                AccountValueSnapshot.snapshot_date == snapshot_date
-            )
+        # Append-only vintages (Phase 0): every capture INSERTs a new row and
+        # never updates an existing one, so an earlier same-day vintage stays
+        # auditable after a later re-capture (the S7 Friday-again defect).
+        # Readers resolve a date to its latest-created row.
+        snapshot = AccountValueSnapshot(
+            account_id=account.id,
+            user_id=account.user_id,
+            snapshot_date=snapshot_date,
+            total_value_btc=total_btc,
+            total_value_usd=total_usd,
+            usd_portion_usd=usd_portion_usd,
+            btc_portion_btc=btc_portion_btc,
+            unrealized_pnl_usd=unrealized_pnl_usd,
+            unrealized_pnl_btc=unrealized_pnl_btc,
+            btc_usd_price=btc_usd_price,
         )
-        existing = result.scalar_one_or_none()
-
-        if existing:
-            # Update existing snapshot
-            existing.total_value_btc = total_btc
-            existing.total_value_usd = total_usd
-            existing.usd_portion_usd = usd_portion_usd
-            existing.btc_portion_btc = btc_portion_btc
-            existing.unrealized_pnl_usd = unrealized_pnl_usd
-            existing.unrealized_pnl_btc = unrealized_pnl_btc
-            existing.btc_usd_price = btc_usd_price
-            logger.info(f"Updated snapshot for account {account.id}: {total_btc:.8f} BTC / ${total_usd:.2f} USD")
-        else:
-            # Create new snapshot
-            snapshot = AccountValueSnapshot(
-                account_id=account.id,
-                user_id=account.user_id,
-                snapshot_date=snapshot_date,
-                total_value_btc=total_btc,
-                total_value_usd=total_usd,
-                usd_portion_usd=usd_portion_usd,
-                btc_portion_btc=btc_portion_btc,
-                unrealized_pnl_usd=unrealized_pnl_usd,
-                unrealized_pnl_btc=unrealized_pnl_btc,
-                btc_usd_price=btc_usd_price,
-            )
-            db.add(snapshot)
-            logger.info(f"Created snapshot for account {account.id}: {total_btc:.8f} BTC / ${total_usd:.2f} USD")
+        db.add(snapshot)
+        logger.info(f"Created snapshot for account {account.id}: {total_btc:.8f} BTC / ${total_usd:.2f} USD")
 
         await db.commit()
         return True
@@ -302,7 +285,18 @@ async def get_account_value_history(
     cutoff_date = utcnow() - timedelta(days=days)
 
     if account_id is not None:
-        # Single account mode - return snapshots for specific account only
+        # Single account mode - return snapshots for specific account only.
+        # Append-only vintages: one row per date — the latest-created capture
+        # for that date (max id per snapshot_date).
+        latest_ids = (
+            select(func.max(AccountValueSnapshot.id))
+            .where(
+                AccountValueSnapshot.user_id == user_id,
+                AccountValueSnapshot.account_id == account_id,
+                AccountValueSnapshot.snapshot_date >= cutoff_date
+            )
+            .group_by(AccountValueSnapshot.snapshot_date)
+        )
         query = (
             select(
                 AccountValueSnapshot.snapshot_date,
@@ -311,11 +305,7 @@ async def get_account_value_history(
                 AccountValueSnapshot.usd_portion_usd.label("usd_portion"),
                 AccountValueSnapshot.btc_portion_btc.label("btc_portion"),
             )
-            .where(
-                AccountValueSnapshot.user_id == user_id,
-                AccountValueSnapshot.account_id == account_id,
-                AccountValueSnapshot.snapshot_date >= cutoff_date
-            )
+            .where(AccountValueSnapshot.id.in_(latest_ids))
             .order_by(AccountValueSnapshot.snapshot_date)
         )
     else:
@@ -339,6 +329,24 @@ async def get_account_value_history(
         # Filter out paper trading accounts unless explicitly requested
         if not include_paper_trading:
             query = query.where(Account.is_paper_trading.is_(False))
+
+        # Append-only vintages: sum only the latest-created capture per
+        # (account, date), so a same-day re-capture replaces — never adds to —
+        # that date's aggregated value.
+        latest_ids = (
+            select(func.max(AccountValueSnapshot.id))
+            .join(Account, AccountValueSnapshot.account_id == Account.id)
+            .where(
+                AccountValueSnapshot.user_id == user_id,
+                AccountValueSnapshot.snapshot_date >= cutoff_date
+            )
+        )
+        if not include_paper_trading:
+            latest_ids = latest_ids.where(Account.is_paper_trading.is_(False))
+        latest_ids = latest_ids.group_by(
+            AccountValueSnapshot.account_id, AccountValueSnapshot.snapshot_date
+        )
+        query = query.where(AccountValueSnapshot.id.in_(latest_ids))
 
         query = query.group_by(AccountValueSnapshot.snapshot_date).order_by(AccountValueSnapshot.snapshot_date)
 
@@ -370,6 +378,29 @@ async def get_latest_snapshot(db: AsyncSession, user_id: int, include_paper_trad
     Returns:
         Latest snapshot data or empty dict if none found
     """
+    # Append-only vintages: the latest overall vintage is the latest-created
+    # capture per account on the most recent snapshot date — sum those rows
+    # only, so same-day re-captures never double-count.
+    max_date = (
+        select(func.max(AccountValueSnapshot.snapshot_date))
+        .join(Account, AccountValueSnapshot.account_id == Account.id)
+        .where(AccountValueSnapshot.user_id == user_id)
+    )
+    if not include_paper_trading:
+        max_date = max_date.where(Account.is_paper_trading.is_(False))
+
+    latest_ids = (
+        select(func.max(AccountValueSnapshot.id))
+        .join(Account, AccountValueSnapshot.account_id == Account.id)
+        .where(
+            AccountValueSnapshot.user_id == user_id,
+            AccountValueSnapshot.snapshot_date == max_date.scalar_subquery(),
+        )
+    )
+    if not include_paper_trading:
+        latest_ids = latest_ids.where(Account.is_paper_trading.is_(False))
+    latest_ids = latest_ids.group_by(AccountValueSnapshot.account_id)
+
     query = (
         select(
             AccountValueSnapshot.snapshot_date,
@@ -377,12 +408,8 @@ async def get_latest_snapshot(db: AsyncSession, user_id: int, include_paper_trad
             func.sum(AccountValueSnapshot.total_value_usd).label("total_usd")
         )
         .join(Account, AccountValueSnapshot.account_id == Account.id)
-        .where(AccountValueSnapshot.user_id == user_id)
+        .where(AccountValueSnapshot.id.in_(latest_ids))
     )
-
-    # Filter out paper trading accounts unless explicitly requested
-    if not include_paper_trading:
-        query = query.where(Account.is_paper_trading.is_(False))
 
     query = (
         query.group_by(AccountValueSnapshot.snapshot_date)

@@ -13,8 +13,17 @@ import {
   linkTooltipText,
   defaultSyncTargetIds,
   syncRequiresTypedConfirm,
+  syncSiblingsFromBots,
 } from './botLinkUtils'
 import { BotLinkBadge, LinkBotModal, SyncBotsModal } from './BotLinkModals'
+import { BotListItem } from './BotListItem'
+
+vi.mock('../../../contexts/NotificationContext', () => ({
+  useNotifications: () => ({ addToast: vi.fn() }),
+}))
+vi.mock('../../../contexts/ConfirmContext', () => ({
+  useConfirm: () => vi.fn(),
+}))
 
 const paperAcc = {
   id: 1,
@@ -391,5 +400,190 @@ describe('BotLinkBadge labeled hover', () => {
         'check_interval_seconds — Paper Trading: 300, Account 99: 600',
       )
     })
+  })
+})
+
+describe('cross-account linked sync (paper source, main-account twin)', () => {
+  const paperSource = {
+    id: 10,
+    name: 'MACD (USDC) (Paper)',
+    account_id: 1,
+    link_group_id: 'grp-1',
+    linked_account_ids: [1, 2],
+    in_sync: false,
+  } as Bot
+  const mainTwin = {
+    id: 12,
+    name: 'MACD (USDC)',
+    account_id: 2,
+    link_group_id: 'grp-1',
+    linked_account_ids: [1, 2],
+    in_sync: false,
+  } as Bot
+  const otherGroupBot = {
+    id: 13,
+    name: 'Other Group Bot',
+    account_id: 2,
+    link_group_id: 'grp-2',
+  } as Bot
+
+  it('test_sync_siblings_cross_account_pair_found_in_all_bots', () => {
+    // The bots page list is scoped to the selected account, so the
+    // main-account twin never co-occurs with the paper source there.
+    const accountScoped = [paperSource]
+    expect(syncSiblingsFromBots(paperSource, accountScoped)).toEqual([])
+    const allBots = [paperSource, mainTwin, otherGroupBot]
+    expect(syncSiblingsFromBots(paperSource, allBots)).toEqual([mainTwin])
+    expect(syncSiblingsFromBots(mainTwin, allBots)).toEqual([paperSource])
+  })
+
+  it('test_sync_siblings_unlinked_bot_has_none', () => {
+    const unlinked = { ...paperSource, link_group_id: null } as Bot
+    expect(syncSiblingsFromBots(unlinked, [unlinked, mainTwin])).toEqual([])
+  })
+
+  it('test_sync_modal_cross_account_preview_and_push_enabled', async () => {
+    const onSubmit = vi.fn()
+    const fetchPreview = vi.fn().mockResolvedValue({
+      12: {
+        in_sync: false,
+        field_diffs: [
+          { field: 'budget_percentage', source: 54.25, target: 59.47 },
+          {
+            field: 'strategy_config',
+            source: { max_concurrent_deals: 50, delist_risk: true },
+            target: { max_concurrent_deals: 20, delist_risk: false },
+          },
+          {
+            field: 'product_ids',
+            source: ['A-USD', 'B-USD', 'C-USD', 'D-USD'],
+            target: ['A-USD', 'B-USD', 'C-USD'],
+          },
+        ],
+        added_pairs: ['D-USD'],
+        removed_pairs: [],
+        sibling_account_id: 2,
+        sibling_account_name: 'Coinbase Live',
+      },
+    })
+    render(
+      <SyncBotsModal
+        isOpen
+        bot={paperSource}
+        siblings={syncSiblingsFromBots(paperSource, [paperSource, mainTwin])}
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={onSubmit}
+        fetchPreview={fetchPreview}
+      />,
+    )
+    expect(screen.queryByText(/no linked siblings yet/i)).not.toBeInTheDocument()
+    expect(screen.getAllByText(/MACD \(USDC\)/).length).toBeGreaterThan(0)
+    await waitFor(() => {
+      expect(screen.getByText(/budget_percentage/)).toBeInTheDocument()
+    })
+    const previewText = document.body.textContent ?? ''
+    expect(previewText).toContain('max_concurrent_deals')
+    expect(previewText).not.toContain('[object Object]')
+    // Live target: typed confirmation gates the push, then it submits.
+    const confirmBtn = screen.getByRole('button', { name: /push config/i })
+    expect(confirmBtn).toBeDisabled()
+    fireEvent.change(
+      screen.getByLabelText(/type "MACD \(USDC\) \(Paper\)" to confirm/i),
+      { target: { value: 'MACD (USDC) (Paper)' } },
+    )
+    expect(confirmBtn).not.toBeDisabled()
+    fireEvent.click(confirmBtn)
+    expect(onSubmit).toHaveBeenCalledWith([12], true, 'all')
+  })
+
+  it('test_sync_modal_loading_siblings_not_reported_as_none', () => {
+    render(
+      <SyncBotsModal
+        isOpen
+        bot={paperSource}
+        siblings={[]}
+        siblingsLoading
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />,
+    )
+    expect(screen.getByText(/loading linked bots/i)).toBeInTheDocument()
+    expect(screen.queryByText(/no linked siblings yet/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /push config/i })).toBeDisabled()
+  })
+
+  it('test_sync_modal_sibling_load_error_not_reported_as_none', () => {
+    render(
+      <SyncBotsModal
+        isOpen
+        bot={paperSource}
+        siblings={[]}
+        siblingsError
+        accounts={accounts}
+        onClose={() => {}}
+        onSubmit={() => {}}
+      />,
+    )
+    expect(screen.getByText(/could not load linked bots/i)).toBeInTheDocument()
+    expect(screen.queryByText(/no linked siblings yet/i)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /push config/i })).toBeDisabled()
+  })
+})
+
+describe('BotListItem link menu gates', () => {
+  const mutation = () => ({ mutate: vi.fn(), isPending: false }) as never
+  const renderItem = (canWrite: boolean, bot: Bot) =>
+    render(
+      <table>
+        <tbody>
+          <BotListItem
+            bot={bot}
+            strategies={[]}
+            handleOpenEdit={() => {}}
+            handleDelete={() => {}}
+            startBot={mutation()}
+            stopBot={mutation()}
+            cloneBot={mutation()}
+            copyToAccount={mutation()}
+            accounts={accounts}
+            forceRunBot={mutation()}
+            cancelAllPositions={mutation()}
+            sellAllPositions={mutation()}
+            openMenuId={bot.id}
+            setOpenMenuId={() => {}}
+            setAiLogsBotId={() => {}}
+            setIndicatorLogsBotId={() => {}}
+            setScannerLogsBotId={() => {}}
+            canWrite={canWrite}
+            onLinkBot={() => {}}
+            onSyncBot={() => {}}
+            onUnlinkBot={() => {}}
+          />
+        </tbody>
+      </table>,
+    )
+
+  it('test_menu_linked_bot_writer_sees_sync_and_unlink', async () => {
+    renderItem(true, baseBot)
+    expect(await screen.findByText('Sync to Linked…')).toBeInTheDocument()
+    expect(screen.getByText('Unlink')).toBeInTheDocument()
+  })
+
+  it('test_menu_readonly_user_sees_no_link_actions', async () => {
+    renderItem(false, baseBot)
+    expect(await screen.findByText('View Bot')).toBeInTheDocument()
+    expect(screen.queryByText('Sync to Linked…')).not.toBeInTheDocument()
+    expect(screen.queryByText('Unlink')).not.toBeInTheDocument()
+    expect(screen.queryByText('Link to Account…')).not.toBeInTheDocument()
+  })
+
+  it('test_menu_unlinked_bot_sees_no_sync_or_unlink', async () => {
+    const unlinked = { ...baseBot, link_group_id: null, linked_account_ids: [] } as Bot
+    renderItem(true, unlinked)
+    expect(await screen.findByText('Link to Account…')).toBeInTheDocument()
+    expect(screen.queryByText('Sync to Linked…')).not.toBeInTheDocument()
+    expect(screen.queryByText('Unlink')).not.toBeInTheDocument()
   })
 })

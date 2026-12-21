@@ -83,7 +83,11 @@ async def _check_account_drawdown(db, rule: AlertRule, account_ids: List[int]) -
                 AccountValueSnapshot.account_id == acct_id,
                 AccountValueSnapshot.snapshot_date >= cutoff,
             )
-            .order_by(AccountValueSnapshot.snapshot_date)
+            .order_by(
+                AccountValueSnapshot.snapshot_date,
+                AccountValueSnapshot.created_at,
+                AccountValueSnapshot.id,
+            )
         )).scalars().all()
         if len(values) < 2:
             continue

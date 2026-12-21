@@ -98,6 +98,57 @@ def test_bot_preview_owner(pair, sync_bots, params):
 
 
 @pytest.mark.covers(BOT_PATH)
+def test_bot_preview_stored_junction_superset_and_budget_drift_in_sync(pair, sync_bots, monkeypatch):
+    """Stored-but-unselected junction rows and rebalancer-managed budget
+    drift are not config drift (v5.0.9): the selected pair set and the
+    rebalancer anchor decide sync state. Deselected junction rows and
+    auto-calculated sizing keys are likewise not drift: deselection is
+    remembered on the row, and derived order sizes are per-account
+    outputs of the budget calculator."""
+    reset = pair.reset
+
+    def reset_with_superset():
+        reset()
+        pgcluster.psql(
+            "UPDATE trading.bots SET bot_rebalancer_enabled = TRUE, "
+            "bot_rebalancer_target_pct = 12.5, budget_percentage = 59.47, "
+            "description = 'src', strategy_config = '{\"a\": 1, \"b\": [1.5, 2], "
+            "\"auto_calculate_order_sizes\": true, \"base_order_type\": \"fixed\", "
+            "\"base_order_size\": 1, \"safety_order_size\": 1}', "
+            "chain_id = NULL, wallet_address = NULL "
+            f"WHERE id = {seed.USER_BOT}; "
+            "UPDATE trading.bots SET bot_rebalancer_enabled = TRUE, "
+            "bot_rebalancer_target_pct = 12.5, budget_percentage = 69.93, "
+            "description = 'src', strategy_config = '{\"a\": 1, \"b\": [1.5, 2], "
+            "\"auto_calculate_order_sizes\": true, \"base_order_type\": \"fixed\", "
+            "\"base_order_size\": 2.5432617250656584, "
+            "\"safety_order_size\": 2.5432617250656584}', "
+            "chain_id = NULL, wallet_address = NULL "
+            f"WHERE id = {SIB_BOT}; "
+            # Source junction gains a stored-but-unselected pair; sibling
+            # junction matches the selected set exactly. Both bots also
+            # carry a deselected row (deselection memory): neither may
+            # read as drift or as a pair addition.
+            "INSERT INTO trading.bot_products (bot_id, product_id) VALUES "
+            f"({seed.USER_BOT}, 'GRASS-USDC'); "
+            "INSERT INTO trading.bot_products (bot_id, product_id, deselected) VALUES "
+            f"({seed.USER_BOT}, 'WHUF-USDC', TRUE), ({SIB_BOT}, 'WHUF-USDC', TRUE); "
+            f"DELETE FROM trading.bot_products WHERE bot_id = {SIB_BOT} AND NOT deselected; "
+            "INSERT INTO trading.bot_products (bot_id, product_id) VALUES "
+            f"({SIB_BOT}, 'ETH-USD'), ({SIB_BOT}, 'BTC-USD');",
+            pair.run_db,
+        )
+
+    monkeypatch.setattr(pair, "reset", reset_with_superset)
+    result = get(pair, USER, bot_url(seed.USER_BOT), params={"target_bot_id": SIB_BOT}).assert_same()
+    assert result.rs.status == 200
+    entry = result.rs.json[str(SIB_BOT)]
+    assert entry["in_sync"] is True, entry
+    assert entry["added_pairs"] == [] and entry["removed_pairs"] == [], entry
+    assert entry["field_diffs"] == [], entry
+
+
+@pytest.mark.covers(BOT_PATH)
 def test_bot_preview_shadow_cannot_see_unreadable_account_sibling(pair, sync_bots):
     """OTHER only reads USER_ACCOUNT: the sibling on INACTIVE_ACCOUNT is hidden."""
     result = get(pair, OTHER, bot_url(seed.USER_BOT)).assert_same()

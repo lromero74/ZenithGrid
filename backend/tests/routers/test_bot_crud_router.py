@@ -861,7 +861,8 @@ class TestUpdateBot:
     async def test_update_bot_replaces_loaded_junction_products_on_quote_change(
         self, mock_get_strategy, db_session
     ):
-        """Changing quote currency must not retain old junction rows."""
+        """Changing quote currency replaces the selected junction rows;
+        old-quote rows remain only as deselection memory."""
         from sqlalchemy import select
 
         from app.bot_routers.bot_crud_router import update_bot
@@ -899,12 +900,27 @@ class TestUpdateBot:
         junction_products = set(
             (
                 await db_session.execute(
-                    select(BotProduct.product_id).where(BotProduct.bot_id == bot.id)
+                    select(BotProduct.product_id).where(
+                        BotProduct.bot_id == bot.id,
+                        BotProduct.deselected.is_(False),
+                    )
+                )
+            ).scalars()
+        )
+        deselected_products = set(
+            (
+                await db_session.execute(
+                    select(BotProduct.product_id).where(
+                        BotProduct.bot_id == bot.id,
+                        BotProduct.deselected.is_(True),
+                    )
                 )
             ).scalars()
         )
 
         assert junction_products == {"BTC-USDC", "ETH-USDC"}
+        # Old-quote rows stay as deselection memory, never selected.
+        assert deselected_products == {"BTC-USD", "ETH-USD"}
         assert result.quote_currency == "USDC"
 
     @pytest.mark.asyncio
@@ -1128,6 +1144,42 @@ class TestUpdateBot:
 # =============================================================================
 
 
+async def _make_account_group(db_session):
+    """Create an account + rebalancer group for deal-exchange seeding."""
+    from app.models import BotRebalancerGroup
+
+    account = Account(name="delete-guard-acct", type="cex")
+    db_session.add(account)
+    await db_session.flush()
+    group = BotRebalancerGroup(account_id=account.id, base_currency="USD")
+    db_session.add(group)
+    await db_session.flush()
+    return account, group
+
+
+async def _seed_exchange_event(db_session, account, group, borrower_id, lender_id,
+                               cycle_key, kind="borrow", reverses_event_id=None):
+    """Append one deal-exchange ledger event (borrower + one lender leg)."""
+    from app.models import DealExchangeEvent, DealExchangeLeg
+
+    event = DealExchangeEvent(
+        account_id=account.id,
+        group_id=group.id,
+        cycle_key=cycle_key,
+        kind=kind,
+        borrower_bot_id=borrower_id,
+        borrower_points=4,
+        reverses_event_id=reverses_event_id,
+    )
+    event.legs = [
+        DealExchangeLeg(lender_bot_id=lender_id, slots=1, points=4,
+                        dust_spent=0, dust_created=0)
+    ]
+    db_session.add(event)
+    await db_session.flush()
+    return event
+
+
 class TestDeleteBot:
     """Tests for DELETE /bots/{bot_id}"""
 
@@ -1206,6 +1258,88 @@ class TestDeleteBot:
         with pytest.raises(HTTPException) as exc_info:
             await delete_bot(bot_id=bot.id, db=db_session, current_user=user2)
         assert exc_info.value.status_code == 404
+
+    @pytest.mark.asyncio
+    async def test_delete_bot_with_borrow_history_returns_409_no_side_effects(self, db_session):
+        """Failure: a bot that borrowed via deal-exchange cannot be deleted,
+        and the refusal happens before any order cancellation is attempted."""
+        from fastapi import HTTPException
+        from app.bot_routers.bot_crud_router import delete_bot
+
+        user = _make_user(db_session, email="delborrow@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user, name="BorrowerBot")
+        lender = await _make_bot(db_session, user, name="LenderBot")
+        account, group = await _make_account_group(db_session)
+        await _seed_exchange_event(db_session, account, group, bot.id, lender.id, "cycle-borrow")
+
+        with patch(
+            "app.services.pending_order_cancel.cancel_pending_for_bots",
+            new_callable=AsyncMock,
+        ) as mock_cancel:
+            with pytest.raises(HTTPException) as exc_info:
+                await delete_bot(bot_id=bot.id, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 409
+        assert "deal-exchange history" in exc_info.value.detail
+        mock_cancel.assert_not_awaited()
+        assert await db_session.get(Bot, bot.id) is not None
+
+    @pytest.mark.asyncio
+    async def test_delete_bot_with_lender_history_returns_409_no_side_effects(self, db_session):
+        """Failure: a bot that only lent via deal-exchange cannot be deleted
+        either (legs RESTRICT-reference the lender), with no side effects."""
+        from fastapi import HTTPException
+        from app.bot_routers.bot_crud_router import delete_bot
+
+        user = _make_user(db_session, email="dellender@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        borrower = await _make_bot(db_session, user, name="BorrowerBot")
+        bot = await _make_bot(db_session, user, name="LenderOnlyBot")
+        account, group = await _make_account_group(db_session)
+        await _seed_exchange_event(db_session, account, group, borrower.id, bot.id, "cycle-lend")
+
+        with patch(
+            "app.services.pending_order_cancel.cancel_pending_for_bots",
+            new_callable=AsyncMock,
+        ) as mock_cancel:
+            with pytest.raises(HTTPException) as exc_info:
+                await delete_bot(bot_id=bot.id, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 409
+        assert "deal-exchange history" in exc_info.value.detail
+        mock_cancel.assert_not_awaited()
+        assert await db_session.get(Bot, bot.id) is not None
+
+    @pytest.mark.asyncio
+    async def test_delete_bot_with_reversed_history_returns_409_no_side_effects(self, db_session):
+        """Failure: history that was fully given back still blocks deletion —
+        the append-only ledger rows survive the reversal."""
+        from fastapi import HTTPException
+        from app.bot_routers.bot_crud_router import delete_bot
+
+        user = _make_user(db_session, email="delreversed@example.com")
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user, name="ReversedBot")
+        lender = await _make_bot(db_session, user, name="ReversedLender")
+        account, group = await _make_account_group(db_session)
+        borrow = await _seed_exchange_event(
+            db_session, account, group, bot.id, lender.id, "cycle-borrow")
+        await _seed_exchange_event(
+            db_session, account, group, bot.id, lender.id, "cycle-giveback",
+            kind="giveback_reversal", reverses_event_id=borrow.id)
+
+        with patch(
+            "app.services.pending_order_cancel.cancel_pending_for_bots",
+            new_callable=AsyncMock,
+        ) as mock_cancel:
+            with pytest.raises(HTTPException) as exc_info:
+                await delete_bot(bot_id=bot.id, db=db_session, current_user=user)
+        assert exc_info.value.status_code == 409
+        assert "deal-exchange history" in exc_info.value.detail
+        mock_cancel.assert_not_awaited()
+        assert await db_session.get(Bot, bot.id) is not None
 
 
 # =============================================================================
@@ -1467,8 +1601,37 @@ class TestGetBotStats:
             result = await get_bot_stats(bot_id=bot.id, db=db_session, current_user=user)
 
         client.calculate_market_budget.assert_awaited_once_with("USDC")
-        calculate.assert_called_once_with(bot, [], {}, {"USDC": 48.0})
+        # Step 1c: the router also passes the deal-exchange counting max
+        # (this bot has no exchange group, so it resolves to configured 2).
+        calculate.assert_called_once_with(bot, [], {}, {"USDC": 48.0}, counting_max_deals=2)
         assert result.insufficient_funds is False
+        assert result.budget_data_available is True
+
+    @pytest.mark.asyncio
+    async def test_get_stats_budget_failure_marks_budget_unknown(self, db_session):
+        """Failure (H3): a budget-calculation exception must NOT be reported
+        as a healthy unused budget (insufficient_funds=False / 0.0%). The
+        budget fields become unknown (None) with budget_data_available=False."""
+        from app.bot_routers.bot_crud_router import get_bot_stats
+
+        user = _make_user(db_session)
+        db_session.add(user)
+        await db_session.flush()
+        bot = await _make_bot(db_session, user)
+        bot.account_id = 123
+        await db_session.flush()
+
+        client = AsyncMock()
+        client.calculate_market_budget = AsyncMock(side_effect=RuntimeError("exchange down"))
+        with patch(
+            "app.bot_routers.bot_crud_router.get_exchange_client_for_account",
+            new=AsyncMock(return_value=client),
+        ):
+            result = await get_bot_stats(bot_id=bot.id, db=db_session, current_user=user)
+
+        assert result.budget_data_available is False
+        assert result.insufficient_funds is None
+        assert result.budget_utilization_percentage is None
 
 
 # =============================================================================

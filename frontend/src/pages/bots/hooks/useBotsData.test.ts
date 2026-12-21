@@ -303,6 +303,68 @@ describe('useBotsData', () => {
     expect(result.current.templates).toEqual([])
   })
 
+  test('does not show the previous account bots after an account switch', async () => {
+    let resolveB!: (value: Bot[]) => void
+    const pendingB = new Promise<Bot[]>((res) => {
+      resolveB = res
+    })
+    vi.mocked(botsApi.getAll).mockImplementation(async (_projection?: string, accountId?: number) => {
+      if (accountId === 2) return pendingB
+      if (accountId === undefined) return mockBots
+      return mockBots.filter(b => b.account_id === accountId)
+    })
+
+    const { result, rerender } = renderHook(
+      ({ accountId, timeframe }: { accountId: number; timeframe: string }) =>
+        useBotsData({ selectedAccount: { id: accountId }, projectionTimeframe: timeframe as never }),
+      { wrapper: createWrapper(), initialProps: { accountId: 1, timeframe: '30d' } },
+    )
+    await waitFor(() => {
+      expect(result.current.bots).toHaveLength(2)
+    })
+
+    // While account 2's bots are in flight, account 1's bots must not render
+    // as account 2's (cross-account contamination).
+    rerender({ accountId: 2, timeframe: '30d' })
+    expect(result.current.bots).toEqual([])
+
+    resolveB(mockBots.filter(b => b.account_id === 2))
+    await waitFor(() => {
+      expect(result.current.bots).toHaveLength(1)
+      expect(result.current.bots[0].account_id).toBe(2)
+    })
+  })
+
+  test('keeps previous bots on a timeframe change within the same account', async () => {
+    let resolve7d!: (value: Bot[]) => void
+    const pending7d = new Promise<Bot[]>((res) => {
+      resolve7d = res
+    })
+    vi.mocked(botsApi.getAll).mockImplementation(async (projection?: string, accountId?: number) => {
+      if (projection === '7d') return pending7d
+      if (accountId === undefined) return mockBots
+      return mockBots.filter(b => b.account_id === accountId)
+    })
+
+    const { result, rerender } = renderHook(
+      ({ timeframe }: { timeframe: string }) =>
+        useBotsData({ selectedAccount: { id: 1 }, projectionTimeframe: timeframe as never }),
+      { wrapper: createWrapper(), initialProps: { timeframe: '30d' } },
+    )
+    await waitFor(() => {
+      expect(result.current.bots).toHaveLength(2)
+    })
+
+    // Same account, new timeframe: keepPreviousData still applies.
+    rerender({ timeframe: '7d' })
+    expect(result.current.bots).toHaveLength(2)
+
+    resolve7d(mockBots.filter(b => b.account_id === 1))
+    await waitFor(() => {
+      expect(result.current.bots).toHaveLength(2)
+    })
+  })
+
   test('uses different projection timeframes', async () => {
     const { result } = renderHook(
       () => useBotsData({ selectedAccount: { id: 1 }, projectionTimeframe: '7d' }),

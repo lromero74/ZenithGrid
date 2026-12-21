@@ -41,7 +41,7 @@ INACTIVE = seed.token(seed.INACTIVE_ID)  # account 3 — sees no signals
 # ---------------------------------------------------------------------------
 
 @pytest.mark.covers(STRAT_LIST)
-@pytest.mark.parametrize("token", [USER, ADMIN, OTHER])
+@pytest.mark.parametrize("token", [USER, ADMIN, OTHER], ids=["user", "admin", "other"])
 def test_strategy_list(pair, token):
     pair.call("GET", "/api/strategies/", token=token).assert_same()
 
@@ -95,7 +95,9 @@ def test_strategy_detail_requires_auth(pair):
     (USER, {"limit": 0}),
     (USER, {"limit": 1001}),
     (USER, {"limit": "x"}),
-])
+], ids=["user", "admin", "other", "inactive", "user-limit-2",
+        "user-limit-1", "user-limit-1000", "user-limit-0", "user-limit-1001",
+        "user-limit-x"])
 def test_signals(pair, token, params):
     pair.call("GET", "/api/signals", token=token, params=params).assert_same()
 
@@ -128,7 +130,9 @@ TRADES = "GET /api/trades"
     (USER, {"limit": 0}),
     (USER, {"limit": 1001}),
     (USER, {"limit": "x"}),
-])
+], ids=["user", "admin", "other", "inactive", "user-limit-2",
+        "user-limit-1", "user-limit-1000", "user-limit-0", "user-limit-1001",
+        "user-limit-x"])
 def test_trades(pair, token, params):
     pair.call("GET", "/api/trades", token=token, params=params).assert_same()
 

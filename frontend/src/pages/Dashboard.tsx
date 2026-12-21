@@ -102,11 +102,23 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
     refetchOnWindowFocus: false,
   })
 
-  // Fetch closed positions for profit/win rate metrics (high limit to get all)
+  // Fetch recent closed positions for the recent-deals list only.
+  // Profit/win-rate metrics come from the backend-owned completed/stats
+  // aggregate below, not from summing this list (FE M1).
   const { data: closedPositions = [] } = useQuery({
     queryKey: ['closed-positions', selectedAccount?.id],
-    queryFn: () => positionsApi.getAll('closed', 1000, selectedAccount?.id),
+    queryFn: () => positionsApi.getAll('closed', 100, selectedAccount?.id),
     refetchInterval: 36000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+  })
+
+  // Backend-owned profit / win-rate aggregate (SQL aggregation over all
+  // closed positions of the account; manual closes excluded by design).
+  const { data: completedStats } = useQuery({
+    queryKey: ['completed-stats', selectedAccount?.id],
+    queryFn: () => positionsApi.getCompletedStats(selectedAccount?.id),
+    refetchInterval: 37500,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
   })
@@ -186,25 +198,14 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
   const activeBots = useMemo(() => bots.filter(bot => bot.is_active), [bots])
   const inactiveBots = useMemo(() => bots.filter(bot => !bot.is_active), [bots])
 
-  // Calculate profit metrics (memoized — closedPositions can be up to 1000 items)
-  const { totalProfitUSD, totalProfitBTC, winRate, profitableCount } = useMemo(() => {
-    let profitUSD = 0
-    let profitBTC = 0
-    let wins = 0
-    for (const p of closedPositions) {
-      profitUSD += p.profit_usd || 0
-      if (p.product_id && p.product_id.endsWith('-BTC')) {
-        profitBTC += p.profit_quote || 0
-      }
-      if ((p.profit_usd || 0) > 0) wins++
-    }
-    return {
-      totalProfitUSD: profitUSD,
-      totalProfitBTC: profitBTC,
-      winRate: closedPositions.length > 0 ? (wins / closedPositions.length) * 100 : 0,
-      profitableCount: wins,
-    }
-  }, [closedPositions])
+  // Profit metrics are the backend's completed/stats aggregate (FE M1) —
+  // the same numbers the Positions page shows, computed in SQL over every
+  // closed position instead of a capped client-side sum.
+  const totalProfitUSD = completedStats?.total_profit_usd ?? 0
+  const totalProfitBTC = completedStats?.total_profit_btc ?? 0
+  const winRate = completedStats?.win_rate ?? 0
+  const profitableCount = completedStats?.winning_trades ?? 0
+  const totalClosedDeals = completedStats?.total_trades ?? 0
 
   // Recent deals (last 5) — memoized to avoid O(n log n) sort on every render
   const recentDeals = useMemo(
@@ -244,18 +245,30 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       dailyPct: rate(totalDailyPnl),
       totalWeeklyPnl: projectPnl(7),
       totalMonthlyPnl: projectPnl(30),
+      totalQuarterlyPnl: projectPnl(90),
       totalYearlyPnl: projectPnl(365),
+      totalTwoYearPnl: projectPnl(730),
+      totalFiveYearPnl: projectPnl(1825),
       weeklyPct: rate(projectPnl(7)),
       monthlyPct: rate(projectPnl(30)),
+      quarterlyPct: rate(projectPnl(90)),
       yearlyPct: rate(projectPnl(365)),
+      twoYearPct: rate(projectPnl(730)),
+      fiveYearPct: rate(projectPnl(1825)),
       compDaily: compoundReturn(1),
       compWeekly: compoundReturn(7),
       compMonthly: compoundReturn(30),
+      compQuarterly: compoundReturn(90),
       compYearly: compoundReturn(365),
+      compTwoYear: compoundReturn(730),
+      compFiveYear: compoundReturn(1825),
       compDailyPct: compoundPct(1),
       compWeeklyPct: compoundPct(7),
       compMonthlyPct: compoundPct(30),
+      compQuarterlyPct: compoundPct(90),
       compYearlyPct: compoundPct(365),
+      compTwoYearPct: compoundPct(730),
+      compFiveYearPct: compoundPct(1825),
     }
   }, [bots, showStoppedBots, accountValueSummary, rateBasis, netDepositsUsd])
 
@@ -331,7 +344,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
             {winRate.toFixed(1)}%
           </p>
           <p className="text-sm text-slate-400 mt-1">
-            {profitableCount} / {closedPositions.length} deals
+            {profitableCount} / {totalClosedDeals} deals
           </p>
         </div>
 
@@ -345,7 +358,7 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
             {openPositions.length}
           </p>
           <p className="text-sm text-slate-400 mt-1">
-            {closedPositions.length} closed
+            {totalClosedDeals} closed
           </p>
         </div>
 
@@ -449,43 +462,47 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
       {/* Portfolio Totals - Projected PnL */}
       {projections && (
           <div className="bg-slate-800 rounded-lg border border-slate-700 overflow-hidden">
+            <div className="flex items-center justify-between px-2 sm:px-4 py-2 bg-slate-900">
+              <span className="text-sm font-medium text-slate-400">Portfolio Totals</span>
+              <div className="flex items-center space-x-2">
+                <select
+                  value={projectionBasis}
+                  onChange={(e) => setProjectionBasis(parseProjectionBasis(e.target.value))}
+                  className="bg-slate-700 text-xs text-slate-300 px-2 py-1 rounded border border-slate-600 font-normal"
+                  title="Projection basis period"
+                >
+                  <option value="7d">7d basis</option>
+                  <option value="14d">14d basis</option>
+                  <option value="30d">30d basis</option>
+                  <option value="3m">3m basis</option>
+                  <option value="6m">6m basis</option>
+                  <option value="1y">1y basis</option>
+                  <option value="all">All-time basis</option>
+                </select>
+                <select
+                  value={rateBasis}
+                  onChange={(e) => setRateBasis(parseRateBasis(e.target.value))}
+                  className="bg-slate-700 text-xs text-slate-300 px-2 py-1 rounded border border-slate-600 font-normal"
+                  title="Rate based on"
+                  aria-label="Rate based on"
+                >
+                  <option value="net_deposits">Net deposits (chart period)</option>
+                  <option value="current_value">Rate: Current value</option>
+                </select>
+              </div>
+            </div>
             <div className="overflow-x-auto">
             <table className="w-full">
               <thead className="bg-slate-900">
                 <tr>
-                  <th className="text-left px-2 sm:px-4 py-2 text-sm font-medium text-slate-400">
-                    <div className="flex items-center space-x-2">
-                      <span>Portfolio Totals</span>
-                      <select
-                        value={projectionBasis}
-                        onChange={(e) => setProjectionBasis(parseProjectionBasis(e.target.value))}
-                        className="bg-slate-700 text-xs text-slate-300 px-2 py-1 rounded border border-slate-600 font-normal"
-                        title="Projection basis period"
-                      >
-                        <option value="7d">7d basis</option>
-                        <option value="14d">14d basis</option>
-                        <option value="30d">30d basis</option>
-                        <option value="3m">3m basis</option>
-                        <option value="6m">6m basis</option>
-                        <option value="1y">1y basis</option>
-                        <option value="all">All-time basis</option>
-                      </select>
-                      <select
-                        value={rateBasis}
-                        onChange={(e) => setRateBasis(parseRateBasis(e.target.value))}
-                        className="bg-slate-700 text-xs text-slate-300 px-2 py-1 rounded border border-slate-600 font-normal"
-                        title="Rate based on"
-                        aria-label="Rate based on"
-                      >
-                        <option value="net_deposits">Net deposits (chart period)</option>
-                        <option value="current_value">Rate: Current value</option>
-                      </select>
-                    </div>
-                  </th>
+                  <th className="text-left px-2 sm:px-4 py-2 text-sm font-medium text-slate-400"></th>
                   <th className="text-right px-2 sm:px-4 py-2 text-sm font-medium text-slate-400">Daily</th>
                   <th className="hidden sm:table-cell text-right px-2 sm:px-4 py-2 text-sm font-medium text-slate-400">Weekly</th>
                   <th className="text-right px-2 sm:px-4 py-2 text-sm font-medium text-slate-400">Monthly</th>
+                  <th className="hidden sm:table-cell text-right px-2 sm:px-4 py-2 text-sm font-medium text-slate-400">Quarterly</th>
                   <th className="hidden sm:table-cell text-right px-2 sm:px-4 py-2 text-sm font-medium text-slate-400">Yearly</th>
+                  <th className="hidden lg:table-cell text-right px-2 sm:px-4 py-2 text-sm font-medium text-slate-400">2-Year</th>
+                  <th className="hidden lg:table-cell text-right px-2 sm:px-4 py-2 text-sm font-medium text-slate-400">5-Year</th>
                 </tr>
               </thead>
               <tbody>
@@ -504,8 +521,20 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                     <span className="text-xs ml-1 text-slate-400" title={rateTitle}>({projections.fmtPct(projections.monthlyPct)}%)</span>
                   </td>
                   <td className={`hidden sm:table-cell px-2 sm:px-4 py-2 text-right text-lg font-bold ${projections.colorClass}`}>
+                    {projections.prefix}${projections.totalQuarterlyPnl.toFixed(2)}
+                    <span className="text-xs ml-1 text-slate-400" title={rateTitle}>({projections.fmtPct(projections.quarterlyPct)}%)</span>
+                  </td>
+                  <td className={`hidden sm:table-cell px-2 sm:px-4 py-2 text-right text-lg font-bold ${projections.colorClass}`}>
                     {projections.prefix}${projections.totalYearlyPnl.toFixed(2)}
                     <span className="text-xs ml-1 text-slate-400" title={rateTitle}>({projections.fmtPct(projections.yearlyPct)}%)</span>
+                  </td>
+                  <td className={`hidden lg:table-cell px-2 sm:px-4 py-2 text-right text-lg font-bold ${projections.colorClass}`}>
+                    {projections.prefix}${projections.totalTwoYearPnl.toFixed(2)}
+                    <span className="text-xs ml-1 text-slate-400" title={rateTitle}>({projections.fmtPct(projections.twoYearPct)}%)</span>
+                  </td>
+                  <td className={`hidden lg:table-cell px-2 sm:px-4 py-2 text-right text-lg font-bold ${projections.colorClass}`}>
+                    {projections.prefix}${projections.totalFiveYearPnl.toFixed(2)}
+                    <span className="text-xs ml-1 text-slate-400" title={rateTitle}>({projections.fmtPct(projections.fiveYearPct)}%)</span>
                   </td>
                 </tr>
                 <tr>
@@ -523,8 +552,20 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
                     <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compMonthlyPct)}%)</span>
                   </td>
                   <td className={`hidden sm:table-cell px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
+                    {projections.fmtComp(projections.compQuarterly)}
+                    <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compQuarterlyPct)}%)</span>
+                  </td>
+                  <td className={`hidden sm:table-cell px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
                     {projections.fmtComp(projections.compYearly)}
                     <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compYearlyPct)}%)</span>
+                  </td>
+                  <td className={`hidden lg:table-cell px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
+                    {projections.fmtComp(projections.compTwoYear)}
+                    <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compTwoYearPct)}%)</span>
+                  </td>
+                  <td className={`hidden lg:table-cell px-2 sm:px-4 py-1 text-right text-sm ${projections.colorClass}`}>
+                    {projections.fmtComp(projections.compFiveYear)}
+                    <span className="text-xs ml-1 text-slate-500" title={compTitle}>({projections.fmtPct(projections.compFiveYearPct)}%)</span>
                   </td>
                 </tr>
               </tbody>
@@ -538,8 +579,8 @@ export default function Dashboard({ onNavigate }: DashboardProps) {
         <div className="px-3 py-2 bg-blue-900/20 border border-blue-800/30 rounded-lg">
           <p className="text-xs text-blue-300">
             {transferSummary.last_30d_net_deposits_usd > 0
-              ? `$${transferSummary.last_30d_net_deposits_usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} deposited`
-              : `$${Math.abs(transferSummary.last_30d_net_deposits_usd).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} withdrawn`}
+              ? `${formatUsd(transferSummary.last_30d_net_deposits_usd)} deposited`
+              : `${formatUsd(Math.abs(transferSummary.last_30d_net_deposits_usd))} withdrawn`}
             {' '}in the last 30 days — % rates reflect current capital base
           </p>
         </div>
@@ -796,7 +837,7 @@ const BotCard = memo(function BotCard({
                 stats.total_profit_quote >= 0 ? 'text-green-400' : 'text-red-400'
               }`}>
                 {stats.quote_currency === 'USD'
-                  ? `${stats.total_profit_quote >= 0 ? '+' : ''}$${Math.abs(stats.total_profit_quote).toFixed(2)}`
+                  ? `${stats.total_profit_quote >= 0 ? '+' : ''}${formatUsd(stats.total_profit_quote)}`
                   : `${stats.total_profit_quote >= 0 ? '+' : ''}${formatCrypto(stats.total_profit_quote, 6)} BTC`
                 }
               </span>

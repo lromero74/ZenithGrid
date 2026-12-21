@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Routes, Route, useLocation, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
-import { Activity, Settings as SettingsIcon, TrendingUp, DollarSign, Bot, BarChart3, Wallet, History, Newspaper, LogOut, AlertTriangle, X, Sun, Snowflake, Leaf, Sprout, Truck, FileText, Gamepad2, MessageSquare, Users, Shield, FlaskConical } from 'lucide-react'
+import { Activity, Settings as SettingsIcon, TrendingUp, Bot, BarChart3, Wallet, History, Newspaper, LogOut, AlertTriangle, X, Sun, Snowflake, Leaf, Sprout, Truck, FileText, Gamepad2, MessageSquare, Users, Shield, FlaskConical } from 'lucide-react'
 import { useMarketSeason } from './hooks/useMarketSeason'
 import { useAccountValueSummary } from './hooks/useAccountValueSummary'
 import { useMarketPrice } from './hooks/useMarketPrice'
@@ -10,6 +10,7 @@ import { positionsApi } from './services/api'
 import { AccountSwitcher } from './components/account/AccountSwitcher'
 import { PendingInvitationsPopover } from './components/sharing/PendingInvitationsPopover'
 import { ShadowModeBanner } from './components/sharing/ShadowModeBanner'
+import { MaintenanceNotice } from './components/MaintenanceNotice'
 import { PaperTradingToggle } from './components/account/PaperTradingToggle'
 import { AddAccountModal } from './components/account/AddAccountModal'
 import { LoadingSpinner } from './components/shared/LoadingSpinner'
@@ -209,17 +210,36 @@ function AppContent() {
         <div className={`border-b border-slate-700 bg-gradient-to-r ${headerGradient} transition-colors duration-1000`}>
           <div className="container mx-auto px-4 sm:px-6 py-3 sm:py-4">
             {/* Desktop layout (full multi-column header only once it fits — below
-                lg the dense desktop header overflows landscape phones/tablets) */}
-            <div className="hidden lg:flex flex-row items-center justify-between">
-              <div className="flex items-center space-x-3">
-                <Truck className="w-8 h-8 text-theme-primary" />
-                <div>
-                  <h1 className="text-2xl font-bold">{brand.shortName}</h1>
-                  <p className="text-sm text-slate-400">
-                    {brand.tagline}{' '}
+                lg the dense desktop header overflows landscape phones/tablets;
+                secondary blocks — season, BTC/ETH prices — join at 2xl with
+                the nav labels so laptop widths keep the account block and
+                Sign Out on-screen. The container caps at 1536px even on
+                wider viewports (content 1488px at 2xl, 1232px at xl, 976px
+                at lg), so the row is budgeted against those widths: the
+                brand block is capped and its tagline truncates first, the
+                version sits on its own line so the brand width is the
+                widest single line rather than tagline + version, and the
+                right cluster shrinks through the capped account switcher
+                while the account block and Sign Out never shrink) */}
+            <div className="hidden lg:flex flex-row items-center justify-between gap-4">
+              {/* Brand text stack: title / tagline / version, one per line.
+                  The version is never inline on the tagline line: inline,
+                  the brand floor was logo + tagline + version (~420px) and
+                  the row overflowed the 1536px container, clipping Sign
+                  Out. Stacked, the brand floor is logo + version (~229px)
+                  and the cap keeps the tagline as the shock absorber. */}
+              <div className="flex items-center space-x-3 min-w-0 max-w-[18rem]">
+                <Truck className="w-8 h-8 text-theme-primary shrink-0" />
+                <div className="min-w-0">
+                  <h1 className="text-2xl font-bold truncate">{brand.shortName}</h1>
+                  <p className="text-sm text-slate-400 truncate">{brand.tagline}</p>
+                  {/* Version on its own line, nowrap so it stays legible;
+                      the row wraps so an "update available" note drops
+                      below instead of widening the brand block. */}
+                  <div className="flex flex-wrap items-baseline gap-x-1.5 text-sm">
                     <button
                       onClick={() => setShowAboutModal(true)}
-                      className={`${updateAvailable ? 'text-yellow-500' : 'text-slate-500'} hover:text-blue-400 hover:underline transition-colors cursor-pointer`}
+                      className={`${updateAvailable ? 'text-yellow-500' : 'text-slate-500'} hover:text-blue-400 hover:underline transition-colors cursor-pointer whitespace-nowrap shrink-0`}
                       title="Click to view changelog"
                     >
                       {appVersion}
@@ -228,19 +248,19 @@ function AppContent() {
                     {updateAvailable && (
                       <button
                         onClick={() => setShowAboutModal(true)}
-                        className="ml-1 text-green-400 hover:text-green-300 hover:underline transition-colors cursor-pointer"
+                        className="text-green-400 hover:text-green-300 hover:underline transition-colors cursor-pointer whitespace-nowrap shrink-0"
                         title={`Latest: ${latestVersion} - Click to view changelog`}
                       >
                         ({latestVersion} available)
                       </button>
                     )}
-                  </p>
+                  </div>
                 </div>
               </div>
 
               {/* Market Season Indicator - desktop standalone */}
               {seasonInfo && (
-                <div className={`hidden lg:flex items-center space-x-1.5 px-3 py-2 mr-6 rounded-lg border h-[38px] ${
+                <div className={`hidden 2xl:flex items-center space-x-1.5 px-3 py-2 mr-2 shrink-0 rounded-lg border h-[38px] ${
                   seasonInfo.season === 'accumulation' ? 'bg-pink-900/30 border-pink-700/50' :
                   seasonInfo.season === 'bull' ? 'bg-green-900/30 border-green-700/50' :
                   seasonInfo.season === 'distribution' ? 'bg-orange-900/30 border-orange-700/50' :
@@ -254,7 +274,10 @@ function AppContent() {
                 </div>
               )}
 
-              <div className="flex items-center gap-3 md:gap-6">
+              {/* Right cluster shrinks through the capped account switcher
+                  (min-w-0 chain) so the account block and Sign Out at the
+                  end of the row can never be pushed off-screen. */}
+              <div className="flex items-center gap-3 xl:gap-4 2xl:gap-5 min-w-0">
                 {/* Season - tablet only (sm to lg) */}
                 {seasonInfo && (
                   <div className={`flex lg:hidden items-center space-x-1.5 px-3 py-2 rounded-lg border ${
@@ -271,13 +294,13 @@ function AppContent() {
                   </div>
                 )}
                 <PaperTradingToggle />
-                <div className="hidden md:block">
+                <div className="hidden md:block min-w-0">
                   <AccountSwitcher
                     onAddAccount={() => setShowAddAccountModal(true)}
                     onManageAccounts={() => navigate('/settings')}
                   />
                 </div>
-                <div className="text-right">
+                <div className="hidden 2xl:block text-right shrink-0">
                   <p className="text-xs text-slate-400">BTC Price</p>
                   <p className="text-sm font-medium text-orange-400">
                     ${btcUsdPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })}
@@ -286,7 +309,7 @@ function AppContent() {
                     {usdBtcPrice.toFixed(8)} BTC/USD
                   </p>
                 </div>
-                <div className="text-right">
+                <div className="hidden 2xl:block text-right shrink-0">
                   <p className="text-xs text-slate-400">ETH Price</p>
                   <p className="text-sm font-medium text-blue-400">
                     ${ethUsdPrice.toLocaleString(undefined, { maximumFractionDigits: 2 })}
@@ -295,7 +318,7 @@ function AppContent() {
                     {usdEthPrice.toFixed(8)} ETH/USD
                   </p>
                 </div>
-                <div className="text-right">
+                <div className="text-right shrink-0">
                   <p className="text-sm text-slate-400">Account Value</p>
                   {!accountValueSummary ? (
                     <>
@@ -318,18 +341,19 @@ function AppContent() {
                     </>
                   )}
                 </div>
-                <DollarSign className="w-8 h-8 md:w-10 md:h-10 text-green-500 opacity-50" />
-                <div className="flex items-center space-x-2 pl-4 border-l border-slate-600">
+                <div className="flex items-center space-x-2 pl-4 border-l border-slate-600 shrink-0">
                   <div className="text-right">
                     <p className="text-xs text-slate-400">Logged in as</p>
-                    <p className="text-sm text-slate-200">{user?.display_name || user?.email}</p>
+                    <p className="text-sm text-slate-200 truncate max-w-[10rem]">{user?.display_name || user?.email}</p>
                   </div>
                   <button
                     onClick={() => setShowLogoutConfirm(true)}
-                    className="p-2 text-slate-400 hover:text-red-400 hover:bg-slate-700 rounded-lg transition-colors"
+                    className="flex items-center gap-1.5 px-2 py-2 text-slate-400 hover:text-red-400 hover:bg-slate-700 rounded-lg transition-colors shrink-0"
                     title="Sign Out"
+                    aria-label="Sign Out"
                   >
                     <LogOut className="w-5 h-5" />
+                    <span className="hidden 2xl:inline text-sm">Sign Out</span>
                   </button>
                 </div>
               </div>
@@ -345,7 +369,7 @@ function AppContent() {
                     <h1 className="text-lg font-bold leading-tight">{brand.shortName}</h1>
                     <button
                       onClick={() => setShowAboutModal(true)}
-                      className={`text-[10px] ${updateAvailable ? 'text-yellow-500' : 'text-slate-500'} hover:text-blue-400 transition-colors`}
+                      className={`text-[10px] ${updateAvailable ? 'text-yellow-500' : 'text-slate-500'} hover:text-blue-400 transition-colors whitespace-nowrap`}
                       title="Click to view changelog"
                     >
                       {appVersion}
@@ -418,6 +442,7 @@ function AppContent() {
                   onClick={() => setShowLogoutConfirm(true)}
                   className="flex items-center px-2 text-slate-400 hover:text-red-400 bg-slate-700 hover:bg-slate-600 rounded-lg border border-slate-600 transition-colors"
                   title="Sign Out"
+                  aria-label="Sign Out"
                 >
                   <LogOut className="w-3.5 h-3.5" />
                 </button>
@@ -445,6 +470,9 @@ function AppContent() {
             </div>
           </div>
         )}
+
+        {/* Coinbase Maintenance Indicator (runner + once-per-episode modal) */}
+        <MaintenanceNotice />
 
         {/* Navigation */}
         <nav className="bg-slate-800 border-b border-slate-700 overflow-x-auto">

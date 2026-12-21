@@ -14,7 +14,7 @@ import uuid
 from typing import Dict, Iterable, List, Optional, Sequence
 
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Account, Bot, BotProduct, User
@@ -51,6 +51,71 @@ BOT_SYNC_FIELDS = (
 )
 
 
+def _pair_quote(pair: str) -> Optional[str]:
+    return pair.rsplit("-", 1)[-1].upper() if "-" in pair else None
+
+
+# strategy_config keys the budget calculator derives from the account
+# aggregate x budget_percentage (DCABudgetConfigForm writes them whenever
+# its inputs change; the engine recomputes them at runtime under
+# auto_calculate_order_sizes). They are per-account outputs, not user
+# config: linked twins on different accounts legitimately store
+# different values, so drift compare must not flag them.
+DERIVED_SIZING_KEYS = ("base_order_size", "safety_order_size", "base_order_type")
+
+
+def normalized_strategy_config(config) -> dict:
+    """strategy_config with derived sizing keys dropped when auto-calc is on.
+
+    With auto_calculate_order_sizes off the stored sizes are user
+    config and compare normally. Non-dict configs normalize to {}.
+    """
+    if not isinstance(config, dict):
+        return {}
+    if not config.get("auto_calculate_order_sizes"):
+        return dict(config)
+    return {k: v for k, v in config.items() if k not in DERIVED_SIZING_KEYS}
+
+
+def canonical_bot_pairs(
+    bot: Bot,
+    junction_products: Sequence[str] = (),
+    *,
+    strict: bool = False,
+) -> set:
+    """The bot's selected trading-pair set; product_ids is authoritative.
+
+    Junction rows are a stored mirror of the selection. Rows beyond the
+    selected set (stored-but-unchecked pairs, e.g. auto-added rows the
+    form never checked) are not config and never count as drift.
+    Legacy bots with no selected list fall back to their junction rows,
+    quote-matched against product_id like ``Bot.get_trading_pairs``.
+    With ``strict``, a non-string product_ids entry raises ValueError
+    (the apply path cannot store it); previews stay tolerant.
+    """
+    selected = []
+    raw = getattr(bot, "product_ids", None)
+    if isinstance(raw, (list, tuple)):
+        for pid in raw:
+            if pid is None or pid == "":
+                continue
+            if not isinstance(pid, str):
+                if strict:
+                    raise ValueError("unstorable trading pair")
+                continue
+            selected.append(pid)
+    if selected:
+        return set(selected)
+    junction = {p for p in junction_products if p}
+    anchor = getattr(bot, "product_id", None)
+    if junction:
+        if anchor:
+            matching = {p for p in junction if _pair_quote(p) == _pair_quote(anchor)}
+            return matching or {anchor}
+        return junction
+    return {anchor} if anchor else set()
+
+
 def compare_bot_config(
     a: Bot,
     b: Bot,
@@ -58,9 +123,23 @@ def compare_bot_config(
     products_b: Sequence[str] = (),
 ) -> bool:
     """Pure compare of the synced bot config (ignores runtime/trading state)."""
-    if any(getattr(a, f) != getattr(b, f) for f in BOT_SYNC_FIELDS):
-        return False
-    return sorted(products_a) == sorted(products_b)
+    for f in BOT_SYNC_FIELDS:
+        if f == "product_ids":
+            continue  # compared as the canonical selected set below
+        if f == "budget_percentage" and (
+            getattr(a, "bot_rebalancer_enabled", False)
+            and getattr(b, "bot_rebalancer_enabled", False)
+        ):
+            continue  # live rebalancer output, not config (anchor is target_pct)
+        if f == "strategy_config":
+            if normalized_strategy_config(getattr(a, f)) != normalized_strategy_config(
+                getattr(b, f)
+            ):
+                return False
+            continue
+        if getattr(a, f) != getattr(b, f):
+            return False
+    return canonical_bot_pairs(a, products_a) == canonical_bot_pairs(b, products_b)
 
 
 async def clone_bot_to_account(
@@ -174,32 +253,49 @@ async def sync_bot_config(
     if not siblings:
         return []
 
-    source_pairs = list(source_bot.product_ids) if source_bot.product_ids else []
-    if not source_pairs and source_bot.product_id:
-        source_pairs = [source_bot.product_id]
+    async def _junction_pairs(bot_id: int) -> set:
+        res = await db.execute(
+            select(BotProduct.product_id).where(
+                BotProduct.bot_id == bot_id,
+                BotProduct.deselected.is_(False),
+            )
+        )
+        return {row[0] for row in res.fetchall()}
+
+    async def _reconcile_junction(bot_id: int, wanted_pairs: set) -> None:
+        # Rows beyond the wanted set are marked deselected, never
+        # deleted: the row is the deselection memory that stops the
+        # pair monitor resurrecting the pair as "new" after a heal.
+        res = await db.execute(
+            select(BotProduct).where(BotProduct.bot_id == bot_id)
+        )
+        rows = {row.product_id: row for row in res.scalars().all()}
+        for pid, row in rows.items():
+            row.deselected = pid not in wanted_pairs
+        for pid in sorted(wanted_pairs - set(rows)):
+            db.add(BotProduct(bot_id=bot_id, product_id=pid))
+
+    wanted_pairs = canonical_bot_pairs(
+        source_bot, await _junction_pairs(source_bot.id), strict=True
+    )
+    # A rebalancer-managed budget is recomputed from the synced anchor
+    # (bot_rebalancer_target_pct); copying the live value only churns.
+    source_budget_managed = bool(
+        getattr(source_bot, "bot_rebalancer_enabled", False)
+    )
 
     now = utcnow()
     for sib in siblings:
         for f in BOT_SYNC_FIELDS:
+            if f == "budget_percentage" and source_budget_managed:
+                continue
             value = getattr(source_bot, f)
             setattr(sib, f, _copy.deepcopy(value) if isinstance(value, (dict, list)) else value)
         sib.updated_at = now
-        prod_res = await db.execute(
-            select(BotProduct).where(BotProduct.bot_id == sib.id)
-        )
-        existing_rows = list(prod_res.scalars().all())
-        existing = {row.product_id for row in existing_rows}
-        wanted_pairs = set(source_pairs)
-        stale = existing - wanted_pairs
-        if stale:
-            await db.execute(
-                delete(BotProduct).where(
-                    BotProduct.bot_id == sib.id,
-                    BotProduct.product_id.in_(stale),
-                )
-            )
-        for pid in sorted(wanted_pairs - existing):
-            db.add(BotProduct(bot_id=sib.id, product_id=pid))
+        await _reconcile_junction(sib.id, wanted_pairs)
+    # Heal the source's stored mirror too: junction rows beyond its own
+    # selected set would otherwise keep reading as drift forever.
+    await _reconcile_junction(source_bot.id, wanted_pairs)
     await db.flush()
     return siblings
 
@@ -241,7 +337,8 @@ async def bots_in_sync_map(
         by_group.setdefault((row.user_id, row.link_group_id), []).append(row)
     prod_res = await db.execute(
         select(BotProduct.bot_id, BotProduct.product_id).where(
-            BotProduct.bot_id.in_([b.id for b in all_bots])
+            BotProduct.bot_id.in_([b.id for b in all_bots]),
+            BotProduct.deselected.is_(False),
         )
     )
     products_by_bot: Dict[int, List[str]] = {}
@@ -249,15 +346,26 @@ async def bots_in_sync_map(
         products_by_bot.setdefault(bot_id, []).append(product_id)
 
     def _key(bot: Bot) -> tuple:
-        return (
-            tuple(
-                tuple(sorted(v.items())) if isinstance(v, dict)
-                else tuple(v) if isinstance(v, list)
-                else v
-                for v in (getattr(bot, f) for f in BOT_SYNC_FIELDS)
-            ),
-            tuple(sorted(products_by_bot.get(bot.id, []))),
-        )
+        parts = []
+        for f in BOT_SYNC_FIELDS:
+            if f == "product_ids":
+                parts.append(tuple(sorted(canonical_bot_pairs(
+                    bot, products_by_bot.get(bot.id, [])))))
+            elif f == "budget_percentage" and getattr(
+                bot, "bot_rebalancer_enabled", False
+            ):
+                parts.append(None)  # live rebalancer output, not config
+            elif f == "strategy_config":
+                v = normalized_strategy_config(getattr(bot, f))
+                parts.append(tuple(sorted(v.items())))
+            else:
+                v = getattr(bot, f)
+                parts.append(
+                    tuple(sorted(v.items())) if isinstance(v, dict)
+                    else tuple(v) if isinstance(v, list)
+                    else v
+                )
+        return tuple(parts)
 
     for bot in grouped:
         others = [s for s in by_group.get((bot.user_id, bot.link_group_id), []) if s.id != bot.id]
@@ -350,15 +458,27 @@ def bot_sync_diff(
     if scope == "items":
         raise ValueError("Bots have no items to sync: scope must be 'all' or 'definition'")
     validate_sync_scope(scope)
+    source_pairs = canonical_bot_pairs(source_bot, source_products)
+    sibling_pairs = canonical_bot_pairs(sibling_bot, sibling_products)
     field_diffs = []
     for f in BOT_SYNC_FIELDS:
-        new, old = getattr(source_bot, f), getattr(sibling_bot, f)
+        if f == "budget_percentage" and getattr(
+            source_bot, "bot_rebalancer_enabled", False
+        ):
+            continue  # post-sync the sibling is rebalancer-managed too
+        if f == "product_ids":
+            new, old = sorted(source_pairs), sorted(sibling_pairs)
+        elif f == "strategy_config":
+            new = normalized_strategy_config(getattr(source_bot, f))
+            old = normalized_strategy_config(getattr(sibling_bot, f))
+        else:
+            new, old = getattr(source_bot, f), getattr(sibling_bot, f)
         if old != new:
             field_diffs.append(
                 {"field": f, "source": json_safe(new), "target": json_safe(old)}
             )
-    added_pairs = sorted(set(source_products) - set(sibling_products))
-    removed_pairs = sorted(set(sibling_products) - set(source_products))
+    added_pairs = sorted(source_pairs - sibling_pairs)
+    removed_pairs = sorted(sibling_pairs - source_pairs)
     in_sync = not (field_diffs or added_pairs or removed_pairs)
     if sibling_account_name is None:
         sibling_account_name = f"Account {sibling_bot.account_id}"

@@ -21,6 +21,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 
@@ -657,3 +658,120 @@ class StreamCandleHistory(Base):
     synthetic_count = Column(Integer, nullable=False, default=0)
     synthetic_total = Column(Integer, nullable=False, default=0)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class DealExchangeEvent(Base):
+    """One append-only deal-exchange ledger event (migration 121).
+
+    Deal-exchange rebalancing (docs/planning/deal-exchange-rebalancing/,
+    SYNTHESIS §8): one row per borrow EVENT, with lender legs in
+    deal_exchange_legs. kind is "borrow" or "giveback_reversal"; a
+    reversal row points at the borrow it reverses via reverses_event_id.
+    Dust moves inside legs (dust_spent / dust_created), never as its own
+    event kind. Derived state is computed from these rows at read time
+    by app.services.rebalance.deal_exchange.derive_state — there is no
+    derived-state table and nothing derived is written to bots or config.
+
+    Delete policies: account CASCADE (per-account history goes with the
+    account, like the rebalancer group); group and borrower bot RESTRICT
+    (group delete / bot delete are blocked while ledger rows exist —
+    lifecycle settlement is explicit, synthesis §8); the reversal link
+    RESTRICTs so a borrow cannot vanish from under its reversal.
+    """
+
+    __tablename__ = "deal_exchange_events"
+    __table_args__ = (
+        Index(
+            "ix_deal_exchange_events_account_group_created",
+            "account_id", "group_id", "created_at",
+        ),
+        UniqueConstraint(
+            "account_id", "group_id", "cycle_key",
+            name="uq_deal_exchange_events_cycle_key",
+        ),
+        {"schema": "trading"},
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    account_id = Column(
+        Integer, ForeignKey("trading.accounts.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    group_id = Column(
+        Integer, ForeignKey("trading.bot_rebalancer_groups.id", ondelete="RESTRICT"),
+        nullable=False, index=True,
+    )
+    # Idempotency key for the pass/cycle that produced this event;
+    # unique per (account_id, group_id) — enforced in migration 121.
+    cycle_key = Column(String(128), nullable=False)
+    kind = Column(String(32), nullable=False)  # borrow | giveback_reversal
+    borrower_bot_id = Column(
+        Integer, ForeignKey("trading.bots.id", ondelete="RESTRICT"),
+        nullable=False, index=True,
+    )
+    # Points credited to the borrower: exactly its configured slice.
+    borrower_points = Column(Numeric(12, 6), nullable=False)
+    # The same value as an exact rational ("num/den", migration 122,
+    # committee Q6): Numeric(12,6) cannot represent slices like 1/3, and
+    # the rounded copy silently broke conservation and dust-funded
+    # loans. The *_frac columns are the derivation's source; the
+    # Numeric columns remain as rounded display copies, written from
+    # the same Fraction by the single writer. NULL on pre-122 rows —
+    # readers fall back to the Numeric value for those.
+    borrower_points_frac = Column(String(64), nullable=True)
+    # Event-level dust snapshot where a single figure is meaningful
+    # (per-lender dust_after lives on the reversal plan / payload).
+    dust_after = Column(Numeric(12, 6), nullable=True)
+    payload = Column(JSON, nullable=True)
+    reverses_event_id = Column(
+        Integer,
+        ForeignKey("trading.deal_exchange_events.id", ondelete="RESTRICT"),
+        nullable=True, index=True,
+    )
+    created_at = Column(DateTime, default=utcnow, index=True)
+
+    legs = relationship(
+        "DealExchangeLeg", back_populates="event",
+        cascade="all, delete-orphan",
+    )
+    reverses = relationship(
+        "DealExchangeEvent", remote_side=[id], foreign_keys=[reverses_event_id],
+    )
+
+
+class DealExchangeLeg(Base):
+    """One lender leg of a deal-exchange event.
+
+    points is the gross slot points the leg surrendered
+    (slots x lender slice at event time); dust_spent is dust the lender
+    spent toward the cover before surrendering slots; dust_created is
+    the over-cover residue credited to the lender as dust. On a
+    giveback_reversal event the leg records what was restored
+    (slots / points restored, net dust movement) — see
+    app.services.rebalance.deal_exchange.plan_giveback.
+    """
+
+    __tablename__ = "deal_exchange_legs"
+    __table_args__ = {"schema": "trading"}
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(
+        Integer, ForeignKey("trading.deal_exchange_events.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    lender_bot_id = Column(
+        Integer, ForeignKey("trading.bots.id", ondelete="RESTRICT"),
+        nullable=False, index=True,
+    )
+    slots = Column(Integer, nullable=False)
+    points = Column(Numeric(12, 6), nullable=False)
+    dust_spent = Column(Numeric(12, 6), nullable=False, default=0)
+    dust_created = Column(Numeric(12, 6), nullable=False, default=0)
+    # Exact-rational copies of the three point values (migration 122,
+    # committee Q6) — see DealExchangeEvent.borrower_points_frac.
+    points_frac = Column(String(64), nullable=True)
+    dust_spent_frac = Column(String(64), nullable=True)
+    dust_created_frac = Column(String(64), nullable=True)
+    created_at = Column(DateTime, default=utcnow)
+
+    event = relationship("DealExchangeEvent", back_populates="legs")

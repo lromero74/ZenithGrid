@@ -105,6 +105,179 @@ class TestBotSyncDiffHelper:
             "sibling_account_name": f"Account {sibling.account_id}"}
 
     @pytest.mark.asyncio
+    async def test_stored_junction_superset_with_unchecked_pairs_in_sync(self, db_session):
+        """Stored junction rows beyond the selected set never block sync.
+
+        Regression (MACD, Dec 15 2026): the source bot's junction held 402
+        pairs while its selected product_ids held 386 (16 stored-but-
+        unchecked pairs inside checked categories). Preview compared
+        junction sets while apply propagated the selected set, so the 16
+        showed as perpetual additions and the badge never cleared.
+        """
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_superset@example.com")
+        bot.product_ids = ["ETH-BTC", "SOL-USD"]
+        sibling = await db_session.get(Bot, target_id)
+        sibling.product_ids = ["ETH-BTC", "SOL-USD"]
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        diff = bot_sync_diff(
+            source, sibling,
+            ["ETH-BTC", "SOL-USD", "GRASS-USDC"], ["ETH-BTC", "SOL-USD"],
+        )
+        assert diff["in_sync"] is True
+        assert diff["added_pairs"] == []
+        assert diff["removed_pairs"] == []
+        assert "product_ids" not in {d["field"] for d in diff["field_diffs"]}
+
+    @pytest.mark.asyncio
+    async def test_selected_pair_missing_from_sibling_still_added(self, db_session):
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_selected@example.com")
+        bot.product_ids = ["ETH-BTC", "SOL-USD"]
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"])
+        assert diff["in_sync"] is False
+        assert diff["added_pairs"] == ["SOL-USD"]
+        assert diff["removed_pairs"] == []
+
+    @pytest.mark.asyncio
+    async def test_rebalancer_managed_budget_drift_in_sync(self, db_session):
+        """budget_percentage is the rebalancer's live output, not config.
+
+        With the rebalancer enabled on the source, the synced anchor is
+        bot_rebalancer_target_pct; the live budget is recomputed per
+        account group and must not re-flag drift after every push.
+        """
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_budget@example.com")
+        sibling = await db_session.get(Bot, target_id)
+        bot.bot_rebalancer_enabled = True
+        bot.bot_rebalancer_target_pct = 12.5
+        bot.budget_percentage = 59.47
+        sibling.bot_rebalancer_enabled = True
+        sibling.bot_rebalancer_target_pct = 12.5
+        sibling.budget_percentage = 69.93
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"])
+        assert diff["in_sync"] is True
+        sync_map = await bots_in_sync_map(db_session, [source])
+        assert sync_map[source.id] is True
+
+        # Rebalancer off on the source: budget is plain config again.
+        bot.bot_rebalancer_enabled = False
+        sibling.bot_rebalancer_enabled = False
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"])
+        assert diff["in_sync"] is False
+        assert "budget_percentage" in {d["field"] for d in diff["field_diffs"]}
+
+    @pytest.mark.asyncio
+    async def test_auto_calculated_sizing_keys_do_not_flag_drift(self, db_session):
+        """Derived order sizes are per-account outputs, not synced config.
+
+        Regression (MACD, Dec 16 2026): with auto_calculate_order_sizes on,
+        the budget calculator rewrites base_order_size/safety_order_size
+        (and forces base_order_type=fixed) from each account's own
+        aggregate x budget. Linked twins on different accounts therefore
+        store different derived sizes minutes after a clean push, and raw
+        strategy_config comparison flapped the badge on every pass.
+        """
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_sizing@example.com")
+        sibling = await db_session.get(Bot, target_id)
+        bot.strategy_config = {
+            "auto_calculate_order_sizes": True, "base_order_type": "fixed",
+            "base_order_size": 1, "safety_order_size": 1, "max_safety_orders": 5,
+        }
+        sibling.strategy_config = {
+            "auto_calculate_order_sizes": True, "base_order_type": "fixed",
+            "base_order_size": 2.5432617250656584,
+            "safety_order_size": 2.5432617250656584, "max_safety_orders": 5,
+        }
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        for src, sib in ((source, sibling), (sibling, source)):
+            diff = bot_sync_diff(src, sib, ["ETH-BTC"], ["ETH-BTC"])
+            assert diff["in_sync"] is True
+            assert diff["field_diffs"] == []
+        sync_map = await bots_in_sync_map(db_session, [source, sibling])
+        assert sync_map[source.id] is True
+        assert sync_map[sibling.id] is True
+
+    @pytest.mark.asyncio
+    async def test_user_owned_strategy_diff_still_flags(self, db_session):
+        """Normalization covers derived sizing only; user params still diff."""
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_usercfg@example.com")
+        sibling = await db_session.get(Bot, target_id)
+        bot.strategy_config = {
+            "auto_calculate_order_sizes": True, "base_order_size": 1,
+            "thin_book_exit_mode": "market_chunks", "max_safety_orders": 5,
+        }
+        sibling.strategy_config = {
+            "auto_calculate_order_sizes": True, "base_order_size": 2.5,
+            "thin_book_exit_mode": "limit_ladder", "max_safety_orders": 5,
+        }
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"])
+        assert diff["in_sync"] is False
+        assert "strategy_config" in {d["field"] for d in diff["field_diffs"]}
+        sync_map = await bots_in_sync_map(db_session, [source])
+        assert sync_map[source.id] is False
+
+        # Auto-calc off: stored sizes are user config and diff normally.
+        bot.strategy_config = {"base_order_size": 1, "max_safety_orders": 5}
+        sibling.strategy_config = {"base_order_size": 2.5, "max_safety_orders": 5}
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        diff = bot_sync_diff(source, sibling, ["ETH-BTC"], ["ETH-BTC"])
+        assert diff["in_sync"] is False
+        assert "strategy_config" in {d["field"] for d in diff["field_diffs"]}
+
+    @pytest.mark.asyncio
+    async def test_preview_and_badge_agree_on_superset_and_managed_fields(self, db_session):
+        """Preview empty iff badge in-sync, both directions.
+
+        Regression (Dec 16 2026 verification): after a clean push the
+        badge read In sync while the re-preview listed 16 additions, and
+        managed-field drift later flapped the badge. The superset
+        junction + rebalancer budget + derived sizing scenario must
+        agree everywhere without relying on set convergence.
+        """
+        _, bot, target_id = await _linked_pair(db_session, "bdiff_agree@example.com")
+        sibling = await db_session.get(Bot, target_id)
+        for b, budget, size in ((bot, 59.47, 1), (sibling, 69.62, 2.5432617250656584)):
+            b.product_ids = ["ETH-BTC", "SOL-USD"]
+            b.bot_rebalancer_enabled = True
+            b.bot_rebalancer_target_pct = 12.5
+            b.budget_percentage = budget
+            b.strategy_config = {
+                "auto_calculate_order_sizes": True, "base_order_type": "fixed",
+                "base_order_size": size, "safety_order_size": size,
+                "max_safety_orders": 5,
+            }
+        await db_session.flush()
+        source = await db_session.get(Bot, bot.id)
+        sibling = await db_session.get(Bot, target_id)
+        superset = ["ETH-BTC", "SOL-USD", "GRASS-USDC"]
+        sync_map = await bots_in_sync_map(db_session, [source, sibling])
+        for src, sib, src_pairs, sib_pairs in (
+            (source, sibling, superset, ["ETH-BTC", "SOL-USD"]),
+            (sibling, source, ["ETH-BTC", "SOL-USD"], superset),
+        ):
+            diff = bot_sync_diff(src, sib, src_pairs, sib_pairs)
+            assert diff["in_sync"] is True
+            assert diff["added_pairs"] == []
+            assert diff["removed_pairs"] == []
+            assert diff["in_sync"] == sync_map[src.id]
+
+    @pytest.mark.asyncio
     async def test_items_scope_rejected(self, db_session):
         _, bot, target_id = await _linked_pair(db_session, "bdiff_items@example.com")
         source = await db_session.get(Bot, bot.id)

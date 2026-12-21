@@ -133,7 +133,7 @@
     {
       "file": "routers/system_router.py",
       "prefix": "/api",
-      "purpose": "Health check, dashboard stats, monitor control, system status; v3.13.25 exposes /api/health/version as an explicit JSON alias for deploy/prod version checks. v3.23.0: GET /api/health also returns `single_user_mode` (alongside `status`/`version`/`process_role`/`started_at`) so the unauthenticated health payload doubles as the frontend's source for gating multi-user-only nav/routes \u2014 see frontend contexts/SystemConfigContext.tsx. Phase 6 adds superuser-only GET /api/market-stream/health, which reads the trader-published aggregate snapshot from Redis for split-process-safe administration and returns 503 when the snapshot is missing, malformed, or unavailable. v3.56.0 adds superuser-only GET /api/market-stream/warmup, which returns just the snapshot's `warmup` section (quote warmup progress for the admin page) and 503 when the trader has not published it."
+      "purpose": "Health check, dashboard stats, monitor control, system status; GET /api/system/maintenance-window (authenticated) reports the Coinbase maintenance-window state from services/maintenance_window. v3.13.25 exposes /api/health/version as an explicit JSON alias for deploy/prod version checks. v3.23.0: GET /api/health also returns `single_user_mode` (alongside `status`/`version`/`process_role`/`started_at`) so the unauthenticated health payload doubles as the frontend's source for gating multi-user-only nav/routes \u2014 see frontend contexts/SystemConfigContext.tsx. Phase 6 adds superuser-only GET /api/market-stream/health, which reads the trader-published aggregate snapshot from Redis for split-process-safe administration and returns 503 when the snapshot is missing, malformed, or unavailable. v3.56.0 adds superuser-only GET /api/market-stream/warmup, which returns just the snapshot's `warmup` section (quote warmup progress for the admin page) and 503 when the trader has not published it."
     },
     {
       "file": "routers/templates.py",
@@ -284,7 +284,7 @@
       },
       {
         "file": "position_routers/untradable_positions_router.py",
-        "purpose": "GET /api/untradable-positions (Python-only, outside the Rust-routed /api/positions): lists the caller's open positions on Coinbase products that can no longer be traded. Products missing from the catalog are verified individually with the shared dead-product proof (fail-open, newly looked-up ids capped per call, verdict cache 300s proven / 60s unproven); only cex accounts on coinbase or paper venues are considered."
+        "purpose": "GET /api/untradable-positions (mirrored by backend-rs/src/routes/untradable.rs, which serves the route in production): lists the caller's open positions on Coinbase products that can no longer be traded. Products missing from the catalog are verified individually with the shared dead-product proof (fail-open, newly looked-up ids capped per call, verdict cache 300s proven / 60s unproven); only cex accounts on coinbase or paper venues are considered. Each row carries kind: 'dead' only for a proven-retired product, 'paused' for a catalog-listed product whose status is not online or whose restricted flags are set (e.g. an exchange maintenance window), so the UI can calm the latter instead of urging cancellation."
       },
       {
         "file": "position_routers/position_limit_orders_router.py",
@@ -798,9 +798,10 @@
         "id",
         "bot_id",
         "product_id",
+        "deselected",
         "created_at"
       ],
-      "purpose": "Junction table normalizing bot trading pairs (1NF)"
+      "purpose": "Junction table normalizing bot trading pairs (1NF). deselected=true rows are deselection memory: pairs removed from the bot's selected set stay recorded so the pair monitor never resurrects them as new listings; pair-set readers exclude deselected rows."
     },
     {
       "name": "BotTemplateProduct",
@@ -1612,6 +1613,11 @@
     {
       "file": "services/loop_health.py",
       "purpose": "Event-loop health and CPU attribution for the trader's single asyncio loop: LoopLagSampler measures loop lag from periodic sleep overshoot, GcPauseTracker times cyclic-GC pauses via gc.callbacks, LoopStallWatchdog samples the loop thread's stack from a daemon thread while the loop is stalled, LoopCpuSampler is an always-on low-rate SIGVTALRM/ITIMER_VIRTUAL sampler that attributes busy CPU to app functions and subsystems (its handler never raises into app code), and BotCycleTracker tracks per-bot cycle duration and staleness. health_snapshot() assembles all of them for the /api/health payload, and WARNING logs fire on sustained lag, stalls or stale bot cycles.",
+      "type": "infrastructure"
+    },
+    {
+      "file": "services/maintenance_window.py",
+      "purpose": "Exchange-wide Coinbase maintenance detection from the public product catalog: active when at least half of a full-size catalog (100+ products, read via the 60-second valuation cache of the same upstream endpoint) reports a status other than online; fails open to inactive when the catalog is unavailable. Tracks the current episode's start in process state (stable per episode, cleared on a successful read that shows the window over, kept across failed reads) and serves it via GET /api/system/maintenance-window so the UI can banner the window, prompt once per episode, and disable order-placing actions.",
       "type": "infrastructure"
     },
     {

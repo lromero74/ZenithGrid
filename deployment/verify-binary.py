@@ -72,6 +72,17 @@ def _terminate(proc, timeout=15):
         return True
     except Exception:
         pass
+    if os.name == "nt":
+        # TerminateProcess reaches only the direct child on Windows. A
+        # verified server's surviving children keep the built executable
+        # locked, and the packaging step then cannot read it (the Dec 17,
+        # 2026 Windows installer build lost its app zip exactly this way).
+        # Kill the whole tree before escalating to kill().
+        try:
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                           capture_output=True, timeout=10, check=False)
+        except Exception:
+            pass
     try:
         proc.kill()
     except Exception:
@@ -225,8 +236,7 @@ def main(argv=None):
             _report(f"verified: {args.also_get} OK (HTTP {status2})", flush=True)
         return 0
     finally:
-        if proc is not None:
-            _terminate(proc)
+        leaked = proc is not None and not _terminate(proc)
         try:
             logf.close()
         except Exception:
@@ -239,6 +249,15 @@ def main(argv=None):
             if still_there:
                 _report(f"warning: could not remove temp dir {workdir}; leaving it behind",
                         flush=True)
+        if leaked:
+            # A verified process left running keeps the built files locked
+            # for the packaging step; reporting success here is how the
+            # Dec 17, 2026 Windows build silently shipped an artifact with
+            # no app zip. Fail the build instead.
+            raise SystemExit(
+                f"error: verified process {proc.pid} would not terminate; "
+                "refusing to report success while it holds the built files"
+            )
 
 
 if __name__ == "__main__":

@@ -11,6 +11,14 @@ import { NotificationContext, type NotificationContextType } from '../../../cont
 import { PositionCard } from './PositionCard'
 import type { PositionWithPnL } from '../helpers'
 import { api } from '../../../services/api'
+import { useMaintenanceWindow } from '../../../hooks/useMaintenanceWindow'
+
+vi.mock('../../../hooks/useMaintenanceWindow', () => ({
+  useMaintenanceWindow: vi.fn(() => ({ active: false, startedAt: null })),
+}))
+
+const setMaintenance = (active: boolean, startedAt: string | null = null) =>
+  vi.mocked(useMaintenanceWindow).mockReturnValue({ active, startedAt })
 
 const originalGetContext = HTMLCanvasElement.prototype.getContext
 beforeAll(() => {
@@ -111,7 +119,7 @@ describe('PositionCard untradable-position warning', () => {
     const warning = {
       position_id: 7,
       product_id: 'GRT-BTC',
-      reason: 'Coinbase product status is delisted.',
+      reason: 'Coinbase product status is delisted.', kind: 'dead',
     }
     const toggle = vi.fn()
     const post = vi.spyOn(api, 'post').mockResolvedValue({ data: { outcome: 'cancelled', message: 'cancelled' } } as never)
@@ -169,7 +177,7 @@ describe('PositionCard untradable-position warning', () => {
         untradablePosition: {
           position_id: 7,
           product_id: 'GRT-BTC',
-          reason: 'Coinbase product status is delisted.',
+          reason: 'Coinbase product status is delisted.', kind: 'dead',
         },
         onRefetch: refetch,
         onTogglePosition: toggle,
@@ -195,7 +203,7 @@ describe('PositionCard untradable-position warning', () => {
     renderCard(
       makePosition(),
       3000,
-      { untradablePosition: { position_id: 7, product_id: 'GRT-BTC', reason: 'delisted' }, onRefetch: refetch },
+      { untradablePosition: { position_id: 7, product_id: 'GRT-BTC', reason: 'delisted', kind: 'dead' }, onRefetch: refetch },
       async () => true,
       addToast,
     )
@@ -219,7 +227,7 @@ describe('PositionCard untradable-position warning', () => {
     renderCard(
       makePosition(),
       3000,
-      { untradablePosition: { position_id: 7, product_id: 'GRT-BTC', reason: 'delisted' }, onRefetch: refetch },
+      { untradablePosition: { position_id: 7, product_id: 'GRT-BTC', reason: 'delisted', kind: 'dead' }, onRefetch: refetch },
       async () => true,
       addToast,
     )
@@ -241,7 +249,7 @@ describe('PositionCard untradable-position warning', () => {
         untradablePosition: {
           position_id: 7,
           product_id: 'GRT-BTC',
-          reason: 'Coinbase product status is delisted.',
+          reason: 'Coinbase product status is delisted.', kind: 'dead',
         },
         onRefetch: refetch,
       },
@@ -253,6 +261,78 @@ describe('PositionCard untradable-position warning', () => {
     await waitFor(() => expect(post).not.toHaveBeenCalled())
     expect(refetch).not.toHaveBeenCalled()
     post.mockRestore()
+  })
+})
+
+describe('PositionCard paused-market treatment', () => {
+  const paused = {
+    position_id: 7,
+    product_id: 'BTC-USDC',
+    reason: 'Coinbase product status is offline.',
+    kind: 'paused' as const,
+  }
+
+  test('shows the calm Trading paused badge and no cancel nudge', () => {
+    setMaintenance(false)
+    renderCard(makePosition(), 3000, { untradablePosition: paused })
+    const badge = screen.getByText('Trading paused')
+    expect(badge.getAttribute('title')).toContain('temporarily paused')
+    expect(badge.getAttribute('title')).not.toContain('Cancel it')
+    expect(badge.className).toContain('sky')
+    expect(badge.className).not.toContain('amber')
+    expect(screen.queryByText('No longer tradable')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Cancel position \(keep coins\)/ })).toBeNull()
+  })
+
+  test('disables order actions with the paused reason while details and settings stay live', () => {
+    setMaintenance(false)
+    renderCard(makePosition(), 3000, { untradablePosition: paused })
+    for (const name of [/Close at market/, /Close at limit/, /Add funds/]) {
+      const button = screen.getByRole('button', { name }) as HTMLButtonElement
+      expect(button.disabled).toBe(true)
+      expect(button.getAttribute('title')).toBe('Unavailable while Coinbase has paused this market')
+    }
+    expect((screen.getByRole('button', { name: 'Show details' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: /Decision History/ }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: /Edit deal/ }) as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
+describe('PositionCard during a Coinbase maintenance window', () => {
+  test('disables order actions with the maintenance reason on an unflagged card', () => {
+    setMaintenance(true, '2026-12-19T15:00:00+00:00')
+    renderCard(makePosition(), 3000, {})
+    for (const name of [/Close at market/, /Close at limit/, /Add funds/]) {
+      const button = screen.getByRole('button', { name }) as HTMLButtonElement
+      expect(button.disabled).toBe(true)
+      expect(button.getAttribute('title')).toBe('Unavailable during Coinbase maintenance')
+    }
+    expect((screen.getByRole('button', { name: /Edit deal/ }) as HTMLButtonElement).disabled).toBe(false)
+    setMaintenance(false)
+  })
+
+  test('keeps the dead badge but disables its cancel action during maintenance', () => {
+    setMaintenance(true, '2026-12-19T15:00:00+00:00')
+    const warning = {
+      position_id: 7,
+      product_id: 'GRT-BTC',
+      reason: 'Coinbase confirmed GRT-BTC is no longer available (not_found).',
+      kind: 'dead' as const,
+    }
+    renderCard(makePosition(), 3000, { untradablePosition: warning })
+    expect(screen.getByText('No longer tradable')).toBeTruthy()
+    const cancel = screen.getByRole('button', { name: /Cancel position \(keep coins\)/ }) as HTMLButtonElement
+    expect(cancel.disabled).toBe(true)
+    expect(cancel.getAttribute('title')).toBe('Unavailable during Coinbase maintenance')
+    setMaintenance(false)
+  })
+
+  test('order actions are enabled again when no maintenance is active', () => {
+    setMaintenance(false)
+    renderCard(makePosition(), 3000, {})
+    for (const name of [/Close at market/, /Close at limit/, /Add funds/]) {
+      expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false)
+    }
   })
 })
 

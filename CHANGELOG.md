@@ -7,8 +7,199 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The War and Spades games now report their results through the SharedGames outcome contract (package updated to v1.9.0): at game end each game builds the engine's canonical match result and records the local score through the existing high-score sync, with at-most-once reporting per deal. A tied Spades final score now shows as a draw (shared first place) instead of a loss.
+
+### Fixed
+- A cancelled price lookup in the Rust backend can no longer stall later lookups: if the request that started a shared exchange-feed price fetch went away mid-flight (timeout or disconnect), the fetch's slot in the shared pool was never released, so a handful of abandoned lookups could block every other price lookup indefinitely, and a completed result could be served long past its freshness lifetime. The shared entry is now cleaned up whenever the starting request ends, however it ends.
+- The Rust backend's exchange-feed fallback pricing (the per-holding price lookups used when the bulk price list cannot price a holding) now shares one paced, bounded path, matching the Python backend: simultaneous lookups of the same holding collapse into a single exchange call, at most four lookups are in flight at once, lookups start at most one every 200 milliseconds, and if the exchange answers "too many requests" (HTTP 429), new lookups pause for 60 seconds instead of continuing to call. Previously the Rust fallback could fire one unthrottled call per unpriced holding per portfolio view, multiplying exchange traffic exactly when price coverage was degraded.
+
+## [v5.0.22] - 2026-12-20
+
+### Added
+- Balance snapshots are now append-only: capturing an account's value more than once on the same day keeps every capture, and every balance read (account-value history and latest totals, expense coverage, goal progress) counts only the day's latest capture for each account instead of adding the captures together. A re-captured day no longer inflates reported balances. (Migration 120, applied by this release's supervised migration step.)
+
+- The deal-exchange ledger's exact-fraction storage reaches the production database with this release (migration 122, applied by the supervised migration step), so the exact dust accounting described in the v5.0.21 notes is now backed by the live schema as well as the code.
+
+### Fixed
+- Paper account portfolios served by the Rust backend now label where each holding's price came from and list the holdings that were priced through the exchange-feed fallback, matching the Python backend. A holding the standard price list cannot price is now valued from the exchange feed instead of being silently shown at $0.
+- Deleting a bot that has taken part in deal exchange — as the borrower or as a lender, even when every borrowed deal was later handed back — is now refused up front with a clear explanation, instead of cancelling the bot's resting orders first and only then failing. Bots with no exchange history delete exactly as before.
+- The trader no longer fails its bot cycle with a detached-instance error when it reads rebalancer group settings. The per-cycle group cache now keeps a plain snapshot of the group's settings instead of the database record itself, so the settings stay readable after the short-lived database session that loaded them has closed. This affected every bot in a rebalancer group, including groups with deal exchange switched off.
+
+## [v5.0.21] - 2026-12-20
+
+### Added
+- Deal exchange can now be switched on or off per rebalancer group from the budget rebalancer panel: the group's deal-exchange control is a real switch saved with the rest of the group settings. No group is switched on yet.
+- An operator tool now exists to force rebalancer compliance for an account: it resets every participating bot's budget percentage to that bot's own configured rebalancer target (undoing any drift left by older rebalancer behaviour), reports before and after values per bot, and changes nothing unless explicitly applied. It has not been run against any live account.
+- The bot budget rebalancer now has a slot-first view for groups with deal exchange switched on: each bot shows its configured and effective deal counts, borrowed or lent slot chips, its effective percentage with the figures it was derived from, which bots it lends to or borrows from, and a paginated audit panel of the group's exchange ledger. Groups without the switch render exactly as before.
+- The rebalancer API now reports deal-exchange figures for groups with the exchange switched on (slots each bot has borrowed or lent, effective deal counts and percentages with the figures they were derived from, and dust balances) and serves the exchange ledger for audit, from both the Python and Rust stacks. Still dormant: no group is switched on.
+- Foundations for deal-exchange rebalancing are in place, dormant and switched off: an append-only ledger records deal-slot borrows between bots in a rebalancer group (one borrow event with its lender legs, give-backs as linked reversals), and a pure exchange engine plans borrows and give-backs and derives each bot's effective percentage and dust balance from the ledger. Nothing is wired to trading yet, the per-group switch defaults off, and no bot's configured percentage or deal counts change.
+- The deal-exchange pass now runs on the existing rebalancer group tick for groups whose per-group switch is turned on: a bot that reaches its deal cap borrows one slot at a time from best-fit lenders, and idle borrowed slots are handed back one per cycle, all recorded in the ledger. Groups with the switch on no longer receive the old adaptive percentage treatment, and the pass stays dormant until a group is flagged on.
+- Borrowed deal slots are now honoured everywhere a bot's deal cap is counted: in groups with deal exchange switched on, a bot that borrowed a slot can actually open the extra deal on every entry path (soft ceiling on or off, batch and sequential scanning, bull-flag, and shadow evaluation), a bot that lent slots counts the reduced cap, and the bot-overweight gate allows a borrower the extra deployment its borrowed slots carry (positions opened under a borrowed slot are exempt) instead of flagging it overweight. Deal sizing is unchanged: borrowed slots never change how much each deal gets.
+
+- Software updates are now offered only for releases promoted on the stable channel. A release that has been tagged but held back (for example because one of its components has not cleared its checks) is no longer surfaced as "update available" by the app, the installer, or the deployment tooling; the held release stays invisible until it is promoted or superseded.
+
+### Fixed
+- Deal-exchange dust is now kept exactly, as designed: the exchange ledger stores each point value as an exact fraction alongside its rounded display value, so a lender's fractional dust credit (for example a third of a point) survives storage intact and can fund a later zero-slot borrow exactly, and the group's percentages add back up to the configured total to the last fraction after any sequence of borrows and give-backs. Previously the stored rounding (a third became 0.333333) could deny a borrow the dust should have covered. No group is switched on yet.
+- Two deal-exchange safeguards were tightened before the feature is switched on for any group: a bot that has lent out all of its deal slots can no longer slip one more deal past its cap, a failed read of the exchange ledger now pauses new deals for the affected group instead of silently restoring lent slots, unrelated ledger errors are no longer mistaken for an already-recorded cycle, and the exchange pass now derives its state from exactly the values it stored.
+- Reporting surfaces no longer present "unknown" as a healthy concrete number. When a bot's budget calculation fails, its stats now mark the budget as unavailable (no funds flag, no utilisation percentage) instead of reporting "not insufficient funds, 0% used". The aggregate portfolio response names any failed sub-calculation in an `errors` map with `partial: true` while keeping the fallback values, so a failed lookup is distinguishable from a genuine zero. The PropGuard widget no longer invents default drawdown limits (4.5% / 9.0%) when the backend omits them; it shows "limit not loaded" and does not scale a drawdown bar to a made-up limit, and its 30-second status poll now ignores out-of-order responses.
+- Expense coverage no longer loses a savings target's reserved amount when the account balance is below zero: a reservation can never be negative, and items below a savings target that is short of its goal are now shown as gated by that target with their own income-based verdict, instead of every item below it being stamped blocked at 0% over a gap as small as one cent. A savings target that is a cent short no longer displays 100.0% coverage either; it shows its true percentage and the gap.
+- Paying a covered bill no longer makes neighbouring bills look uncovered in the next report. When a payment is known to be settled and already reflected in the account balance, the coverage check counts it back for that bill only, so the bill shows as paid and everyone else's coverage stays where it was.
+- Projected income and the account's annual return are no longer derived from the current account balance. They now come from the trading history itself (realized profit over the lookback, measured against the average balance over the same period), so adding money to the account can no longer make projected income go down, paying a bill can no longer make it go up, and the return figure can no longer explode to absurd percentages after an ordinary withdrawal.
+- A savings target below an expense that income cannot cover no longer loses its reservation: if the account balance covers the target, the money is still shown as reserved and the target as funded, with a note that it is gated by the uncovered expense above it.
+- An existing trade whose deployed amount exceeds its pair budget (for example after grace safety orders) no longer computes a negative available budget; the available amount now floors at zero.
+- Paper account holdings that Coinbase's bulk price list does not carry were valued at $0, understating the account total. Those holdings are now priced from the exchange's per-coin price feed instead, and the Portfolio page marks such prices "via exchange feed" so a figure built on a fallback price says so. Holdings the exchange feed cannot price either still show $0.
+- The bot budget rebalancer no longer overwrites the budget percentage set on a bot. Saving rebalancer settings or running an adaptive rebalancing pass used to replace each participating bot's budget percentage with the rebalancer's value; the percentage a user sets on a bot now stays exactly as they set it.
+
+- Protective exits now still run on cycles where indicator calculation fails for a timeframe. Previously such a cycle skipped the sell decision entirely, which also suspended price-based stop losses, trailing stops and pattern exits for as long as the indicator fault persisted; those price-based exits are now evaluated on their own, while indicator-driven exits wait for a healthy cycle. Forced sells were and are unaffected.
+
+## [v5.0.20] - 2026-12-19
+
+### Added
+- The app now recognizes a Coinbase maintenance window and says so. When the product catalog shows an exchange-wide outage (most markets offline at once), a calm banner under the header reads "Coinbase Maintenance - Trading is temporarily paused, positions are unaffected" for the whole window, and a one-time notice explains the pause when each window begins; acknowledging it dismisses it for that window only, and the next window shows it again. While a window is in effect, deal actions that place or change exchange orders (close at market, close at limit, add funds, cancel position, edit or cancel a limit close) are disabled with the reason on their tooltip instead of failing with a confusing error; details, decision history, refresh, notes and deal settings stay available.
+
+### Fixed
+- Open positions no longer claim "No longer tradable" during a Coinbase maintenance window. A position whose market is merely offline or restricted (for example while Coinbase is under maintenance) now shows a calm "Trading paused" badge explaining that the market is temporarily paused and the position is unaffected, with no suggestion to cancel it; the amber "No longer tradable" warning and its cancel guidance are kept for products Coinbase has actually retired. The order actions on a paused market are disabled with the reason shown, the same as during a maintenance window.
+
+### Changed
+- Account value snapshots are now kept as an append-only history: when a day's value is captured more than once, every capture is preserved and reports read the latest one, instead of the day's earlier capture being silently overwritten.
+
+## [v5.0.19] - 2026-12-19
+
+### Fixed
+- Installer releases failed at the final publish step. The installer build workflow's publish job runs the GitHub CLI without ever checking out the repository, so the CLI had no way to know which repository to create the release in and the job failed after every installer had already built successfully. The publish job now names the repository explicitly, so the next installer release publishes itself end to end.
+- Text on a deal card's price line could spill outside the card. The Buy, current-price, take-profit (MP), break-even and safety-order labels are centered on their price markers, so a label whose marker sat near either end of the bar hung halfway off the card and got clipped on phone-width screens. Near either end of the bar a label now shifts inward so it hangs off the inside of its marker instead; the marker itself stays at the exact price position, and mid-bar labels are unchanged.
+
+## [v5.0.18] - 2026-12-18
+
+### Added
+- The Dashboard's Portfolio Totals projections now include Quarterly, 2-Year and 5-Year columns alongside Daily, Weekly, Monthly and Yearly, in both the Projected PnL and Compounded rows. The basis dropdowns moved out of the table into their own line above it, so the wider table no longer pushes them aside.
+- Buffer expenses in a plan can now be set as a percentage of income, the same option Donations already had, instead of only a fixed amount. A buffer set this way grows as income grows, so the cushion builds itself into the plan rather than staying at the amount that fit when it was first set.
+
+### Fixed
+- Windows installer downloads could have shipped without the app itself. During the installer build, the freshly built app executable could still be locked by a leftover verification process when the Windows package was zipped; the zip step failed quietly, the build reported success, and the finished download contained only the installer. The standalone-binary verifier now shuts its process down completely (including any child processes on Windows) and fails the build if the process cannot be stopped, instead of reporting success and leaving it running. The packaging step also stops any leftover app processes before zipping, treats a zip failure as a failed build with one retry, and refuses to upload an installer package that is missing the app. As a final guard, a release is no longer published unless every operating system's app package is present.
+
+## [v5.0.17] - 2026-12-17
+
+### Added
+- The build toolchain is pinned in the repo and a bare Fedora-family host can now bootstrap it from a fresh clone. `rust-toolchain.toml` pins Rust 1.100.1 (with the musl target and the clippy/rustfmt components), `frontend/.nvmrc` pins Node 22.22.3, and the new `deployment/bootstrap-host.sh` installs everything else a build host needs: the dnf packages, rustup, the pinned Node from the official tarball with its SHA256 checked, zig via the pinned ziglang package, and cargo-zigbuild. The script is idempotent, skips installs that are already at the pinned version, and ends with a verification pass that fails loud on any mismatch, including a PostgreSQL major other than 16 (production's major; current Fedora ships a newer one, so the pass deliberately refuses to call such a host done). This is the first phase of making ZenithGrid builds and disaster recovery independent of any one machine.
+- Installer releases now include a SHA256SUMS file with a checksum for every download, so an installer can be verified as intact and untampered before running it. The builds are still unsigned, but a download can now be checked against the release instead of trusted on its word.
+
+### Fixed
+- The site's security headers are now consistent, and each is sent exactly once. Pages and static files served directly by the web server were missing the clickjacking, content-type and referrer protections the API already sent; the content security policy now spells out its object, base and form restrictions explicitly instead of relying on fallback rules (embedded objects are now blocked outright); and the Permissions-Policy header was being sent twice on API responses because both the web server and the app set it, so the web server is now its single owner everywhere.
+- The Rust backend's built-in news catalog was still serving the pre-refresh lineup (dead feeds like VentureBeat and Watcher Guru, the old Yahoo Finance feed, the wrong Matt Wolfe and AI Explained channels, no Politics category), because the catalog refresh only updated the Python data; since production news reads are served by the Rust backend, the stale lineup is what the site actually showed. The embedded catalog is regenerated from the current Python sources: the same 153 sources (110 feeds, 43 video channels) in the same order.
+- Shadow strategy evaluation could seize permanently after a burst of worker failures: a worker that hit its restart limit was disabled for the life of the process, so the evaluation pool silently shrank, pending work backed up to its limits, and only a full trader restart recovered it (this froze shadow evaluation on Dec 16 and again on Dec 17, 2026). A worker that exhausts its restart budget now serves a one-minute probation and is then revived with a fresh budget, so a transient failure burst degrades evaluation briefly instead of disabling it until the next restart.
+- The deploy tool (zgctl) would happily deploy any release tag it was handed, including an old one: a mistyped or out-of-date tag could silently roll production back to an earlier release with full restarts. Deploying a tag that is not the newest release tag is now refused, with the newest tag named in the error; an intentional rollback stays possible by passing --allow-stale explicitly, and the deploy report then flags the override.
+
+## [v5.0.16] - 2026-12-17
+
+### Added
+- The news reader's mini player can show the article text instead of the title. A toggle on the mini bar switches between the two; in text mode the words scroll ticker-style so the word currently being read aloud stays centered and highlighted, the same way the full reader view highlights it. The choice is remembered across sessions, and the title still shows until the reading voice's words are ready.
+
+- The news reader's continuous-play toggle is now "Read Next", and it is a real preference: it is remembered across sessions, and starting an article by clicking it no longer switches it off. Read All is simply the first article of the current filtered list with Read Next on. Auto-advance follows the list as it currently stands — jumping ahead by hand skips the articles in between instead of replaying them, and changing filters mid-article continues into the new list. In the expanded reader, scrolling to read ahead no longer fights the auto-scroll: the view stays where you put it and eases back to the spoken word a few seconds after you stop scrolling.
+
+### Fixed
+- The Rust performance history (`docs/RUST_PERF.md`) regenerates again. Routes whose Python baseline errored on every request during a benchmark now show `n/a` for the Python numbers instead of crashing the report, and the rust-0.9.90 benchmark (135 routes) is recorded.
+
+- Full-history secret scanning is green again. The scanner's known-findings list now covers ten older commits whose only matches are the same test fixtures and planning-doc false positives triaged before (placeholder keys in Rust test modules, throwaway test keys, a published TOTP test vector, the hermetic parity-test key, and latency figures in a planning document). The list stays commit-scoped, so it cannot mask a future leak.
+
 ### Changed
 - Release and testing guidance now matches the version 5 platform: production releases are cut from the current version 5 line, and automated tests measure each change against that line by default. The old version 3 line remains only as a rollback point.
+
+- The built-in news lineup was refreshed after a full source audit. Dead and stale feeds are gone (Watcher Guru, The Crypto Basic, VOA, RFE/RL, the AP feed, all three Salon feeds, WHO, SELF, PBS Arts, Politico Economy, and VentureBeat, which the server could no longer fetch). MarketWatch Top Stories replaces Yahoo Finance, KFF Health News replaces NPR Health, FRANCE 24 English replaces WION, and UN News joins the World section. Blockworks, U.Today, OpenAI, Business Insider, and Common Dreams now point at their current feed addresses. CoinDesk stays: production logs show it fetching fine. (The Defiant and Protos were verified as available crypto additions and were left out on purpose; crypto coverage is already deep.)
+
+### Fixed
+- Three YouTube sources in the news reader linked to the wrong channels. AI Explained and DW News had outdated channel links, and the "Matt Wolfe" source was actually pulling a completely unrelated channel's videos; all three now point at the real channels.
+
+## [v5.0.15] - 2026-12-17
+
+### Fixed
+- The Windows and Linux installer builds compile again. The Microsoft C compiler ran out of memory on the app's largest generated source file (the Google AI types module), which failed the Windows build outright and left the Linux build running long enough that the build machine was lost mid-run. Both builds now compile the generated C with the clang compiler instead, which has no such memory limit; the installer binary uses the same compiler so the two builds cannot drift apart, and the Windows build now checks in seconds, before the long compile starts, that its clang can read the system headers it needs. The Windows build runs on the previous-generation build image, whose system headers its clang can read (the newest image's headers require a newer clang than the image ships).
+- Three more Windows-only problems that the compiler failure had hidden are fixed: the build's self-check starts its throwaway Redis in a way current PowerShell accepts; the app no longer assumes a Unix-only system module exists when it starts (it only feeds a memory reading, which now reports as unavailable on Windows); and the finished Windows package is zipped with the archiver built into Windows instead of one the build machine does not have.
+
+## [v5.0.14] - 2026-12-16
+
+### Fixed
+- The full parity test suite can run in parallel again. A few parity tests built their test names from freshly minted login tokens (and one from the current time), so each parallel test worker collected different test names and the run stopped before any test executed. Those tests now carry stable names; the requests and assertions are unchanged. Each parallel worker also gets its own throwaway database cluster and database names, so workers no longer rebuild or reset each other's databases mid-run. This restores the full-mode CI parity gate, which runs the suite in parallel.
+
+## [v5.0.13] - 2026-12-16
+
+### Fixed
+- Linked-bot sync now stays settled after a push. Pairs removed from a bot's selection are remembered as deselected instead of being forgotten, so the pair auto-add maintenance no longer resurrects them as "new" listings minutes after a sync narrows the pair set; genuinely new listings still auto-add. Editing a bot's pairs and pushing a sync both record deselections the same way.
+- Auto-calculated order sizes no longer flap linked bots out of sync. With "auto-calculate order sizes" on, the base and safety order sizes are derived from each account's own budget, so linked twins legitimately store different values; sync comparison now treats those derived sizes as account outputs (like the rebalancer-managed budget) instead of config drift, while user-set strategy parameters still count. The sync preview and the out-of-sync badge now agree in both directions.
+
+## [rust-0.9.90] - 2026-12-16
+
+### Fixed
+- The Rust backend applies the same linked-sync rules as Python: deselected pair rows are excluded from pair sets and remembered across syncs and bot edits, and auto-calculated order sizes are not treated as config drift in the sync preview or the in-sync badge.
+
+## [v5.0.12] - 2026-12-16
+
+### Fixed
+- Deploys that touch Rust code can now record their Deployed stamp again. The deploy tool was treating the Rust services as "did not restart" failures because it never restarts them itself (they release through the Rust ship step), so every such deploy withheld its stamp even when the Python services restarted correctly. The stale-process check now covers only the services the deploy tool actually restarts; Rust freshness stays proven by the Rust ship step, and a Python service that fails to restart still blocks the stamp.
+- The automated test gate now runs the same Rust checks the Rust release step requires (formatting, lint, tests, in that order), so a Rust change that would stop a release is caught by the gate instead of at ship time.
+
+## [rust-0.9.89] - 2026-12-16
+
+### Fixed
+- Rust source formatting now matches the current formatter across the linked-sync routes, so the Rust release step's format check passes and the v5.0.9 sync fixes can ship in the Rust backend. No behavior changed; the update is formatting only.
+
+## [v5.0.11] - 2026-12-16
+
+### Fixed
+- The "Sync to linked bots" dialog no longer changes size while its preview evaluates. The dialog now keeps one height from open through confirmation: the difference list scrolls inside a reserved area, and the Cancel and Push Config buttons stay pinned in place instead of moving as content arrives. The preview also no longer restarts (and blanks) whenever the page behind the dialog refreshes, so a long difference list and a one-line "in sync" result show in the same-sized dialog. The same stability applies to the report goal and schedule sync dialogs.
+
+## [v5.0.10] - 2026-12-16
+
+### Fixed
+- The header no longer pushes Sign Out off the right edge on wide screens. The version text now sits on its own line under the "Multi-Strategy Trading Platform" tagline instead of beside it, so the title area takes the width of its widest line rather than tagline plus version combined; the decorative dollar icon next to Account Value is gone, and the account selector now absorbs tight space by shortening its label. Sign Out, the account name, and the full version text stay visible at every desktop width.
+
+## [v5.0.9] - 2026-12-16
+
+### Fixed
+- Linked-bot sync now settles instead of reporting the same pair difference forever. The sync preview, the out-of-sync badge, and Push Config all use the bot's selected pair list as the one authoritative set: stored pair rows beyond that selection (pairs left unchecked in the bot editor) no longer count as drift, and a push reconciles the stored rows on both bots down to the selected set. The pair auto-add maintenance now keeps the selected list in step with stored rows, so the two cannot drift apart again.
+- A rebalancer-managed budget no longer re-flags linked bots as out of sync minutes after a push. The live budget percentage is recomputed per account from the synced rebalancer target, so sync now carries the target and leaves the live value to each account's rebalancer.
+- The adaptive budget pass now runs on its first due check after a restart even when the host itself booted moments earlier; before, a young system clock could read as "just ran" and skip the first pass.
+
+## [rust-0.9.88] - 2026-12-16
+
+### Fixed
+- The Rust backend applies the same linked-sync pair and budget rules as the Python backend: selected pairs are authoritative for preview, apply, and the in-sync badge, and rebalancer-managed budgets are not treated as config drift.
+
+## [v5.0.8] - 2026-12-16
+
+### Fixed
+- The Linux installer build in CI no longer loses its build machine partway through compiling the app. The app compile now runs one file at a time on Linux, the same protection Windows already had, so the build finishes instead of being cut off when the machine runs out of memory.
+
+## [v5.0.7] - 2026-12-16
+
+### Fixed
+- The header version text (for example "v5.0.7 · UI v5.0.7") now always stays fully readable: the tagline shortens first when space is tight, long account names shorten on the account selector instead of squeezing the title area, and Sign Out shows its text label on wide screens. Account value chart labels in dense stretches now combine into one readable summary (for example "20 Wins: +$2,000 · Deposit: $5,000") instead of overlapping, and deposits inside a busy stretch stay visible in that summary.
+
+## [v5.0.6] - 2026-12-16
+
+### Fixed
+- Windows installer builds in CI no longer risk the freshly built program being stopped by Windows Defender moments after it starts during verification, which made a healthy build look crashed. The build guide now also explains the SmartScreen prompt Windows shows on first launch of an unsigned download.
+
+## [v5.0.5] - 2026-12-16
+
+### Fixed
+- The app version shown in the header, health checks, and update notices now always names the app release, even when a Rust or frontend tag sits on the same commit. Deployment checks that prove which release is checked out use the same release-only matching, so a Rust tag can no longer stand in for the app release.
+
+## [rust-0.9.87] - 2026-12-16
+
+### Fixed
+- The Rust backend reports the app release version the same way the Python backend does, ignoring Rust and frontend tags that share a commit.
+
+## [v5.0.4] - 2026-12-16
+
+### Fixed
+- The header no longer clips your account name and Sign Out control off-screen on laptop-width windows, and the title and version stay on one line instead of wrapping. Secondary header items (season, BTC/ETH prices) now appear only on wide screens, matching the navigation labels. Account value chart event labels no longer pile up illegibly when trades and deposits cluster together.
+
+## [v5.0.3] - 2026-12-16
+
+### Fixed
+- Syncing a linked bot works across accounts again: the sync dialog now finds linked counterparts on other accounts (for example a Paper Trading bot linked to a main-account bot), shows the config preview, and enables Push Config. Before, it incorrectly reported "No linked siblings yet" for cross-account pairs. Out-of-sync tooltips also summarize configuration differences readably instead of showing "[object Object]".
 
 ## [v5.0.2] - 2026-12-16
 

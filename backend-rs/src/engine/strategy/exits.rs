@@ -291,23 +291,10 @@ pub fn check_percentage_exit(
     ))
 }
 
-/// Port of `should_sell`. `now_epoch` replaces `utcnow()`.
-pub fn should_sell(
-    cfg: &DecisionConfig,
-    signal_data: &Map<String, Value>,
-    position: &mut Position,
-    current_price: f64,
-    now_epoch: f64,
-) -> PyResult<(bool, String)> {
-    let take_profit_signal = signal_data.get("take_profit_signal").is_some_and(truthy);
-    let avg_price = position
-        .average_buy_price
-        .ok_or_else(|| TypeError("average_buy_price is not a number".into()))?;
-
-    if let Some(spec) = check_speculative_max_hold(cfg, position, now_epoch)? {
-        return Ok(spec);
-    }
-
+/// Port of `_profit_and_track`: direction-aware profit % at `current_price`,
+/// advancing the position's trailing extreme (highest price for longs,
+/// lowest for shorts). Shared by `should_sell` and `should_sell_protective`.
+pub fn profit_and_track(position: &mut Position, current_price: f64) -> PyResult<(f64, String)> {
     let direction = direction_of(position);
     let profit_pct = if direction == "short" {
         let sold_quote = position
@@ -353,6 +340,28 @@ pub fn should_sell(
         position.highest_price_since_entry = Some(current_price);
     }
 
+    Ok((profit_pct, direction))
+}
+
+/// Port of `should_sell`. `now_epoch` replaces `utcnow()`.
+pub fn should_sell(
+    cfg: &DecisionConfig,
+    signal_data: &Map<String, Value>,
+    position: &mut Position,
+    current_price: f64,
+    now_epoch: f64,
+) -> PyResult<(bool, String)> {
+    let take_profit_signal = signal_data.get("take_profit_signal").is_some_and(truthy);
+    let avg_price = position
+        .average_buy_price
+        .ok_or_else(|| TypeError("average_buy_price is not a number".into()))?;
+
+    if let Some(spec) = check_speculative_max_hold(cfg, position, now_epoch)? {
+        return Ok(spec);
+    }
+
+    let (profit_pct, direction) = profit_and_track(position, current_price)?;
+
     if let Some(pattern) = check_pattern_exit(cfg, position, current_price, avg_price, profit_pct)?
     {
         return Ok(pattern);
@@ -365,5 +374,41 @@ pub fn should_sell(
         profit_pct,
         &direction,
         take_profit_signal,
+    )
+}
+
+/// Port of `should_sell_protective`: price-based exits only, for cycles where
+/// an indicator calculation faulted. The speculative max-hold, pattern
+/// TSL/TTP and percentage trailing/fixed stops read only price, position and
+/// time fields; indicator-driven exits stay skipped (`take_profit_signal`
+/// forced off, so minimum-mode TP cannot fire on untrusted inputs).
+/// `now_epoch` replaces `utcnow()`.
+pub fn should_sell_protective(
+    cfg: &DecisionConfig,
+    position: &mut Position,
+    current_price: f64,
+    now_epoch: f64,
+) -> PyResult<(bool, String)> {
+    if let Some(spec) = check_speculative_max_hold(cfg, position, now_epoch)? {
+        return Ok(spec);
+    }
+
+    let (profit_pct, direction) = profit_and_track(position, current_price)?;
+    let avg_price = position
+        .average_buy_price
+        .ok_or_else(|| TypeError("average_buy_price is not a number".into()))?;
+
+    if let Some(pattern) = check_pattern_exit(cfg, position, current_price, avg_price, profit_pct)?
+    {
+        return Ok(pattern);
+    }
+    check_percentage_exit(
+        cfg,
+        position,
+        current_price,
+        avg_price,
+        profit_pct,
+        &direction,
+        false,
     )
 }

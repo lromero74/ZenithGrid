@@ -40,6 +40,17 @@ fi
 mkdir -p "$OUTPUT_DIR"
 
 echo "Compiling installer with Nuitka..."
+# Use the same C backend as build-binary.sh: MSVC dies with C1002 on large
+# generated C files, so Windows and Linux compile with clang (--clang);
+# macOS already defaults to clang. This binary's module set is small and
+# never hit C1002 itself, but sharing the app binary's toolchain keeps the
+# two builds from drifting apart.
+NUITKA_EXTRA_ARGS=""
+case "$(uname -s)" in
+MINGW*|MSYS*|CYGWIN*|Windows_NT*|Linux*)
+    NUITKA_EXTRA_ARGS="--clang"
+    ;;
+esac
 # installer/web_server.py does `sys.path.insert(0, PROJECT_ROOT); import setup`
 # at runtime -- Nuitka's static import-following does NOT resolve this
 # parent-directory pattern automatically (confirmed empirically in
@@ -50,6 +61,7 @@ echo "Compiling installer with Nuitka..."
 PYTHONPATH="$REPO_ROOT" "$VENV_PY" -m nuitka \
     --onefile \
     --assume-yes-for-downloads \
+    $NUITKA_EXTRA_ARGS \
     --include-module=setup \
     --include-data-file="$REPO_ROOT/installer/index.html=index.html" \
     --output-dir="$OUTPUT_DIR" \

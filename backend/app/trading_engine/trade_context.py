@@ -35,3 +35,9 @@ class TradeContext:
     # strategy_config_snapshot under "entry_volume_gate". None until the
     # preflight evaluates the gate for this evaluation.
     entry_volume_gate_audit: Optional[dict] = None
+    # Deal-exchange split (Step 1c, trap T2): calculate_soft_ceiling returns
+    # the COUNTING max (configured + net borrowed slots) for admission, and
+    # records the pre-exchange SIZING max here. Per-position split divisors
+    # must read this field, never the counting return value, so a borrowed
+    # slot can never shrink a deal's budget.
+    sizing_max_deals: Optional[int] = None

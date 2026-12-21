@@ -67,17 +67,29 @@ def _empty_aggregate_response() -> dict:
         "market_eth_value": 0.0,
         "btc_usd_price": 0.0,
         "eth_usd_price": 0.0,
+        # No client at all: every value above is unknown, not a real zero.
+        "partial": True,
+        "errors": {"client": "no exchange client available"},
     }
 
 
 async def _build_aggregate_response(client) -> dict:
     """Compute aggregate portfolio values + per-quote market budgets for one
-    already-resolved (account-scoped) exchange client."""
-    async def _safe_call(coro, fallback=0.0):
+    already-resolved (account-scoped) exchange client.
+
+    Sub-call failures keep the 0.0 fallback value (response compatibility)
+    but are named in ``errors`` with ``partial=True`` so consumers can tell
+    "zero" from "unknown". NOTE: the Rust aggregate route mirrors this
+    shape and needs the same markers ported in the ship chain.
+    """
+    errors: dict = {}
+
+    async def _safe_call(field, coro, fallback=0.0):
         try:
             return await coro
         except Exception as e:
             logger.warning(f"Aggregate value sub-call failed: {e}")
+            errors[field] = str(e)
             return fallback
 
     quotes = {"USD", "BTC", "ETH", "USDC", "USDT", "EUR"}
@@ -94,16 +106,17 @@ async def _build_aggregate_response(client) -> dict:
                 quotes.add(str(quote).upper())
     except Exception as e:
         logger.warning(f"Could not discover quote buckets from products: {e}")
+        errors["quote_discovery"] = str(e)
 
     market_values = {
-        quote: await _safe_call(client.calculate_market_budget(quote))
+        quote: await _safe_call(f"market_values.{quote}", client.calculate_market_budget(quote))
         for quote in sorted(quotes)
     }
 
-    aggregate_btc = await _safe_call(client.calculate_aggregate_btc_value())
-    aggregate_usd = await _safe_call(client.calculate_aggregate_usd_value())
-    btc_usd_price = await _safe_call(client.get_btc_usd_price())
-    eth_usd_price = await _safe_call(client.get_eth_usd_price())
+    aggregate_btc = await _safe_call("aggregate_btc_value", client.calculate_aggregate_btc_value())
+    aggregate_usd = await _safe_call("aggregate_usd_value", client.calculate_aggregate_usd_value())
+    btc_usd_price = await _safe_call("btc_usd_price", client.get_btc_usd_price())
+    eth_usd_price = await _safe_call("eth_usd_price", client.get_eth_usd_price())
 
     return {
         "aggregate_btc_value": aggregate_btc,
@@ -116,6 +129,8 @@ async def _build_aggregate_response(client) -> dict:
         "market_eth_value": market_values.get("ETH", 0.0),
         "btc_usd_price": btc_usd_price,
         "eth_usd_price": eth_usd_price,
+        "partial": bool(errors),
+        "errors": errors,
     }
 
 

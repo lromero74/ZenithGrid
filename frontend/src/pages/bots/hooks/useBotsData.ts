@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { useQuery, keepPreviousData } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { useAccountPortfolio } from '../../../hooks/useAccountPortfolio'
 import { botsApi, templatesApi, accountApi, rebalanceApi, api } from '../../../services/api'
 import { convertProductsToTradingPairs, DEFAULT_TRADING_PAIRS, type TradingPair } from '../../../components/bots'
@@ -20,7 +20,12 @@ export function useBotsData({ selectedAccount, selectedAccountId, projectionTime
     queryFn: () => botsApi.getAll(projectionTimeframe, accountId ?? undefined),
     enabled: accountId != null,
     refetchInterval: 30000, // Refetch every 30 seconds (reduced from 5 seconds)
-    placeholderData: keepPreviousData, // Keep showing previous data while fetching new timeframe
+    // Keep showing previous data while fetching a new timeframe for the SAME
+    // account only — on an account switch the previous account's bots must
+    // never render as the new account's (cross-account contamination, same
+    // guard as useAccountValueSummary).
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === accountId ? previousData : undefined,
   })
 
   // Fetch available strategies

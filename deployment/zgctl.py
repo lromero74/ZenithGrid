@@ -37,6 +37,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import re
 import subprocess
 import sys
 import time
@@ -61,6 +62,13 @@ DEPLOY_STATE = Path.home() / ".zenithgrid" / "zgctl-deploy.json"
 RUST_RELEASE_NOTE = "released separately (deployment/rust/ship-rust.sh)"
 FRONTEND_REFUSAL = "frontend activation, never a restart"
 DATA_SERVICES = ("postgres", "valkey")
+# Scope describe to vX.Y.Z release tags: a release commit can also carry
+# rust-* and frontend-*-rc.* tags, and plain describe may report one of
+# those instead of the release tag the checkout is on.
+DESCRIBE_EXACT = ["git", "describe", "--tags", "--exact-match",
+                  "--match", "v[0-9]*.[0-9]*.[0-9]*", "--exclude", "*-*"]
+DESCRIBE_APPROX = ["git", "describe", "--tags",
+                   "--match", "v[0-9]*.[0-9]*.[0-9]*", "--exclude", "*-*"]
 
 
 class CommandFailed(RuntimeError):
@@ -499,7 +507,7 @@ def _deploy_baseline(graph: Graph, tag: str, host, *, from_ref: str | None,
     recorded = _read_state(state_path)
     if recorded and recorded in known and recorded != tag:
         return recorded, f"last deploy recorded in {state_path}"
-    checkout = (host.run(["git", "describe", "--tags", "--exact-match"], check=False) or "").strip()
+    checkout = (host.run(DESCRIBE_EXACT, check=False) or "").strip()
     if checkout and checkout != tag and checkout in known:
         return checkout, "the tag the host checkout is on"
     raise DeployError(
@@ -511,13 +519,69 @@ def _deploy_baseline(graph: Graph, tag: str, host, *, from_ref: str | None,
     )
 
 
+def _release_version_key(tag: str) -> tuple[int, int, int]:
+    """Numeric version key for a vX.Y.Z release tag; (0, 0, 0) otherwise."""
+    match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", (tag or "").strip())
+    if not match:
+        return (0, 0, 0)
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
+def newest_release_tag(host) -> str | None:
+    """Newest vX.Y.Z release tag known after fetch, by numeric version.
+
+    Plain lexicographic order would rank v3.63.9 above v3.63.27 and could
+    bless a stale deploy; non-release tags (rust-*, frontend-*-rc.*) never
+    count. Returns None when no release tag is known."""
+    tags = (host.run(["git", "tag", "--list"]) or "").split()
+    best: tuple[int, int, int] | None = None
+    newest: str | None = None
+    for tag in tags:
+        match = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", tag.strip())
+        if not match:
+            continue
+        version = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        if best is None or version > best:
+            best, newest = version, tag.strip()
+    return newest
+
+
+def channel_stable_tag(host) -> str | None:
+    """App version the stable channel promotes, or None when unreadable.
+
+    Read via `git show` from the origin/main ref (deploy() has already
+    fetched): the host checkout sits on a release tag whose tree predates
+    the pointer file, so the working tree cannot be the source. Any
+    failure returns None and the caller falls back to the newest-tag
+    guard. See docs/planning/update-hold/.
+    """
+    raw = host.run(["git", "show", "origin/main:deployment/release-channel.json"],
+                   check=False)
+    if not raw:
+        return None
+    try:
+        app = json.loads(raw)["app"]
+    except Exception:
+        return None
+    return app if re.fullmatch(r"v\d+\.\d+\.\d+", app or "") else None
+
+
 def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = None,
-           state_path: Path | None = None) -> list[str]:
+           state_path: Path | None = None, allow_stale: bool = False) -> list[str]:
     """Move fedora from its current release tag to `tag` with minimal restarts."""
     state_path = DEPLOY_STATE if state_path is None else Path(state_path)
     host.run(["git", "fetch", "-q", "--tags", "origin"])
     if tag not in (host.run(["git", "tag", "--list", tag]) or "").split():
         raise DeployError(f"unknown tag {tag}")
+    newest = newest_release_tag(host)
+    stable = channel_stable_tag(host)
+    guard = stable if stable is not None else newest
+    guard_source = "stable channel" if stable is not None else "newest release tag"
+    if (guard is not None and not allow_stale
+            and _release_version_key(tag) < _release_version_key(guard)):
+        raise DeployError(
+            f"refusing to deploy stale tag {tag}: the {guard_source} is {guard}. "
+            f"Deploy {guard} instead, or pass --allow-stale to override explicitly.")
     baseline, source = _deploy_baseline(graph, tag, host, from_ref=from_ref, state_path=state_path)
     paths = [p for p in host.run(["git", "diff", "--name-only", f"{baseline}..{tag}"]).splitlines() if p]
     plan = plan_for_paths(graph, paths)
@@ -525,6 +589,19 @@ def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = No
     # a changed path must be restarted (or, for frontend, republished).
     assert_plan_covers_changes(graph, plan, paths)
     report = [f"{baseline} -> {tag}  (baseline from {source})", *render_plan(graph, plan).splitlines()]
+    if (allow_stale and guard is not None
+            and _release_version_key(tag) < _release_version_key(guard)):
+        # Reachable only via --allow-stale: the guard above refused otherwise.
+        report.append(f"WARNING: {tag} is below the {guard_source} ({guard}); "
+                      "proceeding on explicit --allow-stale override.")
+    elif (stable is not None
+            and _release_version_key(tag) > _release_version_key(stable)):
+        # Deploying an unpromoted tag is the normal pre-promotion
+        # verification step; say so, so the report is never mistaken for
+        # a promotion.
+        report.append(f"note: {tag} is above the stable channel ({stable}) and is "
+                      "not promoted yet; deploying it verifies the candidate, "
+                      "promotion is the separate channel-pointer commit.")
     if plan.migrate:
         raise DeployError("release contains migrations: follow the migration procedure in docs/DEPLOYMENT.md "
                           "(dump, stop consumers, migrate); zgctl does not run migrations")
@@ -535,10 +612,17 @@ def deploy(graph: Graph, tag: str, host, *, yes: bool, from_ref: str | None = No
     # Process identity BEFORE the checkout, so a stale process is provable even
     # if the restart silently no-ops. Health cannot do this job: it reads the
     # version from git at request time.
+    # deploy="rust" services are excluded: execute() never restarts them
+    # (ship-rust.sh releases them separately), so their MainPID cannot
+    # change here and the stale check below would withhold the Deployed
+    # stamp forever on any release touching backend-rs/*.  Their freshness
+    # is proven by ship-rust activation, the same exemption
+    # assert_plan_covers_changes already applies.
     before = {n: _unit_identity(host, graph.services[n].unit)
-              for n in sorted({n for layer in plan.restart for n in layer}) if graph.services[n].unit}
+              for n in sorted({n for layer in plan.restart for n in layer})
+              if graph.services[n].unit and graph.services[n].deploy != "rust"}
     host.run(["git", "checkout", "-q", tag])
-    if (host.run(["git", "describe", "--tags", "--exact-match"]) or "").strip() != tag:
+    if (host.run(DESCRIBE_EXACT) or "").strip() != tag:
         raise DeployError(f"checkout did not land on {tag}")
     if plan.install_pip:
         host.run([*BOX, "backend/venv/bin/python3", "-m", "pip", "install", "-q", "-r",
@@ -607,10 +691,10 @@ def _is_split(host) -> bool:
 
 def _checkout_tag(host) -> str:
     """Host checkout tag via git describe (proves checkout, never running code)."""
-    exact = (host.run(["git", "describe", "--tags", "--exact-match"], check=False) or "").strip()
+    exact = (host.run(DESCRIBE_EXACT, check=False) or "").strip()
     if exact:
         return exact
-    approx = (host.run(["git", "describe", "--tags"], check=False) or "").strip()
+    approx = (host.run(DESCRIBE_APPROX, check=False) or "").strip()
     return approx or "unknown"
 
 
@@ -786,6 +870,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="tag the running code came from (default: the last tag zgctl deployed, "
                         "recorded in ~/.zenithgrid/zgctl-deploy.json; required when the host checkout "
                         "is already on TAG, because then the diff would be empty)")
+    d.add_argument("--allow-stale", action="store_true",
+                   help="deploy TAG even when it is not the newest release tag "
+                        "(otherwise stale tags are refused)")
     d.add_argument("--yes", action="store_true")
     a = sub.add_parser("adopt", help="(fedora) switch to per-service units, or back with --rollback")
     a.add_argument("--rollback", action="store_true")
@@ -829,7 +916,8 @@ def main(argv: list[str] | None = None) -> int:
             print("\n".join(down(graph, host, yes=args.yes, with_data=args.with_data)))
             return 0
         if args.command == "deploy":
-            print("\n".join(deploy(graph, args.tag, host, yes=args.yes, from_ref=args.from_ref)))
+            print("\n".join(deploy(graph, args.tag, host, yes=args.yes, from_ref=args.from_ref,
+                                   allow_stale=args.allow_stale)))
             return 0
         if args.command == "adopt":
             if not args.yes:

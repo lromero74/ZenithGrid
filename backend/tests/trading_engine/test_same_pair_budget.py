@@ -256,6 +256,23 @@ async def test_existing_deal_sizing_ignores_sibling_deployment(db_session):
 
 
 @pytest.mark.asyncio
+async def test_existing_deal_without_cap_over_deployed_floors_at_zero(db_session):
+    """F7 (FINAL-SYNTHESIS section 3): the existing-deal branch with no
+    per-deal cap (max_quote_allowed unset) must floor at 0 when deployment
+    exceeds the pair budget — never a negative available budget."""
+    _user, account, bot = await _seed_bot(db_session, email="existing-f7@example.com")
+    position = await _open_position(
+        db_session, account, bot, quote_spent=114.938, max_quote_allowed=None,
+    )
+
+    quote_balance, _aggregate = await _calculate_budget(
+        _ctx(db_session, bot, _exchange()), position, "USD", None, effective_max_deals=1,
+    )
+
+    assert quote_balance == 0.0   # not -14.938
+
+
+@pytest.mark.asyncio
 async def test_existing_short_deal_uses_its_sold_quote(db_session):
     """Short deals deploy quote into short_total_sold_quote; the remainder must
     use that (direction-aware), not the always-zero long field."""
@@ -273,6 +290,50 @@ async def test_existing_short_deal_uses_its_sold_quote(db_session):
     )
 
     assert quote_balance == pytest.approx(40.0)
+
+
+# ===========================================================================
+# C2: reserved balance <= 0 fails closed — never the total portfolio balance
+# ===========================================================================
+
+
+@pytest.mark.asyncio
+async def test_zero_reserved_balance_blocks_deal_instead_of_total_balance(db_session, caplog):
+    """C2: a legacy bot with no reserved balance configured (0) must get no
+    budget — not the account's entire quote balance via get_quote_balance."""
+    _user, _account, bot = await _seed_bot(
+        db_session, email="c2-zero@example.com", budget_percentage=0.0,
+    )
+    ctx = _ctx(db_session, bot, _exchange())
+    ctx.trading_client.get_quote_balance = AsyncMock(return_value=9999.0)
+
+    with caplog.at_level(logging.WARNING):
+        quote_balance, _aggregate = await _calculate_budget(
+            ctx, None, "USD", None, effective_max_deals=1,
+        )
+
+    assert quote_balance == 0.0
+    ctx.trading_client.get_quote_balance.assert_not_called()
+    assert ctx.budget_note is not None and "no reserved balance" in ctx.budget_note
+    assert any("BUDGET BLOCKER" in r.message for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_zero_aggregate_percentage_budget_blocks_deal(db_session):
+    """C2: a percentage bot whose aggregate (hence reserved) reads 0 must
+    also fail closed rather than fall back to the total portfolio balance."""
+    _user, _account, bot = await _seed_bot(
+        db_session, email="c2-pct@example.com", budget_percentage=10.0,
+    )
+    ctx = _ctx(db_session, bot, _exchange(aggregate=0.0))
+    ctx.trading_client.get_quote_balance = AsyncMock(return_value=9999.0)
+
+    quote_balance, _aggregate = await _calculate_budget(
+        ctx, None, "USD", None, effective_max_deals=1,
+    )
+
+    assert quote_balance == 0.0
+    ctx.trading_client.get_quote_balance.assert_not_called()
 
 
 # ===========================================================================

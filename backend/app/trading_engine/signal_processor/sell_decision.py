@@ -409,6 +409,9 @@ async def _resolve_sell_decision(
     """Resolve (should_sell, sell_reason, force_webhook).
 
     TradingView / explicit force sells do not wait for strategy TP rules.
+    On an indicator-calculation fault the full strategy evaluation is skipped
+    (M2 fail-fast), but a strategy with price-based protective exits still
+    gets its protective-only evaluation so a breached stop is honored.
     """
     force_webhook = bool(
         signal_data.get("_webhook_force_sell") or signal_data.get("_force_sell")
@@ -423,9 +426,52 @@ async def _resolve_sell_decision(
         signal_data["exit_trigger_reason"] = sell_reason
         logger.info("  📡 Force sell (webhook/external): %s", sell_reason)
     else:
-        should_sell, sell_reason = await strategy.should_sell(
-            signal_data, position, current_price, market_context,
+        # M2 fail-fast: a timeframe whose indicator calculation faulted is
+        # marked invalid in the context; never evaluate indicator-driven
+        # sell conditions on fabricated inputs — skip those this cycle.
+        # Force sells (above) are exempt: they do not wait on indicators.
+        # Price-based protective exits are exempt too (see below): they
+        # never read indicators, and skipping them would let a faulted
+        # calculation disable a stop-loss indefinitely.
+        invalid_timeframes = sorted(
+            key[: -len("_indicators_valid")]
+            for key, value in market_context.items()
+            if key.endswith("_indicators_valid") and value is False
         )
+        if invalid_timeframes:
+            # The price-based protective exits (pattern TSL, percentage
+            # trailing/fixed stops) need no indicators, so a strategy that
+            # provides a protective-only evaluation still honors a breached
+            # stop this cycle; indicator-driven exits stay skipped. The
+            # lookup is on the strategy's class so test doubles do not
+            # auto-vivify a protective path they never implemented.
+            protective_check = getattr(type(strategy), "should_sell_protective", None)
+            if callable(protective_check):
+                should_sell, sell_reason = await protective_check(
+                    strategy, signal_data, position, current_price, market_context,
+                )
+                if should_sell:
+                    logger.warning(
+                        f"  🛡️ Protective exit honored despite invalid indicators "
+                        f"({', '.join(invalid_timeframes)}): {sell_reason}"
+                    )
+                else:
+                    logger.warning(
+                        f"  ⚠️ Indicator calculation failed for "
+                        f"{', '.join(invalid_timeframes)} — indicator exits skipped "
+                        f"this cycle; protective stops checked: {sell_reason}"
+                    )
+            else:
+                should_sell = False
+                sell_reason = (
+                    "Indicator calculation failed for "
+                    f"{', '.join(invalid_timeframes)} — sell evaluation skipped this cycle"
+                )
+                logger.warning("  ⚠️ %s", sell_reason)
+        else:
+            should_sell, sell_reason = await strategy.should_sell(
+                signal_data, position, current_price, market_context,
+            )
     return should_sell, sell_reason, force_webhook
 
 

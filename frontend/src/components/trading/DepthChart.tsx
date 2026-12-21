@@ -25,9 +25,26 @@ export function DepthChart({ productId, limitPrice, breakevenPrice, quoteCurrenc
 
   // Fetch order book data
   useEffect(() => {
+    // Clear the previous product's book so its prices can never render (or be
+    // clicked into a limit order) under the new product.
+    setBids([])
+    setAsks([])
+    setError(null)
+    setLoading(true)
+
+    // Generation guard: cleanup flips `cancelled`, so a late response from a
+    // previous product (or an earlier poll) is dropped instead of
+    // overwriting the current book — same pattern as LimitCloseModal's
+    // AbortController and BotBudgetRebalancer's generation counter.
+    let cancelled = false
+    let inFlight = false
+
     const fetchOrderBook = async () => {
+      if (inFlight) return // Never overlap polls; a slow fetch skips ticks.
+      inFlight = true
       try {
         const response = await api.get(`/orderbook/${productId}?limit=15`)
+        if (cancelled) return
         const data = response.data
 
         // Process bids (highest price first)
@@ -57,16 +74,22 @@ export function DepthChart({ productId, limitPrice, breakevenPrice, quoteCurrenc
           onOrderBookUpdate(lowestBid, highestAsk, bestBid, bestAsk)
         }
       } catch (err) {
+        if (cancelled) return
         console.error('Failed to fetch orderbook:', err)
         setError('Failed to load')
         setLoading(false)
+      } finally {
+        inFlight = false
       }
     }
 
     fetchOrderBook()
     // Refresh every 3 seconds
     const interval = setInterval(fetchOrderBook, 3000)
-    return () => clearInterval(interval)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
     // Polling is keyed on productId; onOrderBookUpdate is a fire-and-forget
     // reporter callback whose identity shouldn't restart the poll loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps

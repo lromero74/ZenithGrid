@@ -2387,6 +2387,7 @@ CREATE TABLE trading.bot_products (
     id integer NOT NULL,
     bot_id integer NOT NULL,
     product_id character varying NOT NULL,
+    deselected boolean DEFAULT false NOT NULL,
     created_at timestamp without time zone
 );
 
@@ -2424,6 +2425,7 @@ CREATE TABLE trading.bot_rebalancer_groups (
     enabled boolean DEFAULT true NOT NULL,
     created_at timestamp without time zone DEFAULT now() NOT NULL,
     adaptive_enabled boolean DEFAULT false NOT NULL,
+    deal_exchange_enabled boolean DEFAULT false NOT NULL,
     adaptive_intensity character varying(10) DEFAULT 'medium'::character varying NOT NULL,
     max_floor_pct double precision,
     dynamic_max_enabled boolean DEFAULT false NOT NULL,
@@ -2590,6 +2592,85 @@ CREATE SEQUENCE trading.bots_id_seq
 --
 
 ALTER SEQUENCE trading.bots_id_seq OWNED BY trading.bots.id;
+
+
+--
+-- Name: deal_exchange_events; Type: TABLE; Schema: trading; Owner: -
+--
+
+CREATE TABLE trading.deal_exchange_events (
+    id bigint NOT NULL,
+    account_id integer NOT NULL,
+    group_id integer NOT NULL,
+    cycle_key character varying(128) NOT NULL,
+    kind character varying(32) NOT NULL,
+    borrower_bot_id integer NOT NULL,
+    borrower_points numeric(12,6) NOT NULL,
+    borrower_points_frac text,
+    dust_after numeric(12,6),
+    payload jsonb,
+    reverses_event_id bigint,
+    created_at timestamp without time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: deal_exchange_events_id_seq; Type: SEQUENCE; Schema: trading; Owner: -
+--
+
+CREATE SEQUENCE trading.deal_exchange_events_id_seq
+    AS bigint
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: deal_exchange_events_id_seq; Type: SEQUENCE OWNED BY; Schema: trading; Owner: -
+--
+
+ALTER SEQUENCE trading.deal_exchange_events_id_seq OWNED BY trading.deal_exchange_events.id;
+
+
+--
+-- Name: deal_exchange_legs; Type: TABLE; Schema: trading; Owner: -
+--
+
+CREATE TABLE trading.deal_exchange_legs (
+    id bigint NOT NULL,
+    event_id bigint NOT NULL,
+    lender_bot_id integer NOT NULL,
+    slots integer NOT NULL,
+    points numeric(12,6) NOT NULL,
+    dust_spent numeric(12,6) DEFAULT 0 NOT NULL,
+    dust_created numeric(12,6) DEFAULT 0 NOT NULL,
+    points_frac text,
+    dust_spent_frac text,
+    dust_created_frac text,
+    created_at timestamp without time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: deal_exchange_legs_id_seq; Type: SEQUENCE; Schema: trading; Owner: -
+--
+
+CREATE SEQUENCE trading.deal_exchange_legs_id_seq
+    AS bigint
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: deal_exchange_legs_id_seq; Type: SEQUENCE OWNED BY; Schema: trading; Owner: -
+--
+
+ALTER SEQUENCE trading.deal_exchange_legs_id_seq OWNED BY trading.deal_exchange_legs.id;
 
 
 --
@@ -3392,6 +3473,20 @@ ALTER TABLE ONLY trading.bots ALTER COLUMN id SET DEFAULT nextval('trading.bots_
 
 
 --
+-- Name: deal_exchange_events id; Type: DEFAULT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_events ALTER COLUMN id SET DEFAULT nextval('trading.deal_exchange_events_id_seq'::regclass);
+
+
+--
+-- Name: deal_exchange_legs id; Type: DEFAULT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_legs ALTER COLUMN id SET DEFAULT nextval('trading.deal_exchange_legs_id_seq'::regclass);
+
+
+--
 -- Name: order_history id; Type: DEFAULT; Schema: trading; Owner: -
 --
 
@@ -3802,14 +3897,6 @@ ALTER TABLE ONLY reporting.reports
 
 
 --
--- Name: account_value_snapshots uq_account_snapshot_date; Type: CONSTRAINT; Schema: reporting; Owner: -
---
-
-ALTER TABLE ONLY reporting.account_value_snapshots
-    ADD CONSTRAINT uq_account_snapshot_date UNIQUE (account_id, snapshot_date);
-
-
---
 -- Name: goal_progress_snapshots uq_goal_snapshot_date; Type: CONSTRAINT; Schema: reporting; Owner: -
 --
 
@@ -4162,6 +4249,22 @@ ALTER TABLE ONLY trading.bots
 
 
 --
+-- Name: deal_exchange_events deal_exchange_events_pkey; Type: CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_events
+    ADD CONSTRAINT deal_exchange_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deal_exchange_legs deal_exchange_legs_pkey; Type: CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_legs
+    ADD CONSTRAINT deal_exchange_legs_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: order_history order_history_pkey; Type: CONSTRAINT; Schema: trading; Owner: -
 --
 
@@ -4247,6 +4350,14 @@ ALTER TABLE ONLY trading.bot_rebalancer_groups
 
 ALTER TABLE ONLY trading.bot_template_products
     ADD CONSTRAINT uq_template_product UNIQUE (template_id, product_id);
+
+
+--
+-- Name: deal_exchange_events uq_deal_exchange_events_cycle_key; Type: CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_events
+    ADD CONSTRAINT uq_deal_exchange_events_cycle_key UNIQUE (account_id, group_id, cycle_key);
 
 
 --
@@ -4737,6 +4848,13 @@ CREATE INDEX ix_account_value_snapshots_snapshot_date ON reporting.account_value
 --
 
 CREATE INDEX ix_account_value_snapshots_user_id ON reporting.account_value_snapshots USING btree (user_id);
+
+
+--
+-- Name: ix_account_snapshot_account_date; Type: INDEX; Schema: reporting; Owner: -
+--
+
+CREATE INDEX ix_account_snapshot_account_date ON reporting.account_value_snapshots USING btree (account_id, snapshot_date);
 
 
 --
@@ -5465,6 +5583,83 @@ CREATE INDEX ix_bots_account_id ON trading.bots USING btree (account_id);
 --
 
 CREATE INDEX ix_bots_webhook_token ON trading.bots USING btree (webhook_token);
+
+
+--
+-- Name: ix_deal_exchange_events_account_group_created; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_events_account_group_created ON trading.deal_exchange_events USING btree (account_id, group_id, created_at);
+
+
+--
+-- Name: ix_deal_exchange_events_account_id; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_events_account_id ON trading.deal_exchange_events USING btree (account_id);
+
+
+--
+-- Name: ix_deal_exchange_events_borrower_bot_id; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_events_borrower_bot_id ON trading.deal_exchange_events USING btree (borrower_bot_id);
+
+
+--
+-- Name: ix_deal_exchange_events_created_at; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_events_created_at ON trading.deal_exchange_events USING btree (created_at);
+
+
+--
+-- Name: ix_deal_exchange_events_group_id; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_events_group_id ON trading.deal_exchange_events USING btree (group_id);
+
+
+--
+-- Name: ix_deal_exchange_events_id; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_events_id ON trading.deal_exchange_events USING btree (id);
+
+
+--
+-- Name: ix_deal_exchange_events_reverses; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_events_reverses ON trading.deal_exchange_events USING btree (reverses_event_id);
+
+
+--
+-- Name: ix_deal_exchange_legs_event; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_legs_event ON trading.deal_exchange_legs USING btree (event_id);
+
+
+--
+-- Name: ix_deal_exchange_legs_event_id; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_legs_event_id ON trading.deal_exchange_legs USING btree (event_id);
+
+
+--
+-- Name: ix_deal_exchange_legs_id; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_legs_id ON trading.deal_exchange_legs USING btree (id);
+
+
+--
+-- Name: ix_deal_exchange_legs_lender_bot_id; Type: INDEX; Schema: trading; Owner: -
+--
+
+CREATE INDEX ix_deal_exchange_legs_lender_bot_id ON trading.deal_exchange_legs USING btree (lender_bot_id);
 
 
 --
@@ -6371,6 +6566,54 @@ ALTER TABLE ONLY trading.bot_template_products
 
 ALTER TABLE ONLY trading.bot_templates
     ADD CONSTRAINT bot_templates_user_id_fkey FOREIGN KEY (user_id) REFERENCES auth.users(id);
+
+
+--
+-- Name: deal_exchange_events deal_exchange_events_account_id_fkey; Type: FK CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_events
+    ADD CONSTRAINT deal_exchange_events_account_id_fkey FOREIGN KEY (account_id) REFERENCES trading.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deal_exchange_events deal_exchange_events_borrower_bot_id_fkey; Type: FK CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_events
+    ADD CONSTRAINT deal_exchange_events_borrower_bot_id_fkey FOREIGN KEY (borrower_bot_id) REFERENCES trading.bots(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: deal_exchange_events deal_exchange_events_group_id_fkey; Type: FK CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_events
+    ADD CONSTRAINT deal_exchange_events_group_id_fkey FOREIGN KEY (group_id) REFERENCES trading.bot_rebalancer_groups(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: deal_exchange_events deal_exchange_events_reverses_event_id_fkey; Type: FK CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_events
+    ADD CONSTRAINT deal_exchange_events_reverses_event_id_fkey FOREIGN KEY (reverses_event_id) REFERENCES trading.deal_exchange_events(id) ON DELETE RESTRICT;
+
+
+--
+-- Name: deal_exchange_legs deal_exchange_legs_event_id_fkey; Type: FK CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_legs
+    ADD CONSTRAINT deal_exchange_legs_event_id_fkey FOREIGN KEY (event_id) REFERENCES trading.deal_exchange_events(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deal_exchange_legs deal_exchange_legs_lender_bot_id_fkey; Type: FK CONSTRAINT; Schema: trading; Owner: -
+--
+
+ALTER TABLE ONLY trading.deal_exchange_legs
+    ADD CONSTRAINT deal_exchange_legs_lender_bot_id_fkey FOREIGN KEY (lender_bot_id) REFERENCES trading.bots(id) ON DELETE RESTRICT;
 
 
 --

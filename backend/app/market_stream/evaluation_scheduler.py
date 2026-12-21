@@ -35,6 +35,13 @@ WORKER_RESTART_BASE_DELAY_SECONDS = 0.25
 WORKER_RESTART_MAX_DELAY_SECONDS = 30.0
 WORKER_RESTART_WINDOW_SECONDS = 60.0
 MAX_WORKER_RESTARTS_PER_WINDOW = 5
+# A worker that exhausts its restart budget is not dead forever: after one
+# full restart window of probation it is revived with a fresh budget. The
+# pre-fix behavior disabled the worker for the life of the process, so a
+# transient crash burst (e.g. repeated task cancellations during warmup)
+# permanently amputated the pool and shadow evaluation seized until the
+# whole trader was restarted (2026-12-16 and 2026-12-17 seizures).
+WORKER_REVIVAL_DELAY_SECONDS = WORKER_RESTART_WINDOW_SECONDS
 
 
 class SchedulerCapacityError(RuntimeError):
@@ -282,11 +289,19 @@ class ShadowEvaluationScheduler:
         if len(restart_times) >= MAX_WORKER_RESTARTS_PER_WINDOW:
             self._unhealthy_workers.add(worker_id)
             logger.critical(
-                "Shadow evaluation worker %s exceeded %s restarts in %.0f seconds; respawning disabled",
+                "Shadow evaluation worker %s exceeded %s restarts in %.0f seconds; "
+                "respawning disabled for a %.0f second probation, then it will be revived",
                 worker_id,
                 MAX_WORKER_RESTARTS_PER_WINDOW,
                 WORKER_RESTART_WINDOW_SECONDS,
+                WORKER_REVIVAL_DELAY_SECONDS,
                 exc_info=(type(exception), exception, exception.__traceback__) if exception is not None else None,
+            )
+            self._restart_handles[worker_id] = asyncio.get_running_loop().call_later(
+                WORKER_REVIVAL_DELAY_SECONDS,
+                self._revive_worker,
+                worker_id,
+                task,
             )
             return
         retry_delay = min(
@@ -316,6 +331,21 @@ class ShadowEvaluationScheduler:
         workers[worker_id] = self._spawn_worker(worker_id)
         self._tasks = tuple(workers)
         self.worker_restarts += 1
+
+    def _revive_worker(self, worker_id: int, previous_task: asyncio.Task) -> None:
+        self._restart_handles.pop(worker_id, None)
+        if self._stopping or self._tasks[worker_id] is not previous_task:
+            return
+        # Probation served: clear the unhealthy mark and the restart history
+        # so the worker restarts with a full budget instead of re-tripping
+        # the limit on its first exit.
+        self._unhealthy_workers.discard(worker_id)
+        self._restart_times.pop(worker_id, None)
+        workers = list(self._tasks)
+        workers[worker_id] = self._spawn_worker(worker_id)
+        self._tasks = tuple(workers)
+        self.worker_restarts += 1
+        logger.warning("Shadow evaluation worker %s revived after its restart-limit probation", worker_id)
 
     async def stop(self) -> tuple[ShadowEvaluationWork, ...]:
         async with self._lifecycle_lock:

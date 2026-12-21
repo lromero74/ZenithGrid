@@ -2,6 +2,8 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
@@ -124,6 +126,81 @@ def test_launch_failure_cleans_temporary_workdir(tmp_path, monkeypatch):
 
     assert result == 1
     assert not workdir.exists()
+
+
+class StubbornProcess:
+    """A process that survives terminate() and kill(): every wait times out."""
+
+    pid = 456
+    returncode = None
+
+    def poll(self):
+        return None
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        pass
+
+    def wait(self, timeout=None):
+        raise verify_binary.subprocess.TimeoutExpired(cmd="fake", timeout=timeout)
+
+
+def test_verifier_fails_when_verified_process_would_not_die(tmp_path, monkeypatch):
+    # Regression (Dec 17, 2026 Windows installer build): the app binary's
+    # verify step reported success while the server was still alive, so the
+    # packaging step hit a locked zenithgrid.exe, Compress-Archive failed
+    # non-terminatingly, and the shipped artifact silently lacked the app
+    # zip. A process that cannot be terminated must fail the verification.
+    monkeypatch.setattr(verify_binary.subprocess, "Popen",
+                        lambda *_args, **_kwargs: StubbornProcess())
+    monkeypatch.setattr(verify_binary, "_get", lambda *_args, **_kwargs: (200, "healthy"))
+
+    with pytest.raises(SystemExit) as excinfo:
+        verify_binary.main(_args(tmp_path, "--poll-url", "http://127.0.0.1:8000/health",
+                                 "--expect-content", "healthy", "--timeout", "2"))
+
+    assert excinfo.value.code != 0
+
+
+def test_terminate_kills_process_tree_on_windows(monkeypatch):
+    # On Windows, Popen.terminate() reaches only the direct child; children
+    # of a verified server keep the built executable locked. _terminate must
+    # escalate to a tree kill (taskkill /T /F) there.
+    calls = []
+
+    class TreeProcess:
+        pid = 789
+        returncode = None
+
+        def __init__(self):
+            self.waits = 0
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def kill(self):
+            raise AssertionError("taskkill should reap the tree before kill() is needed")
+
+        def wait(self, timeout=None):
+            self.waits += 1
+            if self.waits == 1:
+                raise verify_binary.subprocess.TimeoutExpired(cmd="fake", timeout=timeout)
+            return 0
+
+    monkeypatch.setattr(verify_binary.os, "name", "nt")
+    monkeypatch.setattr(verify_binary.subprocess, "run",
+                        lambda cmd, **_kwargs: calls.append(cmd))
+
+    assert verify_binary._terminate(TreeProcess()) is True
+    assert len(calls) == 1
+    cmd = calls[0]
+    assert cmd[:2] == ["taskkill", "/PID"]
+    assert "789" in cmd and "/T" in cmd and "/F" in cmd
 
 
 def test_verifier_omits_setup_token_from_console(tmp_path, monkeypatch, capsys):

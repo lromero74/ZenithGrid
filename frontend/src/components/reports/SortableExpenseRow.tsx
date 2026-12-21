@@ -5,63 +5,26 @@ import { CSS } from '@dnd-kit/utilities'
 import type { ExpenseItem } from '../../types'
 import { FREQ_LABELS, formatDueBadge } from './ExpenseItemsEditor.helpers'
 
-export function SortableExpenseRow({
+// M6: the ONE presentational row for an expense item — position
+// badge, type chip, name, and the spend/reserved/gap details.
+// Rendered by SortableExpenseRow (editable) and by
+// ExpenseItemsEditor's read-only path, so the two views cannot
+// drift apart again (the read-only copy had lost the blocked
+// branch and the monthly-contribution line).
+export function ExpenseRowDisplay({
   item, index, total, prefix, periodLabel,
-  onEdit, onDelete, onMoveToTop, onMoveToBottom, onMoveTo,
 }: {
   item: ExpenseItem
   index: number
   total: number
   prefix: string
   periodLabel: string
-  onEdit: (item: ExpenseItem) => void
-  onDelete: (id: number) => void
-  onMoveToTop: (id: number) => void
-  onMoveToBottom: (id: number) => void
-  onMoveTo: (id: number, pos: number) => void
 }) {
-  const {
-    attributes,
-    listeners,
-    setNodeRef,
-    transform,
-    transition,
-    isDragging,
-  } = useSortable({ id: item.id })
-
-  const [moveToInput, setMoveToInput] = useState('')
-  const [showMoveTo, setShowMoveTo] = useState(false)
-
-  const style = {
-    transform: CSS.Transform.toString(transform),
-    transition,
-    opacity: isDragging ? 0.5 : 1,
-    zIndex: isDragging ? 10 : undefined,
-  }
-
   const badge = formatDueBadge(item)
   const position = index + 1
 
   return (
-    <div
-      ref={setNodeRef}
-      style={style}
-      className={`flex items-center gap-2 p-3 bg-slate-700/50 rounded-lg border border-slate-600 ${
-        isDragging ? 'ring-2 ring-blue-500' : ''
-      }`}
-    >
-      {/* Drag handle */}
-      <div className="flex items-center gap-1 shrink-0">
-        <button
-          {...attributes}
-          {...listeners}
-          className="cursor-grab active:cursor-grabbing text-slate-500 hover:text-slate-300 touch-none"
-          title="Drag to reorder"
-        >
-          <GripVertical className="w-4 h-4" />
-        </button>
-      </div>
-
+    <>
       {/* Position badge */}
       <span className="text-[10px] font-mono text-slate-500 shrink-0 w-10 text-center"
         title={`Position ${position} of ${total}`}
@@ -169,6 +132,67 @@ export function SortableExpenseRow({
           )}
         </div>
       </div>
+    </>
+  )
+}
+
+export function SortableExpenseRow({
+  item, index, total, prefix, periodLabel,
+  onEdit, onDelete, onMoveToTop, onMoveToBottom, onMoveTo,
+}: {
+  item: ExpenseItem
+  index: number
+  total: number
+  prefix: string
+  periodLabel: string
+  onEdit: (item: ExpenseItem) => void
+  onDelete: (id: number) => void
+  onMoveToTop: (id: number) => void
+  onMoveToBottom: (id: number) => void
+  onMoveTo: (id: number, pos: number) => void
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id: item.id })
+
+  const [moveToInput, setMoveToInput] = useState('')
+  const [showMoveTo, setShowMoveTo] = useState(false)
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.5 : 1,
+    zIndex: isDragging ? 10 : undefined,
+  }
+
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={`flex items-center gap-2 p-3 bg-slate-700/50 rounded-lg border border-slate-600 ${
+        isDragging ? 'ring-2 ring-blue-500' : ''
+      }`}
+    >
+      {/* Drag handle */}
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          {...attributes}
+          {...listeners}
+          className="cursor-grab active:cursor-grabbing text-slate-500 hover:text-slate-300 touch-none"
+          title="Drag to reorder"
+        >
+          <GripVertical className="w-4 h-4" />
+        </button>
+      </div>
+
+      <ExpenseRowDisplay item={item} index={index} total={total} prefix={prefix} periodLabel={periodLabel} />
+
 
       {/* Actions */}
       <div className="flex items-center gap-0.5 ml-2 shrink-0">

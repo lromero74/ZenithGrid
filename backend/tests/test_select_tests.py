@@ -148,9 +148,18 @@ class TestCommands:
         argv = dict(sel.commands(sel.full_plan()))["rust"]
         assert "--no-fail-fast" in argv
 
+    def test_rust_selection_runs_the_ship_rust_gates_first(self, sel):
+        # ship-rust.sh gates on fmt + clippy + test; the rust suite must run
+        # the same gates in the same order, or a tree CI calls green aborts
+        # the Rust ship (rust-0.9.88 shipped 6 rustfmt diffs this way).
+        rust_cmds = [cmd for name, cmd in sel.commands(sel.full_plan()) if name == "rust"]
+        assert rust_cmds[0] == ["cargo", "fmt", "--check"]
+        assert rust_cmds[1] == ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]
+        assert rust_cmds[2][:2] == ["cargo", "test"]
+
     def test_only_narrows_to_one_suite(self, sel):
         plan = sel.full_plan()
-        assert [name for name, _cmd in sel.commands(plan, only="rust")] == ["rust"]
+        assert {name for name, _cmd in sel.commands(plan, only="rust")} == {"rust"}
 
     def test_only_a_suite_the_plan_skips_yields_nothing(self, sel, repo):
         plan = sel.plan_for(["frontend/src/a.ts"], root=repo, aggregates=[])

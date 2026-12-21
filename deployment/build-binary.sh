@@ -55,7 +55,7 @@ echo "Building frontend..."
 (cd "$REPO_ROOT/frontend" && npm ci && npm run build)
 
 echo "Writing VERSION file (baked-in version string for the frozen binary)..."
-git -C "$REPO_ROOT" describe --tags --always > "$REPO_ROOT/VERSION"
+git -C "$REPO_ROOT" describe --tags --always --match 'v[0-9]*.[0-9]*.[0-9]*' --exclude '*-*' > "$REPO_ROOT/VERSION"
 
 echo "Compiling with Nuitka (this takes a while -- large dependency set)..."
 # --disable-ccache (below): CI runners are ephemeral, so ccache/clcache is
@@ -65,26 +65,27 @@ echo "Compiling with Nuitka (this takes a while -- large dependency set)..."
 rm -rf "$OUTPUT_DIR/zenithgrid" "$OUTPUT_DIR/main.dist" "$OUTPUT_DIR/main.build"
 mkdir -p "$OUTPUT_DIR"
 # MSVC runs out of heap (fatal error C1002) on the giant google-genai types
-# translation unit when compiling the app on Windows: raise the compiler
-# heap limit to the documented maximum (/Zm2000; /Zm1000 was measured
-# insufficient for module.google.genai.types.c). Windows-only
-# (CL is MSVC-specific).
+# translation unit when compiling the app on Windows, even at the maximum
+# documented heap-limit flag, and serialized jobs did not move it. The fix
+# is to stop using MSVC for the generated C: --clang (clang-cl on Windows,
+# clang on Linux) has no such heap limit. macOS already compiles with clang
+# (Nuitka's default there) and is green, so it is left alone.
 NUITKA_EXTRA_ARGS=""
 case "$(uname -s)" in
 MINGW*|MSYS*|CYGWIN*|Windows_NT*)
-    export CL="${CL:+$CL }/Zm2000"
-    # Git Bash (MSYS2) rewrites POSIX-looking values in the environment of
-    # the native processes it spawns: without this, /Zm2000 arrives at
-    # cl.exe as "C:/Program Files/Git/Zm2000" and is ignored (D9024/D9027),
-    # so the heap-limit fix silently does nothing and C1002 persists.
-    export MSYS2_ENV_CONV_EXCL=CL
-    # Windows runners OOM on the giant TUs: two of them died within 2s of
-    # each other (box exhaustion -- C1002 persisted at the /Zm2000 maximum
-    # with only 2 jobs, and --low-memory didn't move it). Serialize C
-    # compilation there: one giant TU at a time gets the whole box. Slow
-    # (~4h) but the only lever left short of toolchain surgery. Other OSes
-    # compile fine in parallel (macOS is already green), so leave them alone.
-    NUITKA_EXTRA_ARGS="--jobs=1 --low-memory"
+    # Windows runners OOM on the giant TUs under parallel compilation:
+    # two of them died within 2s of each other (box exhaustion). Serialize
+    # C compilation there: one giant TU at a time gets the whole box. Slow
+    # but reliable. macOS compiles fine in parallel, so leave it alone.
+    NUITKA_EXTRA_ARGS="--jobs=1 --low-memory --clang"
+    ;;
+Linux*)
+    # Linux runners exhaust the same way under parallel C compilation:
+    # run 49719152948 lost the ubuntu-latest runner mid-build ("The hosted
+    # runner lost communication with the server", step cancelled at
+    # 58m33s) while the serialized Windows leg and parallel macOS leg
+    # survived. Serialize here too: one giant TU at a time.
+    NUITKA_EXTRA_ARGS="--jobs=1 --low-memory --clang"
     ;;
 esac
 (
@@ -135,7 +136,11 @@ MINGW*|MSYS*|CYGWIN*|Windows_NT*)
         choco install redis -y
         hash -r
     fi
-    powershell.exe -NoProfile -Command "Start-Process redis-server -ArgumentList '--port','6379','--save','','--appendonly','no' -WindowStyle Hidden"
+    # One string, not an array: PowerShell 7's Start-Process rejects empty
+    # array elements, so the '--save','' pair that worked under 5.1 fails
+    # validation there; the embedded "" still reaches redis-server as the
+    # empty --save value (persistence off), exactly as in the bash arms.
+    powershell.exe -NoProfile -Command "Start-Process redis-server -ArgumentList '--port 6379 --save \"\" --appendonly no' -WindowStyle Hidden"
     ;;
 esac
 for i in $(seq 1 30); do

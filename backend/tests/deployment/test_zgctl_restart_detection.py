@@ -41,7 +41,7 @@ class FakeHost:
     """
 
     def __init__(self, *, tag, targets, changed=(), healthy=True, releases=("v3.58.10",),
-                 identity=None, restart_changes_identity=True):
+                 identity=None, restart_changes_identity=True, pinned_units=()):
         self.calls = []
         self.tag = tag
         self.targets = set(targets)
@@ -49,6 +49,9 @@ class FakeHost:
         self.healthy = healthy
         self.releases = set(releases)
         self.restart_changes_identity = restart_changes_identity
+        # Units whose identity never changes, modelling services zgctl does
+        # not restart (deploy="rust": released via ship-rust.sh).
+        self.pinned_units = set(pinned_units)
         self.identity = identity if identity is not None else {
             "zenithgrid-web.service": (4100, "Mon 2026-10-01 09:00:00 UTC"),
             "zenithgrid-trader.service": (4200, "Mon 2026-10-01 09:00:00 UTC"),
@@ -65,6 +68,10 @@ class FakeHost:
         joined = " ".join(bare)
 
         if bare[:4] == ["git", "describe", "--tags", "--exact-match"]:
+            # Hardened argv only: without the v-release --match, a commit
+            # carrying both v and rust tags could report the rust tag.
+            if "--match" not in bare or "v[0-9]*.[0-9]*.[0-9]*" not in bare:
+                return self._fail(check)
             return (self.tag + "\n") if self.tag else self._fail(check)
         if bare[:3] == ["git", "checkout", "-q"]:
             self.tag = bare[3]
@@ -81,7 +88,7 @@ class FakeHost:
         if bare[:2] == ["systemctl", "--user"] and bare[2] == "show":
             unit = bare[bare.index("--property=MainPID") - 1]
             pid, started = self.identity.get(unit, (0, "unknown"))
-            if self._generation and self.restart_changes_identity:
+            if self._generation and self.restart_changes_identity and unit not in self.pinned_units:
                 pid, started = pid + self._generation, f"restart-{self._generation}"
             return f"MainPID={pid}\nActiveEnterTimestamp={started}\n"
         if bare[:2] == ["systemctl", "--user"]:
@@ -290,6 +297,43 @@ class TestCoverageAssertion:
     def test_owners_are_derived_from_services_toml_not_hardcoded(self, graph):
         changed = ["backend/app/services/order_service.py"]
         assert set(zgctl.owners_of_changed_paths(graph, changed)) == {"web", "trader"}
+
+
+class TestRustServicesAreExemptFromTheStaleCheck:
+    """deploy="rust" services release via ship-rust.sh; execute() never
+    restarts them, so their MainPID never changes during a zgctl deploy.
+    The stale check must not treat that as a failed restart (v5.0.10:
+    every deploy touching backend-rs/* raised "did not restart" for
+    rust-web and the Deployed stamp was withheld forever).  Freshness of
+    the Rust binary is ship-rust's activation proof, exactly as
+    assert_plan_covers_changes already exempts rust services."""
+
+    RUST_AND_PYTHON = ["backend-rs/src/routes/bots/sync_preview.rs",
+                       "backend/app/services/order_service.py"]
+    RUST_UNITS = ("zenithgrid-rs.service", "zenithgrid-stream-rs.service")
+
+    def test_rust_service_with_unchanged_pid_does_not_block_the_stamp(self, graph, state):
+        write_state(state, "v3.58.9")
+        host = FakeHost(tag="v3.58.10", targets=["v3.58.9", "v3.58.10"],
+                        changed=self.RUST_AND_PYTHON, releases=(),
+                        pinned_units=self.RUST_UNITS)
+        report = zgctl.deploy(graph, "v3.58.10", host, yes=True, state_path=state)
+        assert any("Deployed v3.58.10." in line for line in report)
+        assert json.loads(state.read_text())["deployed"] == "v3.58.10"
+        # The Python services still restarted for real.
+        assert systemctl_restarts(host) == [["zenithgrid-trader.service", "zenithgrid-web.service"]]
+
+    def test_python_service_with_unchanged_pid_still_blocks(self, graph, state):
+        write_state(state, "v3.58.9")
+        host = FakeHost(tag="v3.58.10", targets=["v3.58.9", "v3.58.10"],
+                        changed=self.RUST_AND_PYTHON, releases=(),
+                        pinned_units=self.RUST_UNITS,
+                        restart_changes_identity=False)
+        with pytest.raises(zgctl.DeployError, match="did not restart") as excinfo:
+            zgctl.deploy(graph, "v3.58.10", host, yes=True, state_path=state)
+        # Only the services zgctl restarts are named stale, never rust-web.
+        assert "rust-web" not in str(excinfo.value)
+        assert "web" in str(excinfo.value)
 
 
 def test_source_documents_that_health_cannot_prove_the_running_code():

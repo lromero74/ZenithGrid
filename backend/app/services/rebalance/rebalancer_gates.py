@@ -11,6 +11,8 @@ Extracted from multi_bot_monitor to keep that module under the size limit.
 
 import logging
 import time
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Dict, Optional
 
 from sqlalchemy import select
@@ -34,9 +36,59 @@ _gated_at: Dict[int, float] = {}
 # Bot IDs currently overweight per the bot budget rebalancer (resets on restart)
 _overweight_bots: set = set()
 
-# Short-TTL cache of BotRebalancerGroup rows to avoid per-bot DB hits every cycle
+# Short-TTL cache of BotRebalancerGroup SNAPSHOTS to avoid per-bot DB hits
+# every cycle. Snapshots, never live ORM rows: the populating session is
+# short-lived (per-cycle in the monitor), and a cached ORM row detaches and
+# expires with it — every later attribute read then raises
+# DetachedInstanceError (production v5.0.21, trader cycle crash loop).
 _group_cache: Dict[tuple, Any] = {}
 _GROUP_CACHE_TTL = 60  # seconds
+
+
+@dataclass(frozen=True)
+class BotRebalancerGroupSnapshot:
+    """Immutable scalar snapshot of a BotRebalancerGroup row.
+
+    Carries every scalar column of the row, copied while the row is still
+    bound to its session. Safe to read from any session, thread, or cycle
+    after the originating session has closed or rolled back.
+    """
+
+    id: Optional[int] = None
+    account_id: Optional[int] = None
+    base_currency: Optional[str] = None
+    max_total_pct: Optional[float] = None
+    overweight_tolerance_pct: Optional[float] = None
+    enabled: Optional[bool] = None
+    adaptive_enabled: Optional[bool] = None
+    deal_exchange_enabled: Optional[bool] = None
+    adaptive_intensity: Optional[str] = None
+    max_floor_pct: Optional[float] = None
+    dynamic_max_enabled: Optional[bool] = None
+    dynamic_max_suggest_only: Optional[bool] = None
+    dm_effective_max_pct: Optional[float] = None
+    dm_stress: Optional[float] = None
+    dm_calm_streak: Optional[int] = None
+    dm_state: Optional[str] = None
+    dm_computed_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+
+
+_GROUP_SNAPSHOT_FIELDS = tuple(BotRebalancerGroupSnapshot.__dataclass_fields__)
+
+
+def _snapshot_group(group: Any) -> Optional[BotRebalancerGroupSnapshot]:
+    """Copy a live group row's scalar fields into an immutable snapshot.
+
+    Must be called while the row is still bound to its session (the loader
+    does so immediately after its query). ``getattr`` with a None default
+    keeps pre-migration rows (missing newer columns) working.
+    """
+    if group is None:
+        return None
+    return BotRebalancerGroupSnapshot(
+        **{field: getattr(group, field, None) for field in _GROUP_SNAPSHOT_FIELDS}
+    )
 
 
 def is_rebalancer_gated(bot_id: int) -> bool:
@@ -126,7 +178,7 @@ async def clear_rebalancer_gates_for_account(
             _overweight_bots.discard(bid)
             removed += 1
 
-    # Also drop this account's cached rebalancer-group rows (keys are
+    # Also drop this account's cached rebalancer-group snapshots (keys are
     # (account_id, base_currency)) so a later re-enable re-reads fresh settings
     # instead of serving up-to-60s-stale group config.
     for key in [k for k in _group_cache if k[0] == account_id]:
@@ -139,8 +191,15 @@ async def get_bot_rebalancer_group(
     db: AsyncSession,
     account_id: int,
     base_currency: str,
-) -> Optional[Any]:
-    """Load a BotRebalancerGroup with a short TTL cache to avoid per-bot DB hits every cycle."""
+) -> Optional[BotRebalancerGroupSnapshot]:
+    """Load a BotRebalancerGroup as an immutable snapshot, with a short TTL
+    cache to avoid per-bot DB hits every cycle.
+
+    The cached value is a :class:`BotRebalancerGroupSnapshot` (plain scalar
+    fields), never the ORM row: callers routinely read it after the session
+    that loaded it has closed, where a live row would raise
+    DetachedInstanceError.
+    """
     cache_key = (account_id, base_currency)
     cached = _group_cache.get(cache_key)
     if cached is not None:
@@ -155,9 +214,74 @@ async def get_bot_rebalancer_group(
             BotRebalancerGroup.base_currency == base_currency,
         )
     )
-    group = result.scalar_one_or_none()
-    _group_cache[cache_key] = (group, time.monotonic())
-    return group
+    snapshot = _snapshot_group(result.scalar_one_or_none())
+    _group_cache[cache_key] = (snapshot, time.monotonic())
+    return snapshot
+
+
+def bot_overweight_allowance_pct(bot, net_borrowed_slots: int = 0) -> float:
+    """The bot-overweight gate's allowance, on ONE basis for both gate sites.
+
+    Base is the configured %: the live ``budget_percentage`` (post Step 0
+    this field is user-configured only — nothing writes it), falling back
+    to the rebalancer target for legacy bots whose live budget was never
+    written. The scanner path already used this basis; the bull-flag path
+    compared against the target alone — both now share this helper.
+
+    Deal exchange (B2): the allowance moves by the derived % of the bot's
+    net borrowed slots — net slots x the bot's configured per-deal slice
+    (configured % / configured max). A borrower may deploy up to the
+    raised allowance; when slots are given back the net returns to 0 and
+    the allowance falls back to the configured % exactly. This raises the
+    LIMIT only — the measurement (bot_overweight_actual_pct) is untouched.
+    """
+    base = (
+        float(bot.budget_percentage)
+        if (getattr(bot, "budget_percentage", 0) or 0) > 0
+        else float(getattr(bot, "bot_rebalancer_target_pct", 0) or 0)
+    )
+    if not net_borrowed_slots or base <= 0:
+        return base
+    from app.trading_engine.soft_ceiling_config import get_configured_max_concurrent_deals
+
+    configured_max = get_configured_max_concurrent_deals(
+        getattr(bot, "strategy_config", None) or {}
+    )
+    if configured_max < 1:
+        return base
+    return base + net_borrowed_slots * (base / configured_max)
+
+
+async def borrowed_slot_exempt_actual_pct(
+    exchange, bot, open_positions, configured_max: int, net_borrowed_slots: int,
+) -> Optional[float]:
+    """Actual deployed % EXCLUDING positions opened under borrowed slots.
+
+    B2 exemption: a position opened under a currently-borrowed slot must
+    never make its bot read overweight. Admission only lets the open
+    count exceed the configured max while slots are borrowed, so the
+    excess positions — the newest ones beyond the configured max — are
+    the borrowed-slot positions; the gate measures the bot on the
+    oldest ``configured_max`` positions only. Returns None when no
+    exemption applies (no borrowed slots, or count within configured
+    max) so callers keep their unadjusted measurement.
+    """
+    if net_borrowed_slots <= 0 or configured_max < 1:
+        return None
+    if len(open_positions) <= configured_max:
+        return None
+    from app.trading_engine.position_quote import compute_budget_utilization
+
+    from datetime import datetime
+
+    def _opened_key(p):
+        stamp = getattr(p, "opened_at", None) or getattr(p, "created_at", None)
+        return (stamp or datetime.min, getattr(p, "id", 0) or 0)
+
+    ordered = sorted(open_positions, key=_opened_key)
+    kept = ordered[:configured_max]
+    utilization = await compute_budget_utilization(exchange, bot, kept)
+    return bot_overweight_actual_pct(bot, utilization)
 
 
 def bot_overweight_actual_pct(bot, utilization: Optional[float]) -> Optional[float]:

@@ -1265,8 +1265,8 @@ def initialize_database(project_root, db_config=None):
             ),
             (
                 'blockworks', 'Blockworks', 'news',
-                'https://blockworks.co/feed',
-                'https://blockworks.co', 'Crypto & DeFi institutional news',
+                'https://blockworks.com/feed',
+                'https://blockworks.com', 'Crypto & DeFi institutional news',
                 None, 'CryptoCurrency',
             ),
             (
@@ -1313,7 +1313,7 @@ def initialize_database(project_root, db_config=None):
             ),
             (
                 'u_today', 'U.Today', 'news',
-                'https://u.today/rss',
+                'https://u.today/rss.php',
                 'https://u.today', 'Crypto market news',
                 None, 'CryptoCurrency',
             ),
@@ -1324,21 +1324,9 @@ def initialize_database(project_root, db_config=None):
                 None, 'CryptoCurrency',
             ),
             (
-                'the_crypto_basic', 'The Crypto Basic', 'news',
-                'https://thecryptobasic.com/feed/',
-                'https://thecryptobasic.com', 'Crypto news & education',
-                None, 'CryptoCurrency',
-            ),
-            (
                 'crypto_briefing', 'Crypto Briefing', 'news',
                 'https://cryptobriefing.com/feed/',
                 'https://cryptobriefing.com', 'Crypto research & analysis',
-                None, 'CryptoCurrency',
-            ),
-            (
-                'watcher_guru', 'Watcher Guru', 'news',
-                'https://watcher.guru/news/feed',
-                'https://watcher.guru', 'Crypto & finance news',
                 None, 'CryptoCurrency',
             ),
             (
@@ -1435,7 +1423,7 @@ def initialize_database(project_root, db_config=None):
             # ===== AI News =====
             (
                 'openai_blog', 'OpenAI Blog', 'news',
-                'https://openai.com/blog/rss.xml',
+                'https://openai.com/news/rss.xml',
                 'https://openai.com/blog', 'OpenAI announcements & research',
                 None, 'AI',
             ),
@@ -1443,12 +1431,6 @@ def initialize_database(project_root, db_config=None):
                 'mit_tech_ai', 'MIT Tech Review AI', 'news',
                 'https://www.technologyreview.com/topic/artificial-intelligence/feed',
                 'https://www.technologyreview.com/topic/artificial-intelligence', 'AI research & industry analysis',
-                None, 'AI',
-            ),
-            (
-                'the_ai_beat', 'VentureBeat AI', 'news',
-                'https://venturebeat.com/category/ai/feed/',
-                'https://venturebeat.com/category/ai', 'Enterprise AI news & analysis',
                 None, 'AI',
             ),
             # AI Video sources
@@ -1461,20 +1443,20 @@ def initialize_database(project_root, db_config=None):
             (
                 'ai_explained', 'AI Explained', 'video',
                 'https://www.youtube.com/feeds/videos.xml?channel_id=UCNJ1Ymd5yFuUPtn21xtRbbw',
-                'https://www.youtube.com/@aiaborz', 'Clear AI news and explanations',
+                'https://www.youtube.com/@aiexplained-official', 'Clear AI news and explanations',
                 'UCNJ1Ymd5yFuUPtn21xtRbbw', 'AI',
             ),
             (
                 'matt_wolfe', 'Matt Wolfe', 'video',
-                'https://www.youtube.com/feeds/videos.xml?channel_id=UCJtUOos_MwJa_Ewii-R3cJA',
-                'https://www.youtube.com/@maborz', 'AI tools, news & tutorials',
-                'UCJtUOos_MwJa_Ewii-R3cJA', 'AI',
+                'https://www.youtube.com/feeds/videos.xml?channel_id=UC5Wz4fFacYuON6IKbhSa7Zw',
+                'https://www.youtube.com/@MattVidPro', 'AI tools, news & tutorials',
+                'UC5Wz4fFacYuON6IKbhSa7Zw', 'AI',
             ),
             # ===== Finance News =====
             (
-                'yahoo_finance_news', 'Yahoo Finance', 'news',
-                'https://finance.yahoo.com/news/rssindex',
-                'https://finance.yahoo.com', 'Financial news & market analysis',
+                'marketwatch_top_stories', 'MarketWatch Top Stories', 'news',
+                'https://feeds.content.dowjones.io/public/rss/mw_topstories',
+                'https://www.marketwatch.com', 'Top stories & market news',
                 None, 'Finance',
             ),
             (
@@ -1540,21 +1522,9 @@ def initialize_database(project_root, db_config=None):
                 None, 'World',
             ),
             (
-                'voa_news', 'VOA News', 'news',
-                'https://www.voanews.com/api/z-pqpevi$mqe',
-                'https://www.voanews.com', 'Voice of America world news',
-                None, 'World',
-            ),
-            (
                 'global_voices', 'Global Voices', 'news',
                 'https://globalvoices.org/feed/',
                 'https://globalvoices.org', 'Citizen media & global news',
-                None, 'World',
-            ),
-            (
-                'rferl', 'RFE/RL', 'news',
-                'https://www.rferl.org/api/z-pqpevi$mqe',
-                'https://www.rferl.org', 'Radio Free Europe / Radio Liberty',
                 None, 'World',
             ),
             (
@@ -1567,6 +1537,12 @@ def initialize_database(project_root, db_config=None):
                 'scmp', 'SCMP', 'news',
                 'https://www.scmp.com/rss/91/feed',
                 'https://www.scmp.com', 'South China Morning Post',
+                None, 'World',
+            ),
+            (
+                'un_news', 'UN News', 'news',
+                'https://news.un.org/feed/subscribe/en/news/all/rss.xml',
+                'https://news.un.org', 'United Nations global news',
                 None, 'World',
             ),
             # ===== Politics News =====
@@ -1632,12 +1608,6 @@ def initialize_database(project_root, db_config=None):
                 None, 'Nation',
             ),
             (
-                'ap_news', 'AP News', 'news',
-                'https://feedx.net/rss/ap.xml',
-                'https://apnews.com', 'Associated Press top stories',
-                None, 'Nation',
-            ),
-            (
                 'cbs_news_us', 'CBS News US', 'news',
                 'https://www.cbsnews.com/latest/rss/us',
                 'https://www.cbsnews.com/us', 'CBS US news',
@@ -1664,7 +1634,7 @@ def initialize_database(project_root, db_config=None):
             ),
             (
                 'business_insider', 'Business Insider', 'news',
-                'https://www.businessinsider.com/rss',
+                'https://feeds.businessinsider.com/custom/all',
                 'https://www.businessinsider.com', 'Business & tech news',
                 None, 'Business',
             ),
@@ -1702,12 +1672,6 @@ def initialize_database(project_root, db_config=None):
                 'pbs_economy', 'PBS NewsHour Economy', 'news',
                 'https://www.pbs.org/newshour/feeds/rss/economy',
                 'https://www.pbs.org/newshour/economy', 'PBS economic coverage',
-                None, 'Business',
-            ),
-            (
-                'politico_economy', 'Politico Economy', 'news',
-                'https://rss.politico.com/economy.xml',
-                'https://www.politico.com/economy', 'Economic policy news',
                 None, 'Business',
             ),
             # ===== Technology News =====
@@ -1812,12 +1776,6 @@ def initialize_database(project_root, db_config=None):
                 'abc_news_entertainment', 'ABC News Entertainment', 'news',
                 'https://abcnews.go.com/abcnews/entertainmentheadlines',
                 'https://abcnews.com/entertainment', 'ABC entertainment headlines',
-                None, 'Entertainment',
-            ),
-            (
-                'pbs_arts', 'PBS NewsHour Arts', 'news',
-                'https://www.pbs.org/newshour/feeds/rss/arts',
-                'https://www.pbs.org/newshour/arts', 'PBS arts coverage',
                 None, 'Entertainment',
             ),
             # ===== Sports News =====
@@ -1944,9 +1902,9 @@ def initialize_database(project_root, db_config=None):
                 None, 'Health',
             ),
             (
-                'npr_health', 'NPR Health', 'news',
-                'https://feeds.npr.org/103537970/rss.xml',
-                'https://www.npr.org/sections/health', 'Public health news',
+                'kff_health_news', 'KFF Health News', 'news',
+                'https://kffhealthnews.org/feed/',
+                'https://kffhealthnews.org', 'Nonprofit health policy news',
                 None, 'Health',
             ),
             (
@@ -1974,21 +1932,9 @@ def initialize_database(project_root, db_config=None):
                 None, 'Health',
             ),
             (
-                'who_news', 'WHO News', 'news',
-                'https://www.who.int/rss-feeds/news-english.xml',
-                'https://www.who.int', 'World Health Organization',
-                None, 'Health',
-            ),
-            (
                 'nutrition_org', 'Nutrition.org', 'news',
                 'https://nutrition.org/feed/',
                 'https://nutrition.org', 'Nutrition science & research',
-                None, 'Health',
-            ),
-            (
-                'self_wellness', 'SELF', 'news',
-                'https://www.self.com/feed/rss',
-                'https://www.self.com', 'Wellness & fitness',
                 None, 'Health',
             ),
             (
@@ -2029,15 +1975,15 @@ def initialize_database(project_root, db_config=None):
             ),
             # ===== World =====
             (
-                'wion', 'WION', 'video',
-                'https://www.youtube.com/feeds/videos.xml?channel_id=UCWEIPvoxRwn6llPOIn555rQ',
-                'https://www.youtube.com/@WIONews', 'World Is One News - international coverage',
-                'UCWEIPvoxRwn6llPOIn555rQ', 'World',
+                'france24', 'FRANCE 24 English', 'video',
+                'https://www.youtube.com/feeds/videos.xml?channel_id=UCQfwfsi5VrQ8yKZ-UWmAEFg',
+                'https://www.youtube.com/@France24_en', 'International news from FRANCE 24',
+                'UCQfwfsi5VrQ8yKZ-UWmAEFg', 'World',
             ),
             (
                 'dw_news', 'DW News', 'video',
                 'https://www.youtube.com/feeds/videos.xml?channel_id=UCknLrEdhRCp1aegoMqRaCZg',
-                'https://www.youtube.com/@daborintv', 'Deutsche Welle international news',
+                'https://www.youtube.com/@dwnews', 'Deutsche Welle international news',
                 'UCknLrEdhRCp1aegoMqRaCZg', 'World',
             ),
             (

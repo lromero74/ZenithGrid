@@ -85,6 +85,7 @@ export interface SpeculativeBucketInfo {
   open_position_count: number
   max_concurrent_slots: number
   per_slot_budget_usd: number
+  realized_pnl_usd: number
   warnings: SpeculativeBucketWarning[]
 }
 

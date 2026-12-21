@@ -21,6 +21,7 @@ import { CoinCategoryBadge } from '../../../components/positions/CoinCategoryBad
 import { api, botsApi } from '../../../services/api'
 import { useConfirm } from '../../../contexts/ConfirmContext'
 import { useNotifications } from '../../../contexts/NotificationContext'
+import { useMaintenanceWindow } from '../../../hooks/useMaintenanceWindow'
 import { useQueryClient } from '@tanstack/react-query'
 import { getApiErrorMessage } from '../../../utils/apiError'
 
@@ -127,6 +128,17 @@ export const PositionCard = memo(function PositionCard({
   // state — PriceBar renders the Closing strip, and close/cancel actions
   // below are disabled while history + refresh stay live.
   const exitPending = isExitPending(position)
+  // Order-placing actions cannot succeed while Coinbase has paused this
+  // market or is in an exchange-wide maintenance window: disable them with
+  // the reason on the tooltip instead of letting them fail confusingly.
+  // Details, history, refresh, notes and deal settings stay live (settings
+  // are bookkeeping only — they place no order when saved).
+  const { active: maintenanceActive } = useMaintenanceWindow()
+  const marketPaused = untradablePosition?.kind === 'paused'
+  const ordersBlocked = maintenanceActive || marketPaused
+  const ordersBlockedReason = maintenanceActive
+    ? 'Unavailable during Coinbase maintenance'
+    : 'Unavailable while Coinbase has paused this market'
   const detailsToggleLabel = selectedPosition === position.id ? 'Hide details' : 'Show details'
   // Dust remnant: remaining quote value below the exchange minimum notional.
   const remainingQuoteValue = getRemainingBaseAmount(position)
@@ -222,7 +234,9 @@ export const PositionCard = memo(function PositionCard({
   return (
     <div
       className={`bg-slate-800 rounded-lg border ${untradablePosition
-        ? 'border-amber-400 ring-2 ring-amber-500/50'
+        ? marketPaused
+          ? 'border-sky-500/60 ring-1 ring-sky-500/30'
+          : 'border-amber-400 ring-2 ring-amber-500/50'
         : isBlacklisted ? 'border-red-500 ring-2 ring-red-500/70' : 'border-slate-700'}`}
       {...(isBlacklisted ? { title: 'Coin is blacklisted — auto-sell may close this position' } : {})}
     >
@@ -368,12 +382,21 @@ export const PositionCard = memo(function PositionCard({
                 {/* Coin Status Badge - different colors by category */}
                 <CoinCategoryBadge position={position} />
                 {untradablePosition && (
-                  <span
-                    className="px-1.5 py-0.5 rounded text-[10px] font-semibold border border-amber-500/60 bg-amber-500/20 text-amber-300 cursor-help"
-                    title={`${untradablePosition.reason} Cancel it to keep the coins.`}
-                  >
-                    No longer tradable
-                  </span>
+                  marketPaused ? (
+                    <span
+                      className="px-1.5 py-0.5 rounded text-[10px] font-semibold border border-sky-500/60 bg-sky-500/20 text-sky-300 cursor-help"
+                      title={`${untradablePosition.reason} Coinbase has temporarily paused this market (for example during maintenance). Your position is unaffected, and trading should resume once the pause ends.`}
+                    >
+                      Trading paused
+                    </span>
+                  ) : (
+                    <span
+                      className="px-1.5 py-0.5 rounded text-[10px] font-semibold border border-amber-500/60 bg-amber-500/20 text-amber-300 cursor-help"
+                      title={`${untradablePosition.reason} Cancel it to keep the coins.`}
+                    >
+                      No longer tradable
+                    </span>
+                  )
                 )}
               </div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -583,10 +606,11 @@ export const PositionCard = memo(function PositionCard({
               <span aria-hidden="true">📋</span> {detailsToggleLabel}
             </button>
           )}
-          {canWrite && untradablePosition && (
+          {canWrite && untradablePosition && !marketPaused && (
             <button
               className="text-xs px-2 py-1 rounded border border-amber-400 bg-amber-500/20 font-semibold text-amber-200 hover:bg-amber-500/30 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
-              disabled={exitPending}
+              disabled={exitPending || maintenanceActive}
+              title={maintenanceActive ? ordersBlockedReason : undefined}
               onClick={handleCancelPosition}
             >
               <span>🚫</span> Cancel position (keep coins)
@@ -598,7 +622,9 @@ export const PositionCard = memo(function PositionCard({
             <>
               {canWrite && (
               <button
-                className="text-xs text-yellow-400 hover:text-yellow-300 flex items-center gap-1"
+                className="text-xs text-yellow-400 hover:text-yellow-300 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={ordersBlocked}
+                title={ordersBlocked ? ordersBlockedReason : undefined}
                 onClick={(e) => {
                   e.stopPropagation()
                   onOpenLimitClose(position)
@@ -609,7 +635,9 @@ export const PositionCard = memo(function PositionCard({
               )}
               {canWrite && (
               <button
-                className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1"
+                className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={ordersBlocked}
+                title={ordersBlocked ? ordersBlockedReason : undefined}
                 onClick={handleCancelLimitClose}
               >
                 <span>❌</span> Cancel limit order
@@ -621,7 +649,8 @@ export const PositionCard = memo(function PositionCard({
               {canWrite && (
               <button
                 className="text-xs text-blue-400 hover:text-blue-300 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
-                disabled={exitPending}
+                disabled={exitPending || ordersBlocked}
+                title={ordersBlocked ? ordersBlockedReason : undefined}
                 onClick={(e) => {
                   e.stopPropagation()
                   onCheckSlippage(position.id)
@@ -632,7 +661,8 @@ export const PositionCard = memo(function PositionCard({
               )}
               <button
                 className="text-xs text-green-400 hover:text-green-300 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
-                disabled={exitPending}
+                disabled={exitPending || ordersBlocked}
+                title={ordersBlocked ? ordersBlockedReason : undefined}
                 onClick={(e) => {
                   e.stopPropagation()
                   onOpenLimitClose(position)
@@ -653,7 +683,9 @@ export const PositionCard = memo(function PositionCard({
           </button>
           {canWrite && (
           <button
-            className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+            className="text-xs text-emerald-400 hover:text-emerald-300 flex items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={ordersBlocked}
+            title={ordersBlocked ? ordersBlockedReason : undefined}
             onClick={(e) => {
               e.stopPropagation()
               onOpenAddFunds(position)

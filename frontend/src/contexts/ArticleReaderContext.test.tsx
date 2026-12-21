@@ -104,7 +104,7 @@ function articleIssueCalls() {
 
 async function startPlaylist() {
   await act(async () => {
-    ctxRef.startPlaylist(articles, 0, false, true, true)
+    ctxRef.startPlaylist(articles, 0, false, true)
   })
   await act(async () => {})
 }
@@ -250,5 +250,245 @@ describe('ArticleReaderContext offline wait', () => {
     expect(articleIssueCalls()).toHaveLength(0)
     expect(typeof ctxRef.offlineWaitMessage).toBe('string')
     expect(ctxRef.offlineWaitMessage).toMatch(/10 minutes/i)
+  })
+})
+
+describe('ArticleReaderContext Read Next', () => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let rerender: any = null
+  let three: ArticleItem[] = []
+
+  function makeThree(): ArticleItem[] {
+    return [1, 2, 3].map((n) => ({
+      id: n,
+      title: `Article ${n}`,
+      url: `https://example.com/${n}`,
+      source: 'x',
+      source_name: 'X',
+      published: null,
+      thumbnail: null,
+      summary: `Summary ${n}.`,
+      content: `Full text ${n}.`,
+    }))
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.clearAllMocks()
+    localStorage.clear()
+    three = makeThree()
+    Object.assign(ttsState, {
+      isLoading: false,
+      isPlaying: false,
+      isPaused: false,
+      isReady: false,
+      error: null,
+    })
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(ttsState as any).words = []
+    vi.mocked(authFetch).mockResolvedValue({ ok: true, json: async () => ({}) } as Response)
+    // @ts-expect-error jsdom stub
+    URL.createObjectURL = vi.fn(() => 'blob:mock')
+    // @ts-expect-error jsdom stub
+    URL.revokeObjectURL = vi.fn()
+    window.HTMLMediaElement.prototype.play = vi.fn(() => Promise.resolve()) as never
+    window.HTMLMediaElement.prototype.pause = vi.fn() as never
+    const res = render(
+      <ArticleReaderProvider>
+        <Harness />
+      </ArticleReaderProvider>,
+    )
+    rerender = res.rerender
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  async function rerenderProvider() {
+    await act(async () => {
+      rerender(
+        <ArticleReaderProvider>
+          <Harness />
+        </ArticleReaderProvider>,
+      )
+    })
+  }
+
+  // Simulate the current article finishing: playback had started (words
+  // loaded, TTS playing), then TTS goes idle — the auto-advance effect
+  // fires after its 1.5s delay.
+  async function finishCurrentArticle() {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    ;(ttsState as any).words = [{ text: 'Full', startTime: 0, endTime: 0.1 }]
+    ttsState.isPlaying = true
+    await rerenderProvider()
+    ttsState.isPlaying = false
+    await rerenderProvider()
+    await act(async () => {
+      vi.advanceTimersByTime(1500)
+    })
+    await act(async () => {})
+  }
+
+  async function syncFilteredSet(items: ArticleItem[]) {
+    await act(async () => {
+      ctxRef.setFilteredSet(items)
+    })
+  }
+
+  test('manual openArticle keeps Read Next on: finish advances to the next article', async () => {
+    await syncFilteredSet(three)
+    await act(async () => {
+      ctxRef.openArticle(three[0], three)
+    })
+    expect(ctxRef.currentIndex).toBe(0)
+    expect(ctxRef.readNext).toBe(true)
+
+    await finishCurrentArticle()
+
+    expect(ctxRef.currentIndex).toBe(1)
+    const calls = ttsMocks.loadAndPlay.mock.calls
+    expect(calls[calls.length - 1][0]).toBe('Full text 2.')
+  })
+
+  test('jump ahead re-anchors: finish ends the set, skipped articles are not replayed', async () => {
+    await syncFilteredSet(three)
+    await act(async () => {
+      ctxRef.openArticle(three[0], three)
+    })
+    await act(async () => {
+      ctxRef.playArticle(2)
+    })
+    expect(ctxRef.currentIndex).toBe(2)
+
+    await finishCurrentArticle()
+
+    expect(ctxRef.isPlaying).toBe(false)
+    expect(ctxRef.showMiniPlayer).toBe(false)
+    const texts = ttsMocks.loadAndPlay.mock.calls.map((c) => c[0])
+    expect(texts).not.toContain('Full text 2.')
+  })
+
+  test('jump back re-anchors: finish advances to the article after the jumped-back one', async () => {
+    await syncFilteredSet(three)
+    await act(async () => {
+      ctxRef.openArticle(three[2], three)
+    })
+    await act(async () => {
+      ctxRef.playArticle(0)
+    })
+    expect(ctxRef.currentIndex).toBe(0)
+
+    await finishCurrentArticle()
+
+    expect(ctxRef.currentIndex).toBe(1)
+    expect(ctxRef.currentArticle?.url).toBe(three[1].url)
+  })
+
+  test('finish on the last article of the set stops playback', async () => {
+    await syncFilteredSet(three)
+    await act(async () => {
+      ctxRef.openArticle(three[2], three)
+    })
+
+    await finishCurrentArticle()
+
+    expect(ctxRef.isPlaying).toBe(false)
+    expect(ctxRef.showMiniPlayer).toBe(false)
+  })
+
+  test('Read All composition: enabling Read Next and starting at the first article advances on finish', async () => {
+    await act(async () => {
+      ctxRef.setReadNext(false)
+    })
+    expect(ctxRef.readNext).toBe(false)
+
+    // The Read All button does exactly this pairing.
+    await act(async () => {
+      ctxRef.setReadNext(true)
+      ctxRef.startPlaylist(three, 0, false, true)
+    })
+    expect(ctxRef.readNext).toBe(true)
+
+    await finishCurrentArticle()
+    expect(ctxRef.currentIndex).toBe(1)
+  })
+
+  test('Read Next off: finish stops playback but keeps the mini player visible', async () => {
+    await syncFilteredSet(three)
+    await act(async () => {
+      ctxRef.openArticle(three[0], three)
+    })
+    await act(async () => {
+      ctxRef.setReadNext(false)
+    })
+
+    await finishCurrentArticle()
+
+    expect(ctxRef.currentIndex).toBe(0)
+    expect(ctxRef.isPlaying).toBe(false)
+    expect(ctxRef.showMiniPlayer).toBe(true)
+  })
+
+  test('Read Next persists: the setter writes localStorage and a fresh mount restores it', async () => {
+    await act(async () => {
+      ctxRef.setReadNext(false)
+    })
+    expect(localStorage.getItem('article-reader-read-next')).toBe('false')
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let ctx2: any = null
+    function Harness2() {
+      ctx2 = useArticleReader()
+      return null
+    }
+    render(
+      <ArticleReaderProvider>
+        <Harness2 />
+      </ArticleReaderProvider>,
+    )
+    expect(ctx2.readNext).toBe(false)
+  })
+
+  test('filter change re-anchors advance inside the new filtered set', async () => {
+    await syncFilteredSet(three)
+    await act(async () => {
+      ctxRef.openArticle(three[0], three)
+    })
+    // Article 2 is filtered out while article 1 is playing.
+    await syncFilteredSet([three[0], three[2]])
+
+    await finishCurrentArticle()
+
+    // The playlist adopts the new set, so "Now reading" stays truthful.
+    expect(ctxRef.playlist).toHaveLength(2)
+    expect(ctxRef.currentIndex).toBe(1)
+    expect(ctxRef.currentArticle?.url).toBe(three[2].url)
+  })
+
+  test('current article filtered out: finish plays the first article of the new set', async () => {
+    await syncFilteredSet(three)
+    await act(async () => {
+      ctxRef.openArticle(three[1], three)
+    })
+    await syncFilteredSet([three[0], three[2]])
+
+    await finishCurrentArticle()
+
+    expect(ctxRef.currentIndex).toBe(0)
+    expect(ctxRef.currentArticle?.url).toBe(three[0].url)
+    expect(ctxRef.isPlaying).toBe(true)
+  })
+
+  test('without a synced filtered set, finish advances within the playlist', async () => {
+    await act(async () => {
+      ctxRef.startPlaylist(three, 0, false, true)
+    })
+
+    await finishCurrentArticle()
+
+    expect(ctxRef.currentIndex).toBe(1)
   })
 })

@@ -12,7 +12,7 @@ TAG="${1:?usage: ship-rust.sh rust-X.Y.Z}"
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
 [ -z "$(git status --porcelain)" ] || { echo "working tree not clean"; exit 1; }
-[ "$(git describe --tags --exact-match 2>/dev/null)" = "$TAG" ] || { echo "HEAD is not at $TAG"; exit 1; }
+[ "$(git describe --tags --exact-match --match 'rust-[0-9]*.[0-9]*.[0-9]*' 2>/dev/null)" = "$TAG" ] || { echo "HEAD is not at $TAG"; exit 1; }
 export PATH="$HOME/.cargo/bin:$PATH"
 SSH_TARGET="${SSH_TARGET:-fedora.local}"
 

@@ -15,6 +15,7 @@ vi.mock('../services/api', () => ({
   },
   positionsApi: {
     getAll: vi.fn(),
+    getCompletedStats: vi.fn(),
   },
   authFetch: vi.fn(),
   accountValueApi: { getHistory: vi.fn() },
@@ -139,6 +140,15 @@ describe('Dashboard startup query deferral', () => {
         },
       ] as unknown as Awaited<ReturnType<typeof positionsApi.getAll>>
     })
+    vi.mocked(positionsApi.getCompletedStats).mockResolvedValue({
+      total_profit_btc: 0,
+      total_profit_usd: 10,
+      win_rate: 100,
+      total_trades: 1,
+      winning_trades: 1,
+      losing_trades: 0,
+      average_profit_usd: 10,
+    })
     vi.mocked(authFetch).mockResolvedValue({
       ok: true,
       json: () => Promise.resolve({ reserved_usd: 0, reserved_btc: 0 }),
@@ -161,7 +171,8 @@ describe('Dashboard startup query deferral', () => {
     await waitFor(() => {
       expect(botsApi.getAll).toHaveBeenCalledWith('7d', 7)
       expect(positionsApi.getAll).toHaveBeenCalledWith('open', 100, 7)
-      expect(positionsApi.getAll).toHaveBeenCalledWith('closed', 1000, 7)
+      expect(positionsApi.getAll).toHaveBeenCalledWith('closed', 100, 7)
+      expect(positionsApi.getCompletedStats).toHaveBeenCalledWith(7)
     })
 
     expect(transfersApi.getRecentSummary).not.toHaveBeenCalled()
@@ -315,7 +326,7 @@ describe('Dashboard startup query deferral', () => {
     render(<Dashboard onNavigate={vi.fn()} />, { wrapper: createWrapper() })
     const dashes = await screen.findAllByTitle(/Not computable: capital basis .*\(start value .* \+ net transfers .*\) is \u2264 0; check Transfers/,
       undefined, { timeout: 4000 })
-    expect(dashes.length).toBe(8) // 4 straight + 4 compounded cells, one shared tooltip
+    expect(dashes.length).toBe(14) // 7 straight + 7 compounded cells, one shared tooltip
     localStorage.removeItem('zenith-projected-rate-basis')
   }, 8000)
 

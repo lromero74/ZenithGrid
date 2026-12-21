@@ -19,12 +19,15 @@ from fastapi.responses import JSONResponse
 # Expected headers and their values.
 # Note: X-XSS-Protection is intentionally NOT set — modern browsers ignore/deprecated it
 # and in some cases it introduces vulnerabilities. CSP + X-Content-Type-Options replace it.
-# Note: CSP and HSTS are owned by nginx, not FastAPI — they are not asserted here.
+# Note: CSP, HSTS and Permissions-Policy are owned by nginx, not FastAPI —
+# they are not asserted here. Permissions-Policy moved to nginx because it is
+# the only setter present on every path (static files, the WebSocket
+# handshake, and API routes served by the Rust backend, whose middleware sets
+# no headers); when FastAPI set it too, proxied API responses carried it twice.
 EXPECTED_HEADERS = {
     "x-content-type-options": "nosniff",
     "x-frame-options": "DENY",
     "referrer-policy": "strict-origin-when-cross-origin",
-    "permissions-policy": "geolocation=(), microphone=(), camera=(), payment=()",
 }
 
 
@@ -76,7 +79,7 @@ class TestSecurityHeadersMiddleware:
     """Tests for SecurityHeadersMiddleware."""
 
     def test_security_headers_present_on_success(self, client):
-        """Happy path: all 4 security headers are set on a 200 response."""
+        """Happy path: all 3 security headers are set on a 200 response."""
         response = client.get("/ok")
         assert response.status_code == 200
         for header, value in EXPECTED_HEADERS.items():
@@ -112,6 +115,13 @@ class TestSecurityHeadersMiddleware:
             assert header in response.headers, (
                 f"Missing security header: {header}"
             )
+
+    def test_permissions_policy_is_not_set_by_the_middleware(self, client):
+        """Permissions-Policy is owned by nginx (single setter): if the app
+        set it too, proxied API responses would carry the header twice."""
+        response = client.get("/ok")
+        assert response.status_code == 200
+        assert "permissions-policy" not in response.headers
 
 
 def test_server_timing_header_reports_application_duration(timing_client):

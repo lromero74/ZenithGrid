@@ -26,7 +26,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        # windows-2022, not windows-latest: the windows-latest image pairs
+        # the VS2026 STL (which requires Clang 22+) with Clang 20, so
+        # clang-cl cannot compile anything against it (STL1000, caught by
+        # the preflight step below). windows-2022's VS2022 STL accepts its
+        # image Clang. Revisit when windows-latest ships Clang 22+.
+        os: [macos-latest, windows-2022, ubuntu-latest]
     defaults:
       run:
         shell: bash
@@ -49,9 +54,35 @@ jobs:
       - name: Set up MSVC (Windows only)
         if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+
+      # The Nuitka builds compile the generated C with clang-cl on Windows
+      # (MSVC dies with C1002 on the giant generated files). Prove early --
+      # before the hour-long builds -- that this image's clang-cl can
+      # actually consume the MSVC STL headers; if a future image's clang is
+      # incompatible, this step fails in seconds instead.
+      - name: Preflight clang-cl against the MSVC STL (Windows only)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'stl_preflight.cpp'
+          $exe = Join-Path $env:RUNNER_TEMP 'stl_preflight.exe'
+          Set-Content -Path $src -Value '#include <vector>','#include <string>','int main() { std::vector<std::string> v; v.emplace_back("ok"); return v.size() == 1 ? 0 : 1; }'
+          clang-cl /std:c++17 /EHsc $src /Fe:$exe
+          if ($LASTEXITCODE -ne 0) { throw "clang-cl STL preflight compile failed" }
+          & $exe
+          if ($LASTEXITCODE -ne 0) { throw "clang-cl STL preflight run failed" }
+
+      # Fresh Nuitka onefile executables are routinely flagged by Defender
+      # real-time protection and terminated seconds after launch, which
+      # looks exactly like a crashed verify step. Exclude the workspace
+      # (GitHub runners run as admin, so this is allowed).
+      - name: Exclude workspace from Windows Defender
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: Add-MpPreference -ExclusionPath $env:GITHUB_WORKSPACE
       - name: Install system build tools (Linux only)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y build-essential patchelf
+        run: sudo apt-get update && sudo apt-get install -y build-essential patchelf clang
 
       - name: Bake installer version
         shell: bash
@@ -94,7 +125,40 @@ jobs:
           else
             cp deployment/dist-binary/zenithgrid-installer "dist-artifacts/zenithgrid-installer-${OS_TAG}-${ARCH_TAG}"
           fi
-          (cd deployment/dist-binary && zip -qr "$GITHUB_WORKSPACE/dist-artifacts/zenithgrid-app-${OS_TAG}-${ARCH_TAG}.zip" zenithgrid)
+          if [ "$OS_TAG" = "windows" ]; then
+            # Git Bash on the Windows image has no `zip` binary; PowerShell's
+            # Compress-Archive is the built-in equivalent and produces the
+            # same layout (the zenithgrid folder as the top-level entry).
+            # Stop any leftover build/verify processes first: a surviving
+            # zenithgrid.exe locks the file, and Compress-Archive's failure
+            # to read it is a non-terminating error by default -- the Dec 17
+            # proof run went green with no app zip in the artifact that
+            # way. $ErrorActionPreference='Stop' makes the failure fatal,
+            # and the archive is retried once after a settle delay.
+            (cd deployment/dist-binary && powershell.exe -NoProfile -Command "\$ErrorActionPreference = 'Stop'; Stop-Process -Name zenithgrid,zenithgrid-installer -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; try { Compress-Archive -Path zenithgrid -DestinationPath '$GITHUB_WORKSPACE/dist-artifacts/zenithgrid-app-${OS_TAG}-${ARCH_TAG}.zip' } catch { Start-Sleep -Seconds 5; Compress-Archive -Path zenithgrid -DestinationPath '$GITHUB_WORKSPACE/dist-artifacts/zenithgrid-app-${OS_TAG}-${ARCH_TAG}.zip' }")
+          else
+            (cd deployment/dist-binary && zip -qr "$GITHUB_WORKSPACE/dist-artifacts/zenithgrid-app-${OS_TAG}-${ARCH_TAG}.zip" zenithgrid)
+          fi
+          # Never upload a partial artifact set: assert the installer AND
+          # the app zip both exist and are non-trivial (a real app zip is
+          # 150 MB+; the 50 MB floor only trips on a broken package).
+          if [ "$OS_TAG" = "windows" ]; then
+            INSTALLER_FILE="dist-artifacts/zenithgrid-installer-${OS_TAG}-${ARCH_TAG}.exe"
+          else
+            INSTALLER_FILE="dist-artifacts/zenithgrid-installer-${OS_TAG}-${ARCH_TAG}"
+          fi
+          APP_ZIP="dist-artifacts/zenithgrid-app-${OS_TAG}-${ARCH_TAG}.zip"
+          for f in "$INSTALLER_FILE" "$APP_ZIP"; do
+            if [ ! -s "$f" ]; then
+              echo "::error::packaging produced no $f -- refusing to upload a partial artifact set"
+              exit 1
+            fi
+          done
+          APP_ZIP_BYTES=$(wc -c < "$APP_ZIP")
+          if [ "$APP_ZIP_BYTES" -lt 50000000 ]; then
+            echo "::error::$APP_ZIP is only $APP_ZIP_BYTES bytes -- refusing to upload a partial artifact set"
+            exit 1
+          fi
           ls -la dist-artifacts/
 
       - name: Upload artifacts
@@ -109,12 +173,39 @@ jobs:
     needs: [build]
     if: github.ref_type == 'tag' && github.event.inputs.dry_run != 'true'
     runs-on: ubuntu-latest
+    env:
+      # This job never checks out the repo, so gh has no git working tree
+      # to infer the repository from and dies with "fatal: not a git
+      # repository". Name the repo explicitly for every gh call below.
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Download all artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist-artifacts
           merge-multiple: true
+
+      # Never publish a partial set: a build leg can go green while its
+      # app zip is missing (the Dec 17 Windows proof run did). Require
+      # every OS's app zip in the merged artifacts before releasing.
+      - name: Verify complete artifact set
+        run: |
+          for os in windows macos linux; do
+            if ! compgen -G "dist-artifacts/zenithgrid-app-${os}-*.zip" > /dev/null; then
+              echo "::error::no app zip for $os in the merged artifacts -- refusing to publish a partial release"
+              exit 1
+            fi
+          done
+          ls -la dist-artifacts/
+
+      # The installers are unsigned; publish checksums so a download can be
+      # verified against the release before anyone bypasses Gatekeeper /
+      # SmartScreen on its word. Standard format: `sha256sum -c SHA256SUMS`.
+      - name: Generate SHA256SUMS
+        run: |
+          cd dist-artifacts
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
 
       - name: Create GitHub release with installers
         env:
@@ -123,5 +214,5 @@ jobs:
           ls -la dist-artifacts/
           gh release create '${{ github.ref_name }}' \
             --title 'ZenithGrid installers ${{ github.ref_name }}' \
-            --notes "Standalone installers for macOS, Windows, and Linux, plus the matching app binaries. Unsigned builds — see README for Gatekeeper/SmartScreen bypass steps." \
+            --notes "Standalone installers for macOS, Windows, and Linux, plus the matching app binaries. Unsigned builds — verify your download against SHA256SUMS, then see README for Gatekeeper/SmartScreen bypass steps." \
             dist-artifacts/* || gh release upload '${{ github.ref_name }}' dist-artifacts/* --clobber

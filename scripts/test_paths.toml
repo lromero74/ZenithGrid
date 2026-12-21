@@ -90,6 +90,12 @@ suites = {}
 globs = ["deployment/**"]
 suites = { backend = ["tests/deployment"] }
 
+# Toolchain pin files: read by deployment/bootstrap-host.sh, whose tests
+# assert their contents (tests/deployment/test_bootstrap_host.py).
+[[rule]]
+globs = ["rust-toolchain.toml", "frontend/.nvmrc"]
+suites = { backend = ["tests/deployment/test_bootstrap_host.py"] }
+
 [[rule]]
 globs = ["scripts/select_tests.py", "scripts/test_paths.toml"]
 suites = { backend = ["tests/test_select_tests.py"] }
@@ -112,7 +118,7 @@ suites = { backend = ["tests/test_installer_engine.py", "tests/test_gui_setup.py
 
 [[rule]]
 globs = ["docs/**", "*.md", ".claude/**", ".github/**", "frontend/public/**", "frontend/releases/**",
-         ".gitignore", "LICENSE*"]
+         ".gitignore", "LICENSE*", ".gitleaks.toml"]
 suites = {}
 
 # Aggregate tests: assertions over the WHOLE tree (or a scanned subset of it)
@@ -182,6 +188,7 @@ tests = ["tests/deployment/test_contract_canary_runner.py", "tests/contract/test
 "tests/test_check_release_lineage.py" = "loads scripts/check_release_lineage.py by name; already covered by the scripts/** referencing rule"
 "tests/test_cut_release.py" = "loads scripts/cut_release.py by name; already covered by the scripts/** referencing rule"
 "tests/test_prune_parity_clusters.py" = "loads scripts/prune_parity_clusters.py by name; already covered by the scripts/** referencing rule"
+"tests/test_gen_bot_strategy_data.py" = "loads scripts/gen_bot_strategy_data.py by path; already covered by the scripts/** referencing rule"
 "tests/test_check_bench_presence.py" = "loads scripts/check_bench_presence.py by path; already covered by the scripts/** referencing rule"
 "tests/research/test_backfill_candles.py" = "loads scripts/research/backfill_candles.py by path; already covered by the scripts/** referencing rule"
 "tests/research/test_quant_sim.py" = "loads scripts/research/quant/{loader,sim,indicators,search}.py by path; already covered by the scripts/** referencing rule"

@@ -1,4 +1,5 @@
 import { Balances } from '../../../types'
+import { formatUsd } from '../../../utils/numberFormat'
 import { useState, useEffect, useMemo } from 'react'
 
 export interface CompletedStats {
@@ -142,7 +143,7 @@ export const OverallStatsPanel = ({ stats, completedStats, realizedPnL, balances
           <span key={currency} className={amount >= 0 ? 'text-green-400' : 'text-red-400'}>
             {i > 0 && <span className="text-slate-500">, </span>}
             {isUsdLike(currency)
-              ? `${amount >= 0 ? '+' : '-'}$${Math.abs(amount).toFixed(2)}`
+              ? `${amount >= 0 ? '+' : ''}${formatUsd(amount)}`
               : `${amount >= 0 ? '+' : ''}${amount.toFixed(8)}`}
             {' '}{currency}
           </span>

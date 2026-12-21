@@ -144,7 +144,7 @@ def seed_news(database):
         SELECT 'fear_greed', 50 + (g % 10), now()-interval '10 days' + g*interval '6 hours'
         FROM generate_series(0,39) g;
         """,
-        db="zenith_parity_seed",
+        db=pgcluster.SEED_DB,
     )
     IMG_DIR.mkdir(parents=True, exist_ok=True)
     (IMG_DIR / "shot.webp").write_bytes(b"RIFF....WEBP")

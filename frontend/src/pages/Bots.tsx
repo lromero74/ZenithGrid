@@ -1,5 +1,6 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { useLocation } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
 import { Bot, StrategyConfig } from '../types'
 import { Plus, Activity, Building2, Wallet, Upload, ClipboardPaste, X, CheckCircle, AlertCircle, Rocket } from 'lucide-react'
 import { useConfirm } from '../contexts/ConfirmContext'
@@ -24,6 +25,7 @@ import { BotFormModal } from './bots/components/BotFormModal'
 import { BotListItem } from './bots/components/BotListItem'
 import { botsApi } from '../services/api'
 import { LinkBotModal, SyncBotsModal } from './bots/components/BotLinkModals'
+import { syncSiblingsFromBots } from './bots/components/botLinkUtils'
 import { QuickStartBotModal } from './bots/components/QuickStartBotModal'
 import type { SampleBot } from './bots/data/sampleBots'
 import { usePermission } from '../hooks/usePermission'
@@ -174,21 +176,32 @@ function Bots() {
     sellAllPositions
   } = useBotMutations({ selectedAccount, bots, setShowModal, resetForm, onCloneSuccess: handleCloneSuccess, projectionTimeframe: projectionBasis })
 
-  // Manual-sync link groups: link_group_id -> member bots (for sync targets).
-  const botsByLinkGroup = useMemo(() => {
-    const groups = new Map<string, Bot[]>()
-    for (const b of bots) {
-      if (!b.link_group_id) continue
-      const members = groups.get(b.link_group_id) ?? []
-      members.push(b)
-      groups.set(b.link_group_id, members)
-    }
-    return groups
-  }, [bots])
+  // Manual-sync link groups span accounts, but `bots` above is scoped to
+  // the selected account, so cross-account counterparts never appear in
+  // it. Fetch every account's bots while the sync dialog is open for a
+  // linked bot and derive siblings from that list; the server remains
+  // the authority on preview and submit.
+  const {
+    data: allBots,
+    isLoading: syncSiblingsLoading,
+    isError: syncSiblingsError,
+  } = useQuery({
+    queryKey: ['bots', 'all-accounts', projectionBasis],
+    queryFn: () => botsApi.getAll(projectionBasis),
+    enabled: syncModalBot != null && !!syncModalBot.link_group_id,
+  })
 
   const syncSiblingsOf = (bot: Bot): Bot[] =>
-    (bot.link_group_id ? botsByLinkGroup.get(bot.link_group_id) ?? [] : [])
-      .filter((b) => b.id !== bot.id)
+    syncSiblingsFromBots(bot, allBots ?? bots)
+
+  // Stable identity: an inline arrow here re-created the preview fetch
+  // on every Bots re-render (price/bot polling), blanking and resizing
+  // the sync modal while its preview re-evaluated.
+  const fetchBotSyncPreview = useCallback(
+    (id: number, scope: 'all' | 'definition') =>
+      botsApi.getBotSyncPreview(id, { scope }),
+    [],
+  )
 
   const handleUnlinkBot = async (bot: Bot) => {
     if (await confirm({
@@ -709,6 +722,8 @@ function Bots() {
           isOpen={syncModalBot !== null}
           bot={syncModalBot}
           siblings={syncSiblingsOf(syncModalBot)}
+          siblingsLoading={syncSiblingsLoading}
+          siblingsError={syncSiblingsError}
           accounts={accounts}
           onClose={() => setSyncModalBot(null)}
           onSubmit={(targetBotIds, acknowledgeLiveRisk, scope) => {
@@ -719,7 +734,7 @@ function Bots() {
             setSyncModalBot(null)
           }}
           isPending={syncBotToLinked.isPending}
-          fetchPreview={(id, scope) => botsApi.getBotSyncPreview(id, { scope })}
+          fetchPreview={fetchBotSyncPreview}
         />
       )}
 

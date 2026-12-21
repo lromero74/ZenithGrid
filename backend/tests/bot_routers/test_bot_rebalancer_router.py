@@ -3,7 +3,7 @@ Tests for the Bot Budget Rebalancer router.
 
 Covers:
 - GET /api/bots/rebalancer?account_id=... returns bots grouped by quote currency
-- PUT /api/bots/rebalancer saves group settings and writes bot.budget_percentage
+- PUT /api/bots/rebalancer saves group settings and rebalancer fields only (never bot.budget_percentage)
 - Validation: sum > max_total_pct → 400, max_total_pct > 150 → 400
 - Auth: wrong account → 404/403
 - Upsert: saving twice updates existing group, doesn't duplicate
@@ -332,13 +332,15 @@ class TestGetRebalancerState:
 
 class TestSaveRebalancer:
     @pytest.mark.asyncio
-    async def test_save_rebalancer_writes_budget_percentage(self, db_session):
-        """PUT saves group and writes bot.budget_percentage for enabled bots."""
+    async def test_save_rebalancer_does_not_write_budget_percentage(self, db_session):
+        """PUT saves group + rebalancer fields but never bot.budget_percentage."""
         user = await _create_user(db_session)
         account = await _create_account(db_session, user)
         bot = await _create_bot(
             db_session, user, account, name="Bot USDC", product_ids=["ETH-USDC"]
         )
+        bot.budget_percentage = 33.0  # User-set value, different from the target below
+        await db_session.flush()
 
         payload = {
             "account_id": account.id,
@@ -363,7 +365,7 @@ class TestSaveRebalancer:
         await db_session.refresh(bot)
         assert bot.bot_rebalancer_enabled is True
         assert bot.bot_rebalancer_target_pct == 60.0
-        assert bot.budget_percentage == 60.0
+        assert bot.budget_percentage == 33.0
 
     @pytest.mark.asyncio
     async def test_save_rebalancer_toggles_adaptive_without_touching_it_when_omitted(
@@ -418,6 +420,77 @@ class TestSaveRebalancer:
             response = await client.put("/api/bots/rebalancer", json=payload(False))
             assert response.status_code == 200
             assert await adaptive_flag() is False
+
+    @pytest.mark.asyncio
+    async def test_save_rebalancer_toggles_deal_exchange_without_touching_it_when_omitted(
+        self, db_session
+    ):
+        """Step 1f: PUT sets deal_exchange_enabled explicitly, leaves it alone when omitted.
+
+        Mirrors the adaptive_enabled pattern: absent = unchanged (both
+        stored states), explicit true sets it, explicit false clears it,
+        and GET reflects the saved value.
+        """
+        from sqlalchemy import select
+
+        user = await _create_user(db_session)
+        account = await _create_account(db_session, user)
+        bot = await _create_bot(
+            db_session, user, account, name="Bot USDC", product_ids=["ETH-USDC"]
+        )
+
+        def payload(flag=_SENTINEL):
+            body = {
+                "account_id": account.id,
+                "base_currency": "USDC",
+                "max_total_pct": 100.0,
+                "overweight_tolerance_pct": 5.0,
+                "bots": [
+                    {"bot_id": bot.id, "enabled": True, "target_pct": 60.0}
+                ],
+            }
+            if flag is not _SENTINEL:
+                body["deal_exchange_enabled"] = flag
+            return body
+
+        async def stored_flag():
+            res = await db_session.execute(
+                select(BotRebalancerGroup).where(
+                    BotRebalancerGroup.account_id == account.id,
+                    BotRebalancerGroup.base_currency == "USDC",
+                )
+            )
+            return res.scalar_one().deal_exchange_enabled
+
+        app = _build_app(db_session, user)
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # Absent on a fresh group: stays off (column default).
+            response = await client.put("/api/bots/rebalancer", json=payload())
+            assert response.status_code == 200
+            assert await stored_flag() is False
+
+            # Explicit true sets it; GET reflects the saved value.
+            response = await client.put("/api/bots/rebalancer", json=payload(True))
+            assert response.status_code == 200
+            assert await stored_flag() is True
+            response = await client.get(
+                "/api/bots/rebalancer", params={"account_id": account.id}
+            )
+            assert response.status_code == 200
+            groups = {g["base_currency"]: g for g in response.json()}
+            assert groups["USDC"]["deal_exchange_enabled"] is True
+
+            # Omitted preserves the stored true.
+            response = await client.put("/api/bots/rebalancer", json=payload())
+            assert response.status_code == 200
+            assert await stored_flag() is True
+
+            # Explicit false clears it.
+            response = await client.put("/api/bots/rebalancer", json=payload(False))
+            assert response.status_code == 200
+            assert await stored_flag() is False
 
     @pytest.mark.asyncio
     async def test_save_rebalancer_sets_keeps_and_rejects_intensity(
@@ -612,7 +685,9 @@ class TestSaveRebalancer:
         assert group.max_total_pct == 120.0
 
         await db_session.refresh(bot)
-        assert bot.budget_percentage == 80.0
+        # Save never writes budget_percentage: it stays at its created value
+        # even though the slot targets moved 40.0 -> 80.0 across the two saves.
+        assert bot.budget_percentage == 0.0
 
     @pytest.mark.asyncio
     async def test_save_rebalancer_disabled_bot_not_written(self, db_session):

@@ -28,6 +28,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
 use chrono::NaiveDateTime;
+use rust_decimal::Decimal;
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -85,6 +86,7 @@ pub fn router() -> Router<AppState> {
             "/api/bots/rebalancer",
             get(get_rebalancer_state).put(save_rebalancer),
         )
+        .route("/api/bots/rebalancer/ledger", get(get_deal_exchange_ledger))
         .route("/api/bots/validate-config", post(validate_bot_config))
         .route(
             "/api/bots/{bot_id}",
@@ -301,7 +303,8 @@ async fn writable_bot(state: &AppState, user_id: i32, bot_id: i64) -> ApiResult<
 /// Junction-table pairs for a bot (may be empty).
 async fn bot_junction_pairs(state: &AppState, bot_id: i32) -> ApiResult<Vec<String>> {
     let rows: Vec<(String,)> = sqlx::query_as(
-        "SELECT product_id FROM trading.bot_products WHERE bot_id = $1 ORDER BY product_id",
+        "SELECT product_id FROM trading.bot_products \
+         WHERE bot_id = $1 AND NOT deselected ORDER BY product_id",
     )
     .bind(bot_id)
     .fetch_all(&state.db)
@@ -2031,20 +2034,32 @@ async fn update_bot(
     .execute(&state.db)
     .await?;
     if let Some(j) = junction_v {
-        sqlx::query("DELETE FROM trading.bot_products WHERE bot_id = $1")
+        // Selected pairs flip deselected off; unselected rows stay as
+        // deselection memory (deleting them lets the pair monitor
+        // resurrect the pairs as "new" listings).
+        let selected: Vec<&str> = j
+            .iter()
+            .map(String::as_str)
+            .filter(|p| !p.is_empty())
+            .collect();
+        sqlx::query(
+            "UPDATE trading.bot_products SET deselected = NOT (product_id = ANY($2)) \
+             WHERE bot_id = $1",
+        )
+        .bind(bot.id)
+        .bind(&selected)
+        .execute(&state.db)
+        .await?;
+        for pid in &selected {
+            sqlx::query(
+                "INSERT INTO trading.bot_products (bot_id, product_id, created_at) VALUES ($1, $2, $3) \
+                 ON CONFLICT (bot_id, product_id) DO NOTHING",
+            )
             .bind(bot.id)
+            .bind(pid)
+            .bind(now)
             .execute(&state.db)
             .await?;
-        for pid in &j {
-            if pid.is_empty() {
-                continue;
-            }
-            sqlx::query("INSERT INTO trading.bot_products (bot_id, product_id, created_at) VALUES ($1, $2, $3)")
-                .bind(bot.id)
-                .bind(pid)
-                .bind(now)
-                .execute(&state.db)
-                .await?;
         }
     }
 
@@ -2092,6 +2107,30 @@ async fn delete_bot(
     if open.is_some() {
         return Err(ApiError::bad_request(
             "Cannot delete bot with open positions. Close positions first.",
+        ));
+    }
+
+    // Deal-exchange history blocks deletion BEFORE any change: the
+    // append-only ledger RESTRICT-references bots as borrower (events)
+    // and lender (legs) — reversed loans included — so without this
+    // check the DELETE would fail only after the release below had run.
+    let as_borrower: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM trading.deal_exchange_events WHERE borrower_bot_id = $1 LIMIT 1",
+    )
+    .bind(bot.id)
+    .fetch_optional(&state.db)
+    .await?;
+    let as_lender: Option<(i64,)> = sqlx::query_as(
+        "SELECT id FROM trading.deal_exchange_legs WHERE lender_bot_id = $1 LIMIT 1",
+    )
+    .bind(bot.id)
+    .fetch_optional(&state.db)
+    .await?;
+    if as_borrower.is_some() || as_lender.is_some() {
+        return Err(ApiError::new(
+            axum::http::StatusCode::CONFLICT,
+            "Cannot delete bot with deal-exchange history. \
+             Bots that have borrowed or lent deals cannot be deleted.",
         ));
     }
 
@@ -2479,8 +2518,11 @@ async fn get_bot_stats(
     // Budget via the shared math: paper accounts resolve a DB-priced
     // aggregate (like Python's paper client); keyed live accounts have no
     // fetchable client here, mirroring the offline client-build failure.
-    // Python swallows every failure inside this endpoint into the
-    // `{false, 0.0}` fallback, so resolution errors become `None` here.
+    // Python's endpoint wraps client resolution + the budget calc in one
+    // try: any failure there marks the budget UNKNOWN (`null`/`null` with
+    // `budget_data_available: false`, CQ H3) — never a healthy 0.0/false.
+    // Only a resolved paper aggregate reaches `calculate_budget_utilization`
+    // (whose own unavailable result keeps the concrete 0.0/false values).
     let aggregate = match bot.account_id {
         Some(aid) => {
             let paper: Option<(i32,)> = sqlx::query_as(
@@ -2502,7 +2544,18 @@ async fn get_bot_stats(
         .filter(|p| p.status.as_deref() == Some("open"))
         .collect();
     let prices: HashMap<String, f64> = HashMap::new();
-    let budget = calculate_budget_utilization(&bot, &quote, &open_refs, &prices, aggregate)?;
+    let (insufficient_funds, budget_utilization, budget_available) = match aggregate {
+        Some(value) => {
+            let budget =
+                calculate_budget_utilization(&bot, &quote, &open_refs, &prices, Some(value))?;
+            (
+                json!(budget.insufficient),
+                json!(budget.utilization),
+                budget.available,
+            )
+        }
+        None => (Value::Null, Value::Null, false),
+    };
     Ok(Json(json!({
         "total_positions": total,
         "open_positions": open_count,
@@ -2512,8 +2565,9 @@ async fn get_bot_stats(
         "total_profit_quote": no_neg_zero(total_profit),
         "quote_currency": quote,
         "win_rate": no_neg_zero(win_rate),
-        "insufficient_funds": budget.insufficient,
-        "budget_utilization_percentage": budget.utilization,
+        "insufficient_funds": insufficient_funds,
+        "budget_utilization_percentage": budget_utilization,
+        "budget_data_available": budget_available,
     })))
 }
 
@@ -4179,6 +4233,7 @@ async fn get_worst_case_minimum(
 
 #[derive(sqlx::FromRow)]
 struct RebalancerGroupRow {
+    id: i32,
     base_currency: String,
     max_total_pct: f64,
     overweight_tolerance_pct: f64,
@@ -4205,6 +4260,9 @@ struct RebalancerGroupRow {
     dm_calm_streak: Option<i32>,
     dm_state: Option<String>,
     dm_computed_at: Option<NaiveDateTime>,
+    // Deal-exchange flag (migration 121): served on the GET alongside the
+    // per-bot derived figures (see derive_exchange_states).
+    deal_exchange_enabled: bool,
 }
 
 /// Zero blocked ids, scale survivors pro-rata to preserve the total.
@@ -4322,6 +4380,489 @@ async fn effective_rebalancer_weights(
         .collect()
 }
 
+// ---------------------------------------------------------------------------
+// Deal-exchange derivation (Step 1d): exact mirror of
+// app/services/rebalance/deal_exchange.py::derive_state, fed by the same
+// account+group-scoped ledger read as deal_exchange_db.load_exchange_events.
+//
+// Point values are exact rationals (committee Q6, migration 122): the
+// ledger's *_frac columns carry the canonical str(Fraction) text and are
+// the derivation's source; the numeric(12,6) columns are rounded display
+// copies, read only for pre-122 rows whose *_frac is NULL. Arithmetic is
+// a reduced i128 rational (Frac below), so this replay produces exactly
+// the rationals Python's Fraction replay produces — no decimal or float
+// drift. The derivation replays the full append-only ledger: borrows add,
+// giveback_reversals subtract exactly what their legs record as restored,
+// unknown kinds are ignored (forward-compat, like Python). Any parse or
+// arithmetic failure fails soft: the whole derivation returns None and
+// callers serve nulls, never a fabricated number.
+// ---------------------------------------------------------------------------
+
+/// Reduced exact rational, denominator > 0. Addition cross-cancels by
+/// gcd BEFORE multiplying, so intermediates stay near the reduced
+/// result; all ops are checked and return None on overflow (ledger
+/// values are <= a few hundred points with denominators from decimal
+/// target strings, so i128 headroom is several orders of magnitude —
+/// the checked ops exist so the theoretical case fails soft, never
+/// wraps).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Frac {
+    num: i128,
+    den: i128,
+}
+
+impl Default for Frac {
+    fn default() -> Self {
+        Frac { num: 0, den: 1 }
+    }
+}
+
+fn gcd_i128(a: i128, b: i128) -> i128 {
+    let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a as i128
+}
+
+impl Frac {
+    fn new(num: i128, den: i128) -> Option<Frac> {
+        if den == 0 {
+            return None;
+        }
+        if num == 0 {
+            return Some(Frac::default());
+        }
+        let g = gcd_i128(num, den);
+        let (mut n, mut d) = (num / g, den / g);
+        if d < 0 {
+            n = n.checked_neg()?;
+            d = -d;
+        }
+        Some(Frac { num: n, den: d })
+    }
+
+    /// Parse the canonical str(Fraction) text: "n" or "n/d".
+    fn parse(text: &str) -> Option<Frac> {
+        match text.split_once('/') {
+            Some((n, d)) => Frac::new(n.trim().parse().ok()?, d.trim().parse().ok()?),
+            None => Frac::new(text.trim().parse().ok()?, 1),
+        }
+    }
+
+    /// Exact value of a Decimal: mantissa / 10^scale.
+    fn from_decimal(d: Decimal) -> Option<Frac> {
+        let den = 10i128.checked_pow(d.scale())?;
+        Frac::new(d.mantissa(), den)
+    }
+
+    /// The stored value of one ledger field (Q6): the *_frac text when
+    /// present, else the Numeric column's text (pre-122 rows).
+    fn from_stored(frac: &Option<String>, numeric_text: &str) -> Option<Frac> {
+        match frac {
+            Some(text) => Frac::parse(text),
+            None => Frac::from_decimal(dec_from_text(numeric_text)),
+        }
+    }
+
+    fn add(self, other: Frac) -> Option<Frac> {
+        let g = gcd_i128(self.den, other.den);
+        let (d1, d2) = (self.den / g, other.den / g);
+        let n = self
+            .num
+            .checked_mul(d2)?
+            .checked_add(other.num.checked_mul(d1)?)?;
+        let d = d1.checked_mul(other.den)?;
+        Frac::new(n, d)
+    }
+
+    fn sub(self, other: Frac) -> Option<Frac> {
+        self.add(Frac {
+            num: other.num.checked_neg()?,
+            den: other.den,
+        })
+    }
+
+    fn to_f64(self) -> f64 {
+        self.num as f64 / self.den as f64
+    }
+}
+
+/// One ledger field as an f64 for a display response: the exact stored
+/// value (Q6), converted only at the response edge.
+fn stored_to_f64(frac: &Option<String>, numeric_text: &str) -> f64 {
+    Frac::from_stored(frac, numeric_text).map_or(0.0, Frac::to_f64)
+}
+
+#[derive(sqlx::FromRow)]
+struct ExchangeEventRow {
+    id: i64,
+    kind: String,
+    borrower_bot_id: i32,
+    borrower_points: String,
+    borrower_points_frac: Option<String>,
+}
+
+#[derive(sqlx::FromRow)]
+struct ExchangeLegRow {
+    event_id: i64,
+    lender_bot_id: i32,
+    slots: i32,
+    points: String,
+    dust_spent: String,
+    dust_created: String,
+    points_frac: Option<String>,
+    dust_spent_frac: Option<String>,
+    dust_created_frac: Option<String>,
+}
+
+#[derive(Clone, Default)]
+struct ExchangeDerived {
+    net_borrowed_slots: i64,
+    points_gained: Frac,
+    points_surrendered: Frac,
+    dust_balance: Frac,
+    effective_pct: Frac,
+}
+
+fn dec_from_text(text: &str) -> Decimal {
+    text.parse::<Decimal>().unwrap_or(Decimal::ZERO)
+}
+
+fn dec_to_f64(d: Decimal) -> f64 {
+    d.to_string().parse::<f64>().unwrap_or(0.0)
+}
+
+/// Replay the group's ledger events over `bots` (the derivation's
+/// participants: target % via Python's str(float) repr, like the counting
+/// resolver). Bots with no ledger rows derive to their configured values.
+fn derive_exchange_states(
+    events: &[ExchangeEventRow],
+    legs: &[ExchangeLegRow],
+    bots: &[&BotRow],
+) -> Option<HashMap<i32, ExchangeDerived>> {
+    let mut legs_by_event: HashMap<i64, Vec<&ExchangeLegRow>> = HashMap::new();
+    for leg in legs {
+        legs_by_event.entry(leg.event_id).or_default().push(leg);
+    }
+    let mut gained: HashMap<i32, Frac> = HashMap::new();
+    let mut surrendered: HashMap<i32, Frac> = HashMap::new();
+    let mut dust: HashMap<i32, Frac> = HashMap::new();
+    let mut net: HashMap<i32, i64> = HashMap::new();
+    for event in events {
+        let sign: i64 = match event.kind.as_str() {
+            "borrow" => 1,
+            "giveback_reversal" => -1,
+            _ => continue,
+        };
+        let borrower_points =
+            Frac::from_stored(&event.borrower_points_frac, &event.borrower_points)?;
+        let gained_entry = gained.entry(event.borrower_bot_id).or_default();
+        *gained_entry = if sign > 0 {
+            gained_entry.add(borrower_points)?
+        } else {
+            gained_entry.sub(borrower_points)?
+        };
+        *net.entry(event.borrower_bot_id).or_default() += sign;
+        if let Some(event_legs) = legs_by_event.get(&event.id) {
+            for leg in event_legs {
+                let points = Frac::from_stored(&leg.points_frac, &leg.points)?;
+                let surrendered_entry = surrendered.entry(leg.lender_bot_id).or_default();
+                *surrendered_entry = if sign > 0 {
+                    surrendered_entry.add(points)?
+                } else {
+                    surrendered_entry.sub(points)?
+                };
+                let dust_delta = Frac::from_stored(&leg.dust_created_frac, &leg.dust_created)?
+                    .sub(Frac::from_stored(&leg.dust_spent_frac, &leg.dust_spent)?)?;
+                let dust_entry = dust.entry(leg.lender_bot_id).or_default();
+                *dust_entry = if sign > 0 {
+                    dust_entry.add(dust_delta)?
+                } else {
+                    dust_entry.sub(dust_delta)?
+                };
+                *net.entry(leg.lender_bot_id).or_default() -= sign * i64::from(leg.slots);
+            }
+        }
+    }
+    let mut out = HashMap::new();
+    for bot in bots {
+        let target = match bot.bot_rebalancer_target_pct {
+            Some(t) => Frac::from_decimal(dec_from_text(&py_repr_float(t)))?,
+            None => Frac::default(),
+        };
+        let g = gained.get(&bot.id).copied().unwrap_or_default();
+        let s = surrendered.get(&bot.id).copied().unwrap_or_default();
+        out.insert(
+            bot.id,
+            ExchangeDerived {
+                net_borrowed_slots: net.get(&bot.id).copied().unwrap_or(0),
+                points_gained: g,
+                points_surrendered: s,
+                dust_balance: dust.get(&bot.id).copied().unwrap_or_default(),
+                effective_pct: target.add(g)?.sub(s)?,
+            },
+        );
+    }
+    Some(out)
+}
+
+/// Load the group's full ledger (events + legs), oldest first, scoped by
+/// account_id AND group_id in the query itself. None on any read failure:
+/// the GET then serves nulls for the derived figures ("not computable"),
+/// never fabricated identity numbers.
+async fn load_exchange_states(
+    state: &AppState,
+    account_id: i32,
+    group_id: i32,
+    bots: &[&BotRow],
+) -> Option<HashMap<i32, ExchangeDerived>> {
+    let events: Vec<ExchangeEventRow> = sqlx::query_as(
+        "SELECT id, kind, borrower_bot_id, borrower_points::text AS borrower_points, \
+         borrower_points_frac \
+         FROM trading.deal_exchange_events WHERE account_id = $1 AND group_id = $2 \
+         ORDER BY id",
+    )
+    .bind(account_id)
+    .bind(group_id)
+    .fetch_all(&state.db)
+    .await
+    .ok()?;
+    let ids: Vec<i64> = events.iter().map(|e| e.id).collect();
+    let legs: Vec<ExchangeLegRow> = sqlx::query_as(
+        "SELECT event_id, lender_bot_id, slots, points::text AS points, \
+         dust_spent::text AS dust_spent, dust_created::text AS dust_created, \
+         points_frac, dust_spent_frac, dust_created_frac \
+         FROM trading.deal_exchange_legs WHERE event_id = ANY($1) ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(&state.db)
+    .await
+    .ok()?;
+    derive_exchange_states(&events, &legs, bots)
+}
+
+#[cfg(test)]
+mod deal_exchange_frac_tests {
+    use super::*;
+
+    fn bot(id: i32, target: Option<f64>) -> BotRow {
+        BotRow {
+            id,
+            user_id: None,
+            name: None,
+            description: None,
+            account_id: None,
+            exchange_type: None,
+            market_type: None,
+            strategy_type: None,
+            strategy_config: None,
+            product_id: None,
+            product_ids: None,
+            split_budget_across_pairs: None,
+            is_active: None,
+            check_interval_seconds: None,
+            reserved_btc_balance: None,
+            reserved_usd_balance: None,
+            budget_percentage: None,
+            created_at: None,
+            updated_at: None,
+            last_signal_check: None,
+            bot_rebalancer_enabled: None,
+            bot_rebalancer_target_pct: target,
+            reserved_usd_for_longs: None,
+            reserved_btc_for_shorts: None,
+            soft_ceiling_effective_max: None,
+            soft_ceiling_dynamic_max: None,
+            webhook_token: None,
+            total_running_seconds: None,
+            last_started_at: None,
+            link_group_id: None,
+        }
+    }
+
+    fn borrow_event(frac: bool) -> (ExchangeEventRow, ExchangeLegRow) {
+        // The Q6 case's first event: A borrows 1/3 from B; B surrenders
+        // one slot worth 2/3 and holds 1/3 dust. Numeric columns carry
+        // the rounded copies (0.333333 / 0.666667).
+        let f = |s: &str| if frac { Some(s.to_string()) } else { None };
+        (
+            ExchangeEventRow {
+                id: 1,
+                kind: "borrow".to_string(),
+                borrower_bot_id: 1,
+                borrower_points: "0.333333".to_string(),
+                borrower_points_frac: f("1/3"),
+            },
+            ExchangeLegRow {
+                event_id: 1,
+                lender_bot_id: 2,
+                slots: 1,
+                points: "0.666667".to_string(),
+                dust_spent: "0.000000".to_string(),
+                dust_created: "0.333333".to_string(),
+                points_frac: f("2/3"),
+                dust_spent_frac: f("0"),
+                dust_created_frac: f("1/3"),
+            },
+        )
+    }
+
+    #[test]
+    fn frac_parse_and_arithmetic_are_exact() {
+        let third = Frac::parse("1/3").expect("parse 1/3");
+        assert_eq!(third.add(Frac::parse("1/6").unwrap()), Frac::parse("1/2"));
+        assert_eq!(third.sub(third), Some(Frac::default()));
+        assert_eq!(Frac::parse("2"), Frac::new(2, 1));
+        assert_eq!(Frac::parse("-1/3").unwrap().num, -1);
+        // from_stored prefers the frac text; NULL falls back to the
+        // Numeric value with its stored (rounded) semantics intact.
+        assert_eq!(
+            Frac::from_stored(&Some("1/3".to_string()), "0.333333"),
+            Frac::parse("1/3")
+        );
+        assert_eq!(
+            Frac::from_stored(&None, "0.333333"),
+            Frac::new(333333, 1000000)
+        );
+    }
+
+    #[test]
+    fn derive_uses_frac_columns_for_thirds() {
+        let bots = [bot(1, Some(1.0)), bot(2, Some(2.0)), bot(3, Some(1.0))];
+        let refs: Vec<&BotRow> = bots.iter().collect();
+        let (event, leg) = borrow_event(true);
+        let states = derive_exchange_states(&[event], &[leg], &refs).expect("derive");
+        assert_eq!(states[&2].dust_balance, Frac::parse("1/3").unwrap());
+        assert_eq!(states[&2].effective_pct, Frac::parse("4/3").unwrap());
+        assert_eq!(states[&1].effective_pct, Frac::parse("4/3").unwrap());
+        assert_eq!(states[&1].net_borrowed_slots, 1);
+        assert_eq!(states[&2].net_borrowed_slots, -1);
+        // Conservation, exact: sum(eff) + sum(dust) == sum(targets) == 4.
+        let total = states.values().fold(Frac::default(), |acc, s| {
+            acc.add(s.effective_pct)
+                .unwrap()
+                .add(s.dust_balance)
+                .unwrap()
+        });
+        assert_eq!(total, Frac::new(4, 1).unwrap());
+    }
+
+    #[test]
+    fn derive_without_frac_columns_keeps_stored_semantics() {
+        let bots = [bot(1, Some(1.0)), bot(2, Some(2.0)), bot(3, Some(1.0))];
+        let refs: Vec<&BotRow> = bots.iter().collect();
+        let (event, leg) = borrow_event(false);
+        let states = derive_exchange_states(&[event], &[leg], &refs).expect("derive");
+        assert_eq!(states[&2].dust_balance, Frac::new(333333, 1000000).unwrap());
+    }
+
+    #[test]
+    fn derive_survives_adversarial_targets() {
+        // 17-significant-digit float targets (API-reachable, not
+        // slider-reachable) and coprime max_deals denominators: the
+        // checked, cross-cancelled i128 arithmetic must not overflow
+        // or fail — Python's Fraction handles these exactly, so the
+        // mirror must derive, not fail soft.
+        let bots = [
+            bot(1, Some(0.30000000000000004)),
+            bot(2, Some(0.7000000000000001)),
+            bot(3, Some(0.12345678901234567)),
+        ];
+        let refs: Vec<&BotRow> = bots.iter().collect();
+        let (event, mut leg) = borrow_event(true);
+        leg.points_frac = Some("7500000000000001/25000000000000000".to_string());
+        leg.dust_created_frac = Some("1/7".to_string());
+        let mut events = vec![event];
+        for i in 0..12 {
+            events.push(ExchangeEventRow {
+                id: 10 + i,
+                kind: "borrow".to_string(),
+                borrower_bot_id: 2,
+                borrower_points: "0.000000".to_string(),
+                borrower_points_frac: Some("12345678901234567/100000000000000000".to_string()),
+            });
+        }
+        let states = derive_exchange_states(&events, &[leg], &refs);
+        assert!(states.is_some(), "adversarial derivation must not fail");
+    }
+}
+
+/// `get_configured_max_concurrent_deals` (soft_ceiling_config.py): the
+/// first truthy of max_concurrent_deals / max_concurrent_positions, else 1.
+/// None when the stored config cannot yield an int (Python raises; the
+/// Python GET's helper reports None the same way).
+fn configured_max_deals(bot: &BotRow) -> Option<i64> {
+    let Some(cfg) = &bot.strategy_config else {
+        return Some(1);
+    };
+    let obj = cfg.as_object()?;
+    for key in ["max_concurrent_deals", "max_concurrent_positions"] {
+        if let Some(v) = obj.get(key).filter(|v| py_truthy(v)) {
+            return match v {
+                Value::Bool(b) => Some(i64::from(*b)),
+                Value::Number(n) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+                Value::String(s) => s.trim().parse::<i64>().ok(),
+                _ => None,
+            };
+        }
+    }
+    Some(1)
+}
+
+/// The per-bot deal-exchange response fields. `states` None = the group's
+/// derivation failed: every derived figure is null ("not computable",
+/// synthesis §9), never a fabricated number. With a state, a bot with no
+/// configured target still gets null for the effective % (no basis).
+fn exchange_fields(
+    bot: &BotRow,
+    states: Option<&HashMap<i32, ExchangeDerived>>,
+) -> Vec<(&'static str, Value)> {
+    let configured = configured_max_deals(bot);
+    let configured_json = configured.map_or(Value::Null, |m| json!(m));
+    let Some(st) = states.and_then(|map| map.get(&bot.id)) else {
+        return vec![
+            ("configured_max_deals", configured_json),
+            ("effective_max_deals", Value::Null),
+            ("deal_exchange_net_slots", Value::Null),
+            ("deal_exchange_points_gained", Value::Null),
+            ("deal_exchange_points_surrendered", Value::Null),
+            ("deal_exchange_dust_balance", Value::Null),
+            ("deal_exchange_effective_pct", Value::Null),
+        ];
+    };
+    vec![
+        ("configured_max_deals", configured_json),
+        (
+            "effective_max_deals",
+            configured.map_or(Value::Null, |m| json!((m + st.net_borrowed_slots).max(0))),
+        ),
+        ("deal_exchange_net_slots", json!(st.net_borrowed_slots)),
+        (
+            "deal_exchange_points_gained",
+            json!(st.points_gained.to_f64()),
+        ),
+        (
+            "deal_exchange_points_surrendered",
+            json!(st.points_surrendered.to_f64()),
+        ),
+        (
+            "deal_exchange_dust_balance",
+            json!(st.dust_balance.to_f64()),
+        ),
+        (
+            "deal_exchange_effective_pct",
+            if bot.bot_rebalancer_target_pct.is_some() {
+                json!(st.effective_pct.to_f64())
+            } else {
+                Value::Null
+            },
+        ),
+    ]
+}
+
 /// GET /api/bots/rebalancer: currency groups for an accessible account.
 async fn get_rebalancer_state(
     State(state): State<AppState>,
@@ -4345,9 +4886,10 @@ async fn get_rebalancer_state(
     .fetch_all(&state.db)
     .await?;
     let groups: Vec<RebalancerGroupRow> = sqlx::query_as(
-        "SELECT base_currency, max_total_pct, overweight_tolerance_pct, enabled, adaptive_enabled, \
+        "SELECT id, base_currency, max_total_pct, overweight_tolerance_pct, enabled, adaptive_enabled, \
          adaptive_intensity, max_floor_pct, dynamic_max_enabled, dynamic_max_suggest_only, \
-         dm_effective_max_pct, dm_stress, dm_calm_streak, dm_state, dm_computed_at \
+         dm_effective_max_pct, dm_stress, dm_calm_streak, dm_state, dm_computed_at, \
+         deal_exchange_enabled \
          FROM trading.bot_rebalancer_groups WHERE account_id = $1",
     )
     .bind(account_id)
@@ -4381,6 +4923,16 @@ async fn get_rebalancer_state(
             &junction_cache,
         )
         .await;
+        // Deal-exchange derived figures for this group (Step 1d): one
+        // derivation over the group's scoped ledger; identity for bots
+        // with no exchange activity, nulls if the derivation failed. No
+        // group row = identity by definition (empty-ledger derivation).
+        let exchange_states: Option<HashMap<i32, ExchangeDerived>> = match group {
+            Some(g) => {
+                load_exchange_states(&state, account_id, g.id, &by_currency[&currency]).await
+            }
+            None => derive_exchange_states(&[], &[], &by_currency[&currency]),
+        };
         let mut bot_list = Vec::new();
         for bot in &by_currency[&currency] {
             let junction = junction_cache.get(&bot.id).cloned().unwrap_or_default();
@@ -4395,6 +4947,9 @@ async fn get_rebalancer_state(
                         map.insert("soft_blocked".to_string(), json!(false));
                         map.insert("effective_pct".to_string(), Value::Null);
                     }
+                }
+                for (key, value) in exchange_fields(bot, exchange_states.as_ref()) {
+                    map.insert(key.to_string(), value);
                 }
             }
             bot_list.push(dumped);
@@ -4428,6 +4983,7 @@ async fn get_rebalancer_state(
             "overweight_tolerance_pct": group.map_or(5.0, |g| g.overweight_tolerance_pct),
             "enabled": group.is_none_or(|g| g.enabled),
             "adaptive_enabled": group.is_some_and(|g| g.adaptive_enabled),
+            "deal_exchange_enabled": group.is_some_and(|g| g.deal_exchange_enabled),
             "adaptive_intensity": group.map_or("medium".to_string(), |g| g.adaptive_intensity.clone()),
             "max_floor_pct": floor,
             "dynamic_max_enabled": group.is_some_and(|g| g.dynamic_max_enabled),
@@ -4440,6 +4996,143 @@ async fn get_rebalancer_state(
         }));
     }
     Ok(Json(Value::Array(out)))
+}
+
+#[derive(sqlx::FromRow)]
+struct LedgerEventRow {
+    id: i64,
+    group_id: i32,
+    base_currency: Option<String>,
+    kind: String,
+    cycle_key: String,
+    borrower_bot_id: i32,
+    borrower_points: String,
+    borrower_points_frac: Option<String>,
+    dust_after: Option<String>,
+    reverses_event_id: Option<i64>,
+    created_at: Option<NaiveDateTime>,
+}
+
+#[derive(sqlx::FromRow)]
+struct LedgerLegRow {
+    event_id: i64,
+    lender_bot_id: i32,
+    slots: i32,
+    points: String,
+    dust_spent: String,
+    dust_created: String,
+    points_frac: Option<String>,
+    dust_spent_frac: Option<String>,
+    dust_created_frac: Option<String>,
+}
+
+/// GET /api/bots/rebalancer/ledger: paginated deal-exchange ledger for one
+/// account, newest first, events with their lender legs. Mirror of
+/// bot_rebalancer_router.get_deal_exchange_ledger (Step 1d: born dual-stack
+/// so the audit panel reads the same shape whichever stack serves it).
+/// Every query is scoped by account_id in the query itself — another
+/// account's events never load, even when their group_id points at this
+/// account's group (the group join is account-matched too).
+async fn get_deal_exchange_ledger(
+    State(state): State<AppState>,
+    user: CurrentUser,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let mut p = Params::new(query.as_deref());
+    let account_id = p.query_req_int("account_id");
+    let group_id = p.query_opt_int("group_id");
+    let limit = p.query_int("limit", 50, Some(1), Some(200));
+    let offset = p.query_int("offset", 0, Some(0), None);
+    p.finish()?;
+    let account_id = id_i32(account_id.expect("validated"))?;
+    let group_id = group_id.map(id_i32).transpose()?;
+
+    let accessible = accessible_account_ids(&state.db, user.user.id).await?;
+    if !accessible.contains(&account_id) {
+        return Err(ApiError::not_found("Account not found"));
+    }
+
+    let mut count_sql =
+        String::from("SELECT COUNT(*) FROM trading.deal_exchange_events WHERE account_id = $1");
+    if group_id.is_some() {
+        count_sql.push_str(" AND group_id = $2");
+    }
+    let mut count_q = sqlx::query_as::<_, (i64,)>(&count_sql).bind(account_id);
+    if let Some(g) = group_id {
+        count_q = count_q.bind(g);
+    }
+    let (total,) = count_q.fetch_one(&state.db).await?;
+
+    let mut sql = String::from(
+        "SELECT e.id, e.group_id, g.base_currency, e.kind, e.cycle_key, \
+         e.borrower_bot_id, e.borrower_points::text AS borrower_points, \
+         e.borrower_points_frac, \
+         e.dust_after::text AS dust_after, e.reverses_event_id, e.created_at \
+         FROM trading.deal_exchange_events e \
+         LEFT JOIN trading.bot_rebalancer_groups g \
+         ON g.id = e.group_id AND g.account_id = e.account_id \
+         WHERE e.account_id = $1",
+    );
+    let mut n = 1;
+    if group_id.is_some() {
+        n += 1;
+        sql.push_str(&format!(" AND e.group_id = ${n}"));
+    }
+    sql.push_str(&format!(
+        " ORDER BY e.id DESC LIMIT ${} OFFSET ${}",
+        n + 1,
+        n + 2
+    ));
+    let mut q = sqlx::query_as::<_, LedgerEventRow>(&sql).bind(account_id);
+    if let Some(g) = group_id {
+        q = q.bind(g);
+    }
+    let rows = q.bind(limit).bind(offset).fetch_all(&state.db).await?;
+
+    let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+    let legs: Vec<LedgerLegRow> = sqlx::query_as(
+        "SELECT event_id, lender_bot_id, slots, points::text AS points, \
+         dust_spent::text AS dust_spent, dust_created::text AS dust_created, \
+         points_frac, dust_spent_frac, dust_created_frac \
+         FROM trading.deal_exchange_legs WHERE event_id = ANY($1) ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(&state.db)
+    .await?;
+    let mut legs_by_event: HashMap<i64, Vec<Value>> = HashMap::new();
+    for leg in legs {
+        legs_by_event.entry(leg.event_id).or_default().push(json!({
+            "lender_bot_id": leg.lender_bot_id,
+            "slots": leg.slots,
+            "points": stored_to_f64(&leg.points_frac, &leg.points),
+            "dust_spent": stored_to_f64(&leg.dust_spent_frac, &leg.dust_spent),
+            "dust_created": stored_to_f64(&leg.dust_created_frac, &leg.dust_created),
+        }));
+    }
+    let events: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.id,
+                "group_id": r.group_id,
+                "base_currency": r.base_currency,
+                "kind": r.kind,
+                "cycle_key": r.cycle_key,
+                "borrower_bot_id": r.borrower_bot_id,
+                "borrower_points": stored_to_f64(&r.borrower_points_frac, &r.borrower_points),
+                "dust_after": r.dust_after.as_deref().map(|t| dec_to_f64(dec_from_text(t))),
+                "reverses_event_id": r.reverses_event_id,
+                "created_at": r.created_at.map(|d| isoformat(&d)),
+                "legs": legs_by_event.remove(&r.id).unwrap_or_default(),
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "events": events,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+    })))
 }
 
 /// PUT /api/bots/rebalancer: upsert the group, apply slot budgets.
@@ -4799,7 +5492,7 @@ async fn save_rebalancer(
             if slot.enabled {
                 sqlx::query(
                     "UPDATE trading.bots SET bot_rebalancer_enabled = TRUE, \
-                     bot_rebalancer_target_pct = $1, budget_percentage = $1 WHERE id = $2",
+                     bot_rebalancer_target_pct = $1 WHERE id = $2",
                 )
                 .bind(slot.target_pct)
                 .bind(bid)

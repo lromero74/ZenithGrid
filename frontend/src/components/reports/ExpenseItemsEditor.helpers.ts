@@ -25,6 +25,12 @@ export const MONTH_NAMES = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ]
 
+/** Categories whose amount can be set as % of income instead of a fixed amount. */
+export function isPercentOfIncomeCategory(category: string): boolean {
+  const c = category.toLowerCase()
+  return c === 'donations' || c === 'buffer'
+}
+
 export function ordinalDay(d: number): string {
   if (d === -1) return 'last'
   if (d >= 11 && d <= 13) return `${d}th`

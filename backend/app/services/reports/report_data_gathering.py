@@ -90,6 +90,7 @@ async def gather_report_data(
                 period_start=period_start,
                 period_end=period_end,
                 account_id=account_id,
+                balance_as_of=end_value.get("snapshot_created_at"),
             )
 
     goal_data = list(await asyncio.gather(*[_goal_progress(g) for g in goals]))
@@ -97,6 +98,9 @@ async def gather_report_data(
     return {
         "account_value_usd": end_value["usd"],
         "account_value_btc": end_value["btc"],
+        # Balance vintage: capture time of the snapshot(s) the ending balance
+        # came from (Phase 0 vintage plumbing).
+        "balance_as_of": end_value.get("snapshot_created_at"),
         "period_start_value_usd": start_value["usd"],
         "period_start_value_btc": start_value["btc"],
         "period_profit_usd": round(trade_stats["period_profit_usd"], 2),
@@ -473,11 +477,16 @@ async def _get_account_value_at(
         filters.append(AccountValueSnapshot.account_id == account_id)
 
     if account_id:
-        # Single account — get latest snapshot
+        # Single account — latest vintage on or before at_date: newest date,
+        # then latest-created capture for that date (append-only vintages).
         result = await db.execute(
             select(AccountValueSnapshot)
             .where(and_(*filters))
-            .order_by(AccountValueSnapshot.snapshot_date.desc())
+            .order_by(
+                AccountValueSnapshot.snapshot_date.desc(),
+                AccountValueSnapshot.created_at.desc(),
+                AccountValueSnapshot.id.desc(),
+            )
             .limit(1)
         )
         snapshot = result.scalar_one_or_none()
@@ -510,6 +519,22 @@ async def _get_account_value_at(
             .group_by(AccountValueSnapshot.account_id)
             .subquery()
         )
+        # Append-only vintages: within each account's max date, only the
+        # latest-created capture counts (a same-day re-capture must replace,
+        # not add to, the earlier vintage).
+        latest_ids = (
+            select(func.max(AccountValueSnapshot.id).label("latest_id"))
+            .join(
+                subq,
+                and_(
+                    AccountValueSnapshot.account_id == subq.c.account_id,
+                    AccountValueSnapshot.snapshot_date == subq.c.max_date,
+                ),
+            )
+            .where(AccountValueSnapshot.user_id == user_id)
+            .group_by(AccountValueSnapshot.account_id)
+            .subquery()
+        )
         result = await db.execute(
             select(
                 func.sum(AccountValueSnapshot.total_value_usd),
@@ -521,13 +546,7 @@ async def _get_account_value_at(
                 func.max(AccountValueSnapshot.btc_usd_price),
                 func.max(AccountValueSnapshot.created_at),
             )
-            .join(
-                subq,
-                and_(
-                    AccountValueSnapshot.account_id == subq.c.account_id,
-                    AccountValueSnapshot.snapshot_date == subq.c.max_date,
-                ),
-            )
+            .join(latest_ids, AccountValueSnapshot.id == latest_ids.c.latest_id)
             .where(AccountValueSnapshot.user_id == user_id)
         )
         row = result.one_or_none()
