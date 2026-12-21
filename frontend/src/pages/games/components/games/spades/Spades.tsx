@@ -19,6 +19,7 @@ import { SpadesMultiplayer } from './SpadesMultiplayer'
 import { RaceOverlay } from '../../multiplayer/RaceOverlay'
 import { useRaceMode } from '../../multiplayer/useRaceMode'
 import {
+  buildMatchResult,
   createSpadesGame,
   placeBid,
   playCard,
@@ -28,6 +29,12 @@ import {
   TEAM_NAMES,
   type SpadesState,
 } from 'shared-games/engines/spades'
+import { useGameScores } from '../../../hooks/useGameScores'
+import {
+  ZENITHGRID_APP_ID,
+  newDealId,
+  reportEngineOutcome,
+} from '../../../utils/engineOutcome'
 
 interface SavedState {
   gameState: SpadesState
@@ -106,6 +113,8 @@ function SpadesSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultip
     () => saved?.gameState ?? createSpadesGame()
   )
   const [gameStatus, setGameStatus] = useState<GameStatus>(saved?.gameStatus ?? 'playing')
+  const { saveScore } = useGameScores()
+  const dealIdRef = useRef(newDealId())
   const [selectedBid, setSelectedBid] = useState(3)
   const [blindNil, setBlindNil] = useState(false)
 
@@ -117,19 +126,36 @@ function SpadesSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultip
   }, [gameState.currentTrick.length, sfx])
 
   useEffect(() => {
-    if (gameStatus !== 'won' && gameStatus !== 'lost') {
+    if (gameStatus !== 'won' && gameStatus !== 'lost' && gameStatus !== 'draw') {
       save({ gameState, gameStatus })
     }
   }, [gameState, gameStatus, save])
 
+  // Game over: canonical outcome comes from the engine's buildMatchResult
+  // (team placement is the scoring signal, per the SharedGames outcome
+  // contract); at-most-once per deal via dealId. A tied final score is a
+  // shared 1st place, i.e. a draw rather than a loss.
   useEffect(() => {
     if (gameState.phase === 'gameOver') {
-      const result = gameState.teamScores[0] > gameState.teamScores[1] ? 'won' : 'lost'
-      setGameStatus(result)
-      onGameEnd?.(result === 'won' ? 'win' : 'loss')
+      const outcome = reportEngineOutcome({
+        gameId: 'spades',
+        dealId: dealIdRef.current,
+        match: buildMatchResult(gameState, ZENITHGRID_APP_ID, [
+          { ref: 'seat:0', kind: 'human' },
+          { ref: 'seat:1', kind: 'ai' },
+          { ref: 'seat:2', kind: 'ai' },
+          { ref: 'seat:3', kind: 'ai' },
+        ]),
+        saveScore,
+      })
+      if (outcome === null) {
+        return
+      }
+      setGameStatus(outcome === 'win' ? 'won' : outcome === 'loss' ? 'lost' : 'draw')
+      onGameEnd?.(outcome)
       clear()
     }
-  }, [gameState, clear, onGameEnd])
+  }, [gameState, clear, onGameEnd, saveScore])
 
   const handleBid = useCallback(() => {
     music.init()
@@ -152,6 +178,7 @@ function SpadesSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultip
   const handleNewGame = useCallback(() => {
     setGameState(createSpadesGame())
     setGameStatus('playing')
+    dealIdRef.current = newDealId()
     clear()
   }, [clear])
 
@@ -312,7 +339,7 @@ function SpadesSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultip
           </button>
         )}
 
-        {(gameStatus === 'won' || gameStatus === 'lost') && !isMultiplayer && (
+        {(gameStatus === 'won' || gameStatus === 'lost' || gameStatus === 'draw') && !isMultiplayer && (
           <GameOverModal
             status={gameStatus}
             score={gameState.teamScores[0]}

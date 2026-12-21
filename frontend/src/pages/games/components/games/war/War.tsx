@@ -15,12 +15,19 @@ import { useGameSFX } from '../../../audio/useGameSFX'
 import { getSongForGame } from '../../../audio/songRegistry'
 import { MusicToggle } from '../../MusicToggle'
 import {
+  buildMatchResult,
   createWarGame,
   flipCards,
   resolveCompare,
   resolveWar,
   type WarState,
 } from 'shared-games/engines/war'
+import { useGameScores } from '../../../hooks/useGameScores'
+import {
+  ZENITHGRID_APP_ID,
+  newDealId,
+  reportEngineOutcome,
+} from '../../../utils/engineOutcome'
 import { MultiplayerWrapper } from '../../multiplayer/MultiplayerWrapper'
 import { RaceOverlay } from '../../multiplayer/RaceOverlay'
 import { useRaceMode } from '../../multiplayer/useRaceMode'
@@ -76,6 +83,8 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
     () => saved?.gameState ?? createWarGame()
   )
   const [gameStatus, setGameStatus] = useState<GameStatus>(saved?.gameStatus ?? 'playing')
+  const { saveScore } = useGameScores()
+  const dealIdRef = useRef(newDealId())
   const [autoPlay, setAutoPlay] = useState(false)
   const autoPlayRef = useRef(autoPlay)
   autoPlayRef.current = autoPlay
@@ -87,25 +96,29 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
     }
   }, [gameState, gameStatus, save])
 
-  // Detect game over
+  // Detect game over: canonical outcome comes from the engine's
+  // buildMatchResult (placement is the scoring signal, per the
+  // SharedGames outcome contract); at-most-once per deal via dealId.
   useEffect(() => {
     if (gameState.phase === 'gameOver') {
-      const pCount = gameState.playerDeck.length
-      const aCount = gameState.aiDeck.length
-      if (pCount > aCount) {
-        setGameStatus('won')
-        onGameEnd?.('win')
-      } else if (aCount > pCount) {
-        setGameStatus('lost')
-        onGameEnd?.('loss')
-      } else {
-        setGameStatus('draw')
-        onGameEnd?.('draw')
+      const outcome = reportEngineOutcome({
+        gameId: 'war',
+        dealId: dealIdRef.current,
+        match: buildMatchResult(gameState, ZENITHGRID_APP_ID, [
+          { ref: 'seat:0', kind: 'human' },
+          { ref: 'seat:1', kind: 'ai' },
+        ]),
+        saveScore,
+      })
+      if (outcome === null) {
+        return
       }
+      setGameStatus(outcome === 'win' ? 'won' : outcome === 'loss' ? 'lost' : 'draw')
+      onGameEnd?.(outcome)
       clear()
       setAutoPlay(false)
     }
-  }, [gameState, clear, onGameEnd])
+  }, [gameState, clear, onGameEnd, saveScore])
 
   // Auto-advance: compare → resolve, war → resolve
   useEffect(() => {
@@ -156,6 +169,7 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
   const handleNewGame = useCallback(() => {
     setGameState(createWarGame())
     setGameStatus('playing')
+    dealIdRef.current = newDealId()
     setAutoPlay(false)
     clear()
   }, [clear])

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The War and Spades games now report their results through the SharedGames outcome contract (package updated to v1.9.0): at game end each game builds the engine's canonical match result and records the local score through the existing high-score sync, with at-most-once reporting per deal. A tied Spades final score now shows as a draw (shared first place) instead of a loss.
+
 ### Fixed
 - A cancelled price lookup in the Rust backend can no longer stall later lookups: if the request that started a shared exchange-feed price fetch went away mid-flight (timeout or disconnect), the fetch's slot in the shared pool was never released, so a handful of abandoned lookups could block every other price lookup indefinitely, and a completed result could be served long past its freshness lifetime. The shared entry is now cleaned up whenever the starting request ends, however it ends.
 - The Rust backend's exchange-feed fallback pricing (the per-holding price lookups used when the bulk price list cannot price a holding) now shares one paced, bounded path, matching the Python backend: simultaneous lookups of the same holding collapse into a single exchange call, at most four lookups are in flight at once, lookups start at most one every 200 milliseconds, and if the exchange answers "too many requests" (HTTP 429), new lookups pause for 60 seconds instead of continuing to call. Previously the Rust fallback could fire one unthrottled call per unpriced holding per portfolio view, multiplying exchange traffic exactly when price coverage was degraded.
