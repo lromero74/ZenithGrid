@@ -1,5 +1,13 @@
 # v5 worktree handoff
 
+## Update 2026-12-23 (v5.2.0: polished War table picker)
+
+War solo has a Classic/Polished table toggle (Classic default, rooms and
+race stay Classic). The polished side mounts the SharedGames v1.10.1
+embed, resumes mid-deal games, and reports through the outcome contract.
+Three review rounds (NO-GO → fix → GO → hardening → final GO). Frontend
+only — no backend restart, no warmup.
+
 ## Update 2026-12-20 (v5.1.0: shared-games v1.9.0 outcome contract in War and Spades)
 
 SharedGames v1.9.0 (generic MatchResult outcome contract, reviewed in the
