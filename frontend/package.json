@@ -19,7 +19,7 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@tanstack/react-query": "^5.104.4",
     "@tanstack/react-virtual": "^3.14.21",
-    "axios": "^1.20.0",
+    "axios": "^1.21.0",
     "date-fns": "^4.4.0",
     "lightweight-charts": "^4.2.3",
     "lucide-react": "^1.59.0",
