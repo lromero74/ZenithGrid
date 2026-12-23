@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- War solo play offers a polished table look next to the Classic view: a table picker in the game chrome switches between them (Classic stays the default and rooms stay Classic). The polished table mounts the SharedGames embed, reports game end through the same outcome contract into high-score sync, and resumes mid-deal deals from the saved state.
+
 ## [v5.1.0] - 2026-12-20
 
 ### Added
