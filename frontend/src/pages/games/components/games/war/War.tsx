@@ -28,6 +28,15 @@ import {
   newDealId,
   reportEngineOutcome,
 } from '../../../utils/engineOutcome'
+import {
+  getTableChoice,
+  setTableChoice,
+  hasPolishedTable,
+  type TableChoice,
+} from '../../../utils/polishedTables'
+import { TablePicker } from '../../TablePicker'
+import { PolishedWarTable } from './PolishedWarTable'
+import type { MatchResult } from 'shared-games/protocol'
 import { MultiplayerWrapper } from '../../multiplayer/MultiplayerWrapper'
 import { RaceOverlay } from '../../multiplayer/RaceOverlay'
 import { useRaceMode } from '../../multiplayer/useRaceMode'
@@ -85,6 +94,11 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
   const [gameStatus, setGameStatus] = useState<GameStatus>(saved?.gameStatus ?? 'playing')
   const { saveScore } = useGameScores()
   const dealIdRef = useRef(newDealId())
+  const [tableChoice, setTableChoiceState] = useState<TableChoice>(() => getTableChoice('war'))
+  // Polished mode only for true solo play — race and room flows stay Classic.
+  const polished = tableChoice === 'polished' && !isMultiplayer && hasPolishedTable('war')
+  const embedStateRef = useRef<WarState | null>(null)
+  const embedPhaseRef = useRef<string | null>(null)
   const [autoPlay, setAutoPlay] = useState(false)
   const autoPlayRef = useRef(autoPlay)
   autoPlayRef.current = autoPlay
@@ -170,9 +184,51 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
     setGameState(createWarGame())
     setGameStatus('playing')
     dealIdRef.current = newDealId()
+    embedStateRef.current = null
+    embedPhaseRef.current = null
     setAutoPlay(false)
     clear()
   }, [clear])
+
+  const handleTableChoice = useCallback((choice: TableChoice) => {
+    setTableChoice('war', choice)
+    setTableChoiceState(choice)
+    if (choice === 'classic' && embedStateRef.current) {
+      // Bring the classic view up to the deal the embed was playing.
+      setGameState(embedStateRef.current)
+    }
+    if (choice === 'polished') {
+      music.init()
+      music.start()
+    }
+  }, [music])
+
+  const handlePolishedState = useCallback((s: WarState) => {
+    if (embedPhaseRef.current === 'gameOver' && s.phase !== 'gameOver') {
+      // The embed restarted internally via its own Play Again — new deal.
+      dealIdRef.current = newDealId()
+    }
+    embedPhaseRef.current = s.phase
+    embedStateRef.current = s
+    if (s.phase !== 'gameOver') {
+      save({ gameState: s, gameStatus: 'playing' })
+    }
+  }, [save])
+
+  const handlePolishedGameOver = useCallback((match: MatchResult) => {
+    const outcome = reportEngineOutcome({
+      gameId: 'war',
+      dealId: dealIdRef.current,
+      match,
+      saveScore,
+    })
+    if (outcome === null) {
+      return
+    }
+    setGameStatus(outcome === 'win' ? 'won' : outcome === 'loss' ? 'lost' : 'draw')
+    onGameEnd?.(outcome)
+    clear()
+  }, [onGameEnd, saveScore, clear])
 
   const toggleAutoPlay = useCallback(() => {
     setAutoPlay(prev => !prev)
@@ -189,6 +245,9 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
       >
         {autoPlay ? 'Auto: ON' : 'Auto: OFF'}
       </button>
+      {!isMultiplayer && hasPolishedTable('war') && (
+        <TablePicker choice={tableChoice} onChange={handleTableChoice} />
+      )}
       <div className="flex items-center gap-2">
         <button onClick={() => setShowHelp(true)} className="p-1 hover:bg-slate-700 rounded transition-colors" title="How to Play"><HelpCircle className="w-4 h-4 text-blue-400" /></button>
         <MusicToggle music={music} sfx={sfx} />
@@ -199,6 +258,14 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
   return (
     <GameLayout title="War" controls={controls}>
       <div className="flex flex-col items-center w-full max-w-sm space-y-4">
+        {polished ? (
+          <PolishedWarTable
+            initialState={saved?.gameState}
+            onState={handlePolishedState}
+            onGameOver={handlePolishedGameOver}
+          />
+        ) : (
+          <>
         {/* AI deck */}
         <div className="text-center">
           <span className="text-xs text-slate-400 mb-1 block">AI ({gameState.aiDeck.length} cards)</span>
@@ -296,8 +363,10 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
           <span className="text-xs text-slate-400 mt-1 block">You ({gameState.playerDeck.length} cards)</span>
         </div>
 
-        {/* Game over modal */}
-        {(gameStatus === 'won' || gameStatus === 'lost' || gameStatus === 'draw') && !isMultiplayer && (
+          </>
+        )}
+        {/* Game over modal — classic table only; the polished table shows its own end screen */}
+        {(gameStatus === 'won' || gameStatus === 'lost' || gameStatus === 'draw') && !isMultiplayer && !polished && (
           <GameOverModal
             status={gameStatus}
             score={gameState.playerDeck.length}

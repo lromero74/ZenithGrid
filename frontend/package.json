@@ -28,7 +28,7 @@
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
     "recharts": "^3.10.1",
-    "shared-games": "git+https://github.com/lromero74/SharedGames.git#v1.9.0"
+    "shared-games": "git+https://github.com/lromero74/SharedGames.git#v1.10.1"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
@@ -55,7 +55,7 @@
     "vitest": "^4.1.12"
   },
   "allowScripts": {
-    "github:lromero74/SharedGames#8d9bad3f873048fb43753ee7e56a7b665e805ee0": true,
+    "github:lromero74/SharedGames#15a1b87e4c2a3748b143df975704547133f594fc": true,
     "esbuild@0.28.2": true
   }
 }
