@@ -216,6 +216,7 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
   }, [save])
 
   const handlePolishedGameOver = useCallback((match: MatchResult) => {
+    embedPhaseRef.current = 'gameOver'
     const outcome = reportEngineOutcome({
       gameId: 'war',
       dealId: dealIdRef.current,
@@ -225,10 +226,23 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
     if (outcome === null) {
       return
     }
+    // Mirror the terminal embed state into the classic view so the HUD,
+    // persisted state and a later switch back to Classic stay consistent.
+    // The classic game-over effect re-fires on it but the shared dealId
+    // dedupes the report, so nothing records twice.
+    if (embedStateRef.current) {
+      setGameState(embedStateRef.current)
+    }
     setGameStatus(outcome === 'win' ? 'won' : outcome === 'loss' ? 'lost' : 'draw')
     onGameEnd?.(outcome)
     clear()
   }, [onGameEnd, saveScore, clear])
+
+  const handlePolishedMountError = useCallback(() => {
+    // The embed failed to load — fall back to Classic rather than a dead table.
+    setTableChoice('war', 'classic')
+    setTableChoiceState('classic')
+  }, [])
 
   const toggleAutoPlay = useCallback(() => {
     setAutoPlay(prev => !prev)
@@ -260,9 +274,10 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
       <div className="flex flex-col items-center w-full max-w-sm space-y-4">
         {polished ? (
           <PolishedWarTable
-            initialState={saved?.gameState}
+            initialState={embedStateRef.current ?? gameState}
             onState={handlePolishedState}
             onGameOver={handlePolishedGameOver}
+            onMountError={handlePolishedMountError}
           />
         ) : (
           <>

@@ -28,9 +28,10 @@ interface PolishedWarTableProps {
   initialState?: WarState
   onState?: (state: WarState) => void
   onGameOver?: (match: MatchResult) => void
+  onMountError?: () => void
 }
 
-export function PolishedWarTable({ initialState, onState, onGameOver }: PolishedWarTableProps) {
+export function PolishedWarTable({ initialState, onState, onGameOver, onMountError }: PolishedWarTableProps) {
   const mountRef = useRef<HTMLDivElement>(null)
   const handleRef = useRef<MountedTable | null>(null)
   const callbacksRef = useRef({ onState, onGameOver })
@@ -39,28 +40,48 @@ export function PolishedWarTable({ initialState, onState, onGameOver }: Polished
   useEffect(() => {
     let cancelled = false
     const mountEl = mountRef.current
+    const onMountErrorRef = { current: onMountError }
+    onMountErrorRef.current = onMountError
     void (async () => {
-      // The package ships shared-games/mount as untyped JS (no mount.d.ts
-      // upstream yet — asked for in the shared-games-contract room). The
-      // boundary below stays fully typed; drop the suppression once the
-      // upstream types land.
-      // @ts-expect-error untyped subpath: shared-games/mount
-      const mountModule = await import('shared-games/mount')
-      const mountGame = mountModule.mountGame as (
-        el: HTMLElement,
-        opts: MountGameOptions,
-      ) => Promise<MountedTable>
-      if (cancelled || !mountEl) {
-        return
+      try {
+        // The package ships shared-games/mount as untyped JS (no mount.d.ts
+        // upstream yet — asked for in the shared-games-contract room). The
+        // boundary below stays fully typed; drop the suppression once the
+        // upstream types land.
+        // @ts-expect-error untyped subpath: shared-games/mount
+        const mountModule = await import('shared-games/mount')
+        const mountGame = mountModule.mountGame as (
+          el: HTMLElement,
+          opts: MountGameOptions,
+        ) => Promise<MountedTable>
+        if (cancelled || !mountEl) {
+          return
+        }
+        const handle = await mountGame(mountEl, {
+          gameId: 'war',
+          appId: ZENITHGRID_APP_ID,
+          initialState,
+          onState: (s: WarState) => callbacksRef.current.onState?.(s),
+          onGameOver: (m: MatchResult) => callbacksRef.current.onGameOver?.(m),
+        })
+        if (cancelled) {
+          // Unmounted while the mount was in flight: dispose immediately
+          // so no orphaned pacer or listener survives.
+          try {
+            handle.dispose?.()
+          } finally {
+            if (mountEl) {
+              mountEl.innerHTML = ''
+            }
+          }
+          return
+        }
+        handleRef.current = handle
+      } catch {
+        if (!cancelled) {
+          onMountErrorRef.current?.()
+        }
       }
-      const handle = await mountGame(mountEl, {
-        gameId: 'war',
-        appId: ZENITHGRID_APP_ID,
-        initialState,
-        onState: (s: WarState) => callbacksRef.current.onState?.(s),
-        onGameOver: (m: MatchResult) => callbacksRef.current.onGameOver?.(m),
-      })
-      handleRef.current = handle
     })()
     return () => {
       cancelled = true
@@ -73,7 +94,7 @@ export function PolishedWarTable({ initialState, onState, onGameOver }: Polished
         }
       }
     }
-    // Mount once per deal mount; a new deal is a new element (see key=).
+    // Mount once per mount of this element; switching tables unmounts it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

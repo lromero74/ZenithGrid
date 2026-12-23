@@ -37,6 +37,26 @@ describe('PolishedWarTable', () => {
     expect(onGameOver).toHaveBeenCalledWith(match)
   })
 
+  test('unmounting while the mount is in flight disposes the late handle', async () => {
+    let resolveMount!: (handle: { dispose: () => void }) => void
+    mountGame.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveMount = resolve }),
+    )
+    const { unmount } = render(<PolishedWarTable />)
+    await waitFor(() => expect(mountGame).toHaveBeenCalledTimes(1))
+    unmount()
+    const lateDispose = vi.fn()
+    resolveMount({ dispose: lateDispose })
+    await waitFor(() => expect(lateDispose).toHaveBeenCalledTimes(1))
+  })
+
+  test('a mount failure falls back via onMountError', async () => {
+    const onMountError = vi.fn()
+    mountGame.mockRejectedValueOnce(new Error('no network'))
+    render(<PolishedWarTable onMountError={onMountError} />)
+    await waitFor(() => expect(onMountError).toHaveBeenCalledTimes(1))
+  })
+
   test('disposes the embed and the table leaves the document on unmount', async () => {
     const { container, unmount } = render(<PolishedWarTable />)
     await waitFor(() => expect(mountGame).toHaveBeenCalledTimes(1))
