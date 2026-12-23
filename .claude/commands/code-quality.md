@@ -78,6 +78,6 @@ When multiple agents flag the same file:line location:
 
 - **All agents are read-only** — no code modifications, no file writes, no git operations
 - **No false positives** — each agent must verify findings by reading actual code
-- **Respect project conventions** — check CLAUDE.md for project-specific rules before flagging
+- **Respect project conventions** — check AGENTS.md (and docs/agents/) for project-specific rules before flagging
 - **Shutdown the team** when done — send shutdown_request to all teammates after consolidating the report
 - **Clean up** — use TeamDelete after all teammates have shut down

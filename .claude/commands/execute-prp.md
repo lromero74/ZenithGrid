@@ -16,7 +16,7 @@ Execute the PRP (Product Requirements Plan): $ARGUMENTS
 
 ### 3. Execute
 - Implement step by step, following the PRP's blueprint
-- Follow CLAUDE.md rules throughout:
+- Follow AGENTS.md rules throughout:
   - Layered architecture (models → services → routers)
   - Lint as you go
   - `git diff` before staging

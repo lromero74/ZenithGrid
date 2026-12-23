@@ -2,7 +2,7 @@ Prime context for working on ZenithGrid.
 
 Read the following files to build a complete understanding of the project:
 
-1. **CLAUDE.md** — Development rules and process (the bible)
+1. **AGENTS.md** — Development rules and process, with the map to docs/agents/*.md
 2. **docs/architecture/index.json** — Project metadata, stack, data flow, multi-user isolation
 3. **docs/architecture/backend.json** — Routers, models, services, strategies, middleware, migrations
 4. **docs/architecture/frontend.json** — Pages, components, contexts, hooks, API layer

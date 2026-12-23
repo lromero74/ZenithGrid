@@ -257,7 +257,7 @@ Report every finding with file:line, the vulnerability type, severity, and speci
 
 - **All agents are read-only** — no code modifications, no file writes, no git operations
 - **No false positives** — each agent must read the actual code and verify
-- **Respect project conventions** — limits are in CLAUDE.md (1200 lines/file, 50 lines/function, 120 char Python, 100 char TypeScript)
+- **Respect project conventions** — limits are in docs/agents/code-standards.md (1200 lines/file, 50 lines/function, 120 char Python, 100 char TypeScript)
 - **Exclude test files** from function length checks (tests can be longer)
 - **Exclude `__init__.py`** from god file checks (re-exports are expected there)
 
@@ -309,7 +309,7 @@ For each fix:
    - Work on one file/module at a time
    - When splitting files: update ALL import consumers across the codebase
    - When moving functions: update ALL callers, delete the old location completely
-   - No re-export shims, no backwards-compat wrappers, no proxy modules (per CLAUDE.md)
+   - No re-export shims, no backwards-compat wrappers, no proxy modules (per AGENTS.md)
    - Preserve all existing behavior — refactoring only, no feature changes
    - Run `flake8 --max-line-length=120` on every modified Python file
    - Run `npx tsc --noEmit` if any TypeScript files were modified
