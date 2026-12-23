@@ -103,10 +103,13 @@ function WarSinglePlayer({ onGameEnd, onStateChange: _onStateChange, isMultiplay
   const autoPlayRef = useRef(autoPlay)
   autoPlayRef.current = autoPlay
 
-  // Persist state
+  // Persist state. Classic-side play also invalidates any stashed embed
+  // state, so a later switch back to Polished resumes the live deal rather
+  // than the snapshot from before the Classic detour.
   useEffect(() => {
     if (gameStatus !== 'won' && gameStatus !== 'lost' && gameStatus !== 'draw') {
       save({ gameState, gameStatus })
+      embedStateRef.current = null
     }
   }, [gameState, gameStatus, save])
 

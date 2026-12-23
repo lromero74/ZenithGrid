@@ -42,12 +42,15 @@ describe('PolishedWarTable', () => {
     mountGame.mockImplementationOnce(
       () => new Promise((resolve) => { resolveMount = resolve }),
     )
-    const { unmount } = render(<PolishedWarTable />)
+    const { container, unmount } = render(<PolishedWarTable />)
     await waitFor(() => expect(mountGame).toHaveBeenCalledTimes(1))
+    const mountEl = container.querySelector('[data-testid="polished-war-table"]') as HTMLElement
+    mountEl.innerHTML = '<div class="sg-table">stale</div>'
     unmount()
     const lateDispose = vi.fn()
     resolveMount({ dispose: lateDispose })
     await waitFor(() => expect(lateDispose).toHaveBeenCalledTimes(1))
+    expect(mountEl.innerHTML).toBe('')
   })
 
   test('a mount failure falls back via onMountError', async () => {

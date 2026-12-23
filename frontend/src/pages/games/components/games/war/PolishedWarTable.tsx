@@ -40,8 +40,6 @@ export function PolishedWarTable({ initialState, onState, onGameOver, onMountErr
   useEffect(() => {
     let cancelled = false
     const mountEl = mountRef.current
-    const onMountErrorRef = { current: onMountError }
-    onMountErrorRef.current = onMountError
     void (async () => {
       try {
         // The package ships shared-games/mount as untyped JS (no mount.d.ts
@@ -79,7 +77,7 @@ export function PolishedWarTable({ initialState, onState, onGameOver, onMountErr
         handleRef.current = handle
       } catch {
         if (!cancelled) {
-          onMountErrorRef.current?.()
+          onMountError?.()
         }
       }
     })()
