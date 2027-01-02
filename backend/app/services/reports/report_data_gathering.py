@@ -99,8 +99,12 @@ async def gather_report_data(
         "account_value_usd": end_value["usd"],
         "account_value_btc": end_value["btc"],
         # Balance vintage: capture time of the snapshot(s) the ending balance
-        # came from (Phase 0 vintage plumbing).
-        "balance_as_of": end_value.get("snapshot_created_at"),
+        # came from (Phase 0 vintage plumbing). Stored as an ISO string —
+        # report_data is a JSON column and a raw datetime breaks its insert.
+        "balance_as_of": (
+            end_value["snapshot_created_at"].isoformat()
+            if end_value.get("snapshot_created_at") is not None else None
+        ),
         "period_start_value_usd": start_value["usd"],
         "period_start_value_btc": start_value["btc"],
         "period_profit_usd": round(trade_stats["period_profit_usd"], 2),

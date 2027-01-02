@@ -5,6 +5,12 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.2.4] - 2027-01-02
+
+### Fixed
+- Scheduled reports stopped generating after Dec 21: report data containing a snapshot timestamp (balance_as_of) could not be stored in the JSON report column, so every scheduled run failed, rolled back, and retried the same run every 15 minutes without ever advancing. Report data is now stored with timestamps as ISO strings, and all enabled schedules (weekly, semi-monthly, monthly, on every account) resume and catch up on their overdue runs.
+- A paper trading deposit, withdrawal, or reset now shows in the header balance right away instead of after the header's next periodic refresh (up to a minute later).
+
 ## [v5.2.3] - 2027-01-02
 
 ### Fixed

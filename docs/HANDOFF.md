@@ -1,5 +1,20 @@
 # v5 worktree handoff
 
+## Update 2027-01-02 (v5.2.4: report scheduler unstuck + paper deposit header refresh)
+
+Reports: gathered report_data carried the balance_as_of snapshot
+datetime into the JSON Report column; every scheduled generation
+failed at flush from 2026-12-24 on, next_run_at never advanced, and
+all 14 enabled schedules wedged (weekly due Dec 24, monthly/semi due
+Jan 1, every account). Fixed with an ISO string at the gather source
+plus a recursive _json_safe_report_data guard at the single storage
+site in report_scheduler; regression test persists a datetime-bearing
+gather through generate_report_for_schedule. Paper trading:
+deposit/withdraw/reset now invalidate the account-value-summary
+cache (backend) and the account-value-summary query (frontend), so
+the header balance reflects the change immediately.
+
+
 ## Update 2027-01-02 (one-spare standby, shipping as v5.2.3)
 
 Borrowers keep one spare slot standing by: hand-back now requires
