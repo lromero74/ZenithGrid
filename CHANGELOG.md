@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.2.2] - 2027-01-02
+
+### Fixed
+- Borrowed deal slots no longer sit idle on a bot that isn't using them: a borrower whose open deals have dropped below its borrowed allowance now hands a slot back to its lender (one per rebalancer cycle, settling over successive cycles), so the freed slot can be lent to a bot that is actually at its cap — in the same cycle when one is waiting. Previously a slot only returned once the borrower's open deals fell below its configured max, so borrowed allowance could sit unused while another bot was stuck at its cap.
+
 ## [v5.2.1] - 2027-01-01
 
 ### Fixed

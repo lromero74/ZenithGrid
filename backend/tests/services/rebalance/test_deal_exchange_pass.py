@@ -577,6 +577,83 @@ async def test_persisted_dust_funds_zero_slot_loan_gpt_precision_case(db_session
     assert total == F(4)  # conservation exact against configured targets
 
 
+async def _recall_group(db, email):
+    """N at cap needs a slot; L lent all 10 of its slots to H in one seed
+    borrow; H (open 10, effective 11) holds that borrowed slot idle."""
+    user = await _make_user(db, email)
+    account = await _make_account(db, user)
+    group = await _make_group(db, account)
+    needy = await _make_bot(db, user, account, "N", 40.0, 10)
+    holder = await _make_bot(db, user, account, "H", 40.0, 10)
+    lender = await _make_bot(db, user, account, "L", 40.0, 10)
+    seed = _seed_borrow(db, account.id, group.id, "seed-1", holder.id, 4,
+                        [(lender.id, 10, 40, 0, 0)])
+    await db.commit()
+    return account, group, needy, holder, lender, seed
+
+
+@pytest.mark.asyncio
+async def test_idle_handback_frees_slot_for_needy_bot(db_session, _clean_state):
+    account, group, needy, holder, lender, seed = await _recall_group(
+        db_session, "dx-recall@example.com")
+    seed_id = seed.id
+    open_map = {needy.id: [object()] * 10, holder.id: [object()] * 10, lender.id: []}
+    with _patch_open(open_map):
+        result = await run_deal_exchange_pass(
+            db_session, _exchange(), account.id, "USD", cycle_id="cycle-recall")
+
+    # The holder hands its idle borrowed slot back to the lender first,
+    # then the needy bot borrows it, in the same cycle. Without the idle
+    # handback the tapped-out lender leaves the needy bot with nothing.
+    assert result["events"] == 2
+    events = (await _events(db_session, account.id, group.id))[1:]
+    assert events[0].kind == "giveback_reversal"
+    assert events[0].borrower_bot_id == holder.id
+    assert events[0].reverses_event_id == seed_id
+    assert events[1].kind == "borrow"
+    assert events[1].borrower_bot_id == needy.id
+    assert events[1].legs[0].lender_bot_id == lender.id
+
+
+@pytest.mark.asyncio
+async def test_idle_handback_even_without_a_needy_bot(db_session, _clean_state):
+    account, group, needy, holder, lender, _seed = await _recall_group(
+        db_session, "dx-norecall@example.com")
+    # Nobody is at its cap, but the holder's borrowed slot is still idle:
+    # it hands back to the lender anyway (one per cycle).
+    open_map = {needy.id: [object()] * 5, holder.id: [object()] * 10, lender.id: []}
+    with _patch_open(open_map):
+        result = await run_deal_exchange_pass(
+            db_session, _exchange(), account.id, "USD", cycle_id="cycle-norecall")
+    assert result["events"] == 1
+    new_events = (await _events(db_session, account.id, group.id))[1:]
+    assert new_events[0].kind == "giveback_reversal"
+    assert new_events[0].borrower_bot_id == holder.id
+
+
+@pytest.mark.asyncio
+async def test_idle_handback_precedes_direct_borrow(db_session, _clean_state):
+    account, group, needy, holder, lender, _seed = await _recall_group(
+        db_session, "dx-spare@example.com")
+    # The lender gave up only 4 of its 10 slots in this variant: the
+    # holder still hands its idle slot back first, then the needy bot
+    # borrows from the lender's spare — give-backs always run first.
+    events = await _events(db_session, account.id, group.id)
+    events[0].legs[0].slots = 4
+    events[0].legs[0].points = Decimal("16.000000")
+    await db_session.commit()
+    open_map = {needy.id: [object()] * 10, holder.id: [object()] * 10, lender.id: []}
+    with _patch_open(open_map):
+        result = await run_deal_exchange_pass(
+            db_session, _exchange(), account.id, "USD", cycle_id="cycle-spare")
+    assert result["events"] == 2
+    new_events = (await _events(db_session, account.id, group.id))[1:]
+    assert new_events[0].kind == "giveback_reversal"
+    assert new_events[0].borrower_bot_id == holder.id
+    assert new_events[1].kind == "borrow"
+    assert new_events[1].borrower_bot_id == needy.id
+
+
 def test_derive_state_ignores_unknown_event_kind():
     participants = [Participant(bot_id=1, target_pct=40, max_deals=10, open_deals=0)]
     future = LedgerEvent(id=1, kind="future_kind", borrower_bot_id=1, borrower_points=F(4))
