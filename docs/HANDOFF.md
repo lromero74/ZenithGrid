@@ -17,8 +17,10 @@ Shipped as v5.2.2 (merge 914c92ca4, zgctl deploy; trader restarted).
 Live proof minutes after deploy: giveback_reversal events for bots
 146 (RSI RUNNING, 39 open vs 42 allowed) and 149 (MACD) — idle slots
 settling toward used counts one per cycle. Note: select_tests also
-shows test_wtd_mtd_qtd_ytd_are_cumulative failing on untouched main
-(pre-existing year-boundary failure, unrelated, still open).
+showed test_wtd_mtd_qtd_ytd_are_cumulative failing on untouched main
+— a test bug, not an endpoint bug (it asserted YTD >= daily, but
+signed PnL makes YTD smaller than today when yesterday lost money);
+fixed on main by asserting exact per-period fixture sums.
 
 
 ## Update 2027-01-01 (deal-exchange display fix, shipping as v5.2.1)

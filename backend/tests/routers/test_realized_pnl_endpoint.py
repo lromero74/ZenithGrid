@@ -346,9 +346,23 @@ class TestRealizedPnlAggregation:
             current_user=mock_user,
         )
 
-        # YTD should include everything closed this year
-        assert result["ytd_profit_usd"] >= result["daily_profit_usd"]
-        assert result["ytd_profit_usd"] >= result["mtd_profit_usd"]
+        # Each to-date period sums exactly the fixture positions closed
+        # on/after its start. (Not ">=" the shorter period: PnL is
+        # signed, so a loss earlier in the window legitimately makes
+        # YTD smaller than today alone — e.g. on Jan 2, YTD is today's
+        # +15 plus yesterday's -3, which the old assertion got wrong.)
+        positions = setup_closed_positions["positions"]
+        now = utcnow()
+        for key, start in (
+            ("ytd", now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0)),
+            ("mtd", now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)),
+            ("daily", now.replace(hour=0, minute=0, second=0, microsecond=0)),
+        ):
+            expected = sum(
+                p.profit_usd for p in positions
+                if p.closed_at is not None and p.closed_at >= start
+            )
+            assert result[f"{key}_profit_usd"] == pytest.approx(expected), key
 
 
 @pytest.mark.asyncio
