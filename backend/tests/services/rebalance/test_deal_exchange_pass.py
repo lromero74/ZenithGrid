@@ -586,8 +586,13 @@ async def _recall_group(db, email):
     needy = await _make_bot(db, user, account, "N", 40.0, 10)
     holder = await _make_bot(db, user, account, "H", 40.0, 10)
     lender = await _make_bot(db, user, account, "L", 40.0, 10)
+    # Two borrow events (net +2, effective 12) with legs covering all
+    # 10 of the lender's slots, so the lender is tapped out and the
+    # holder (open 10) has two spare, one beyond the standby.
     seed = _seed_borrow(db, account.id, group.id, "seed-1", holder.id, 4,
-                        [(lender.id, 10, 40, 0, 0)])
+                        [(lender.id, 5, 20, 0, 0)])
+    _seed_borrow(db, account.id, group.id, "seed-2", holder.id, 4,
+                 [(lender.id, 5, 20, 0, 0)])
     await db.commit()
     return account, group, needy, holder, lender, seed
 
@@ -596,7 +601,8 @@ async def _recall_group(db, email):
 async def test_idle_handback_frees_slot_for_needy_bot(db_session, _clean_state):
     account, group, needy, holder, lender, seed = await _recall_group(
         db_session, "dx-recall@example.com")
-    seed_id = seed.id
+    # The reversal targets the NEWEST seed borrow (LIFO), not the first.
+    seed_id = (await _events(db_session, account.id, group.id))[-1].id
     open_map = {needy.id: [object()] * 10, holder.id: [object()] * 10, lender.id: []}
     with _patch_open(open_map):
         result = await run_deal_exchange_pass(
@@ -606,7 +612,7 @@ async def test_idle_handback_frees_slot_for_needy_bot(db_session, _clean_state):
     # then the needy bot borrows it, in the same cycle. Without the idle
     # handback the tapped-out lender leaves the needy bot with nothing.
     assert result["events"] == 2
-    events = (await _events(db_session, account.id, group.id))[1:]
+    events = (await _events(db_session, account.id, group.id))[2:]
     assert events[0].kind == "giveback_reversal"
     assert events[0].borrower_bot_id == holder.id
     assert events[0].reverses_event_id == seed_id
@@ -626,7 +632,7 @@ async def test_idle_handback_even_without_a_needy_bot(db_session, _clean_state):
         result = await run_deal_exchange_pass(
             db_session, _exchange(), account.id, "USD", cycle_id="cycle-norecall")
     assert result["events"] == 1
-    new_events = (await _events(db_session, account.id, group.id))[1:]
+    new_events = (await _events(db_session, account.id, group.id))[2:]
     assert new_events[0].kind == "giveback_reversal"
     assert new_events[0].borrower_bot_id == holder.id
 
@@ -639,15 +645,16 @@ async def test_idle_handback_precedes_direct_borrow(db_session, _clean_state):
     # holder still hands its idle slot back first, then the needy bot
     # borrows from the lender's spare — give-backs always run first.
     events = await _events(db_session, account.id, group.id)
-    events[0].legs[0].slots = 4
-    events[0].legs[0].points = Decimal("16.000000")
+    for event in events:
+        event.legs[0].slots = 2
+        event.legs[0].points = Decimal("8.000000")
     await db_session.commit()
     open_map = {needy.id: [object()] * 10, holder.id: [object()] * 10, lender.id: []}
     with _patch_open(open_map):
         result = await run_deal_exchange_pass(
             db_session, _exchange(), account.id, "USD", cycle_id="cycle-spare")
     assert result["events"] == 2
-    new_events = (await _events(db_session, account.id, group.id))[1:]
+    new_events = (await _events(db_session, account.id, group.id))[2:]
     assert new_events[0].kind == "giveback_reversal"
     assert new_events[0].borrower_bot_id == holder.id
     assert new_events[1].kind == "borrow"

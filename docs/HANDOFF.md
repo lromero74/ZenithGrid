@@ -1,5 +1,15 @@
 # v5 worktree handoff
 
+## Update 2027-01-02 (one-spare standby, shipping as v5.2.3)
+
+Borrowers keep one spare slot standing by: hand-back now requires
+>=2 spare (allowance hovers at open+1, no borrow/give-back flap —
+live v5.2.2 behaviour showed a give-back at 06:23 chased by a
+re-borrow at 06:30). Bots list denominator becomes the effective
+allowance with a "+N borrowed · 30 default" / "-N lent · 30 default"
+line, per Louis's requested format (35/36, +6 borrowed, 30 default).
+
+
 ## Update 2027-01-02 (idle borrowed slots hand back, shipping as v5.2.2)
 
 plan_giveback's trigger now keys on the effective allowance

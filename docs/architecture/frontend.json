@@ -121,7 +121,7 @@
       },
       {
         "file": "pages/bots/components/BotListItem.tsx",
-        "purpose": "Bot card component for bot list. v2.167.10: reads the typed bot.soft_ceiling_effective_max field directly (dropped the previous as any cast). v5.2.1: Active trades keeps the configured denominator and adds a deal-exchange line (+N borrowed / −N lent with the counting allowance) when the bot participates in a flagged rebalancer group."
+        "purpose": "Bot card component for bot list. v2.167.10: reads the typed bot.soft_ceiling_effective_max field directly (dropped the previous as any cast). v5.2.1: Active trades keeps the configured denominator and adds a deal-exchange line (+N borrowed / −N lent with the counting allowance) when the bot participates in a flagged rebalancer group. v5.2.3: the denominator becomes the effective allowance and the line reads +N borrowed / −N lent against the configured default."
       },
       {
         "file": "pages/bots/components/QuickStartBotModal.tsx",
