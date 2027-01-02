@@ -1,5 +1,20 @@
 # v5 worktree handoff
 
+## Update 2027-01-02 (idle borrowed slots hand back, shipping as v5.2.2)
+
+plan_giveback's trigger now keys on the effective allowance
+(configured + net borrowed) instead of the configured max alone: a
+borrower with open deals below its borrowed allowance hands one idle
+slot back to its lender per pass cycle (LIFO, dust unwind unchanged),
+and the freed slot can be lent onward in the same cycle because
+give-backs run before borrows. A bot that handed back may not
+re-borrow in the same cycle. This removes the starvation case where
+borrowed allowance sat unused on one bot while another sat at its cap
+with no lender spare. Pass + engine tests cover the needy/lender-
+tapped-out case, handback with no needy bot, and same-cycle onward
+lending. Python-only (trader pass); no Rust or frontend change.
+
+
 ## Update 2027-01-01 (deal-exchange display fix, shipping as v5.2.1)
 
 Prod check: Paper Trading (account 3) USDC group has deal_exchange_enabled=true

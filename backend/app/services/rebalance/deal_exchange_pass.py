@@ -19,8 +19,11 @@ appends borrow and give-back-reversal events to the append-only ledger
   NOTHING, logs the skip, and returns a skipped status. The exchange
   never prices eligibility off a fallback figure.
 - Give-backs run FIRST (they only relax constraints), at most one per
-  borrower per cycle; then borrows repeat until no plan returns,
-  bounded by the group's total configured slots.
+  borrower per cycle: a borrower hands back a borrowed slot sitting
+  idle (open deals below its effective allowance) to its lender. Then
+  borrows repeat until no plan returns, bounded by the group's total
+  configured slots — so a slot handed back above can be lent to a
+  needy borrower in the same cycle.
 - Demand is ASSUMED at cap-reach (ruling Q4): no blocked-pair or
   evaluated-pair evidence is consulted. Lender selection is best-fit
   (ruling Q1) inside ``plan_borrow``. Open loans keep their RECORDED
@@ -306,14 +309,17 @@ async def run_deal_exchange_pass(
         for event in events:
             if event.kind == KIND_BORROW and event.id not in reversed_ids:
                 open_borrows.setdefault(event.borrower_bot_id, []).append(event)
+        gave_back_ids = set()
         for participant in participants:
             borrower_events = open_borrows.get(participant.bot_id)
             if not borrower_events:
                 continue
             plan = plan_giveback(
-                borrower_events, participant.open_deals, participant.max_deals, dust)
+                borrower_events, participant.open_deals, participant.max_deals, dust,
+                borrower_net_borrowed_slots=participant.net_borrowed_slots)
             if plan is None:
                 continue
+            gave_back_ids.add(participant.bot_id)
             seq += 1
             row = await _append_event(
                 db, account_id=account_id, group_id=group_id, cycle_id=cycle_id,
@@ -325,30 +331,22 @@ async def run_deal_exchange_pass(
                 reserved_by_bot=reserved_by_bot, aggregate=aggregate,
                 events=events, derived=derived,
             )
-            # Replay from the STORED row, never the plan object: the
-            # pass's derivation must equal a derivation over the
-            # persisted rows exactly, so the stored values are the
-            # source. (The stored values are exact rationals since
-            # migration 122 — the *_frac columns — so this replay is
-            # also the exact-fraction derivation.)
+            # Replay from the STORED row, never the plan object.
             events = events + [_to_ledger_event(row)]
             appended += 1
             derived, participants, dust = rebuild(events)
 
-        # Then borrows: repeat until no borrower at its cap can be
-        # covered. Hard bound = total configured group slots.
-        # Candidate borrowers are gated on the CONFIGURED cap
-        # (open >= configured max) in addition to plan_borrow's own
-        # effective-cap rule: the effective rule alone would make a
-        # lender that just lent down to its open count instantly
-        # re-borrow (in the worked example B, having lent 2 of 5 slots
-        # with 3 open, reads as "at its effective cap" 3 >= 3 and would
-        # borrow straight back from C) — a lender is not a borrower.
+        # Then borrows until no borrower at its cap can be covered.
+        # Candidates gate on the CONFIGURED cap as well as plan_borrow's
+        # effective-cap rule, so a lender never re-borrows what it lent.
         bound = sum(p.max_deals for p in base_participants)
         for _ in range(bound):
             plan = None
             for participant in participants:
                 if participant.open_deals < participant.max_deals:
+                    continue
+                # A bot that handed a slot back this cycle may not re-borrow.
+                if participant.bot_id in gave_back_ids:
                     continue
                 plan = plan_borrow(participants, participant.bot_id, dust)
                 if plan is not None:

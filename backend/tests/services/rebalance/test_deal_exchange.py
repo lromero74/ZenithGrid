@@ -211,6 +211,20 @@ class TestPlanGiveBack:
                              borrower_configured_max=10, dust_balances={})
         assert plan is None
 
+    def test_giveback_trigger_idle_above_configured_max(self):
+        # Open AT the configured max but below the effective allowance
+        # (10 configured + 3 borrowed, 11 open): two borrowed slots are
+        # idle, so one hands back. At the allowance itself, none does.
+        event = _borrow_event(1, 1, 4, [(2, 2, 4, 0, 0)])
+        plan = plan_giveback([event], borrower_open=11,
+                             borrower_configured_max=10, dust_balances={},
+                             borrower_net_borrowed_slots=3)
+        assert plan is not None
+        plan = plan_giveback([event], borrower_open=13,
+                             borrower_configured_max=10, dust_balances={},
+                             borrower_net_borrowed_slots=3)
+        assert plan is None
+
     def test_giveback_trigger_no_borrowed_slots_returns_none(self):
         plan = plan_giveback([], borrower_open=3,
                              borrower_configured_max=10, dust_balances={})

@@ -5585,6 +5585,7 @@
       "_ceil_div",
       "_frac",
       "_full_leg",
+      "_reversal_plan",
       "_solo_leg",
       "_spare_slots",
       "derive_state",
