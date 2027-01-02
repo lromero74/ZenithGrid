@@ -5,7 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v5.2.1] - 2027-01-01
+
+### Fixed
+- The budget rebalancer's Deal exchange switch now reports the saved state correctly on every backend: the Rust save path no longer drops the flag, so a group switched on stays visibly on (and its borrowed/lent figures show) instead of appearing off after every save.
+- The Bots list Active trades column now explains deal-exchange borrowing: a borrowing bot shows "+N borrowed · M allowed" under its configured count and a lending bot shows "−N lent · M allowed", with a hover breakdown of the allowance and remaining headroom, so trading above the configured max no longer looks like a mystery overage.
 
 ## [v5.2.0] - 2026-12-23
 

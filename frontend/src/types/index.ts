@@ -450,6 +450,8 @@ export interface Bot {
   insufficient_funds?: boolean;
   budget_utilization_percentage?: number;
   soft_ceiling_effective_max?: number | null;  // Backend-computed effective concurrent-deal cap
+  deal_exchange_net_slots?: number | null;  // Deal exchange: + borrowed / − lent slots (null = not a participant)
+  effective_max_deals?: number | null;  // Deal-exchange counting allowance (configured + net slots)
   link_group_id?: string | null;  // Shared manual-sync group across accounts
   linked_account_ids?: number[];  // Distinct account IDs sharing this bot's link group
   in_sync?: boolean | null;  // Null = unknown/ungrouped; else matches every linked sibling

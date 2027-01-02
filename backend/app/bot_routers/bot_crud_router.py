@@ -350,6 +350,15 @@ async def list_bots(
     bots = result.scalars().all()
     bot_account_ids = {b.account_id for b in bots if b.account_id is not None}
 
+    # Deal-exchange bot-list fields from the ONE derivation (None = non-participant).
+    from app.services.rebalance.deal_exchange_resolver import load_bot_derived_state
+    from app.trading_engine.soft_ceiling_config import get_configured_max_concurrent_deals as _cfg_max
+    async def _apply_deal_exchange_fields(bot, response) -> None:
+        state = await load_bot_derived_state(db, bot)
+        if state is not None:
+            response.deal_exchange_net_slots = state.net_borrowed_slots
+            response.effective_max_deals = max(0, _cfg_max(bot.strategy_config or {}) + state.net_borrowed_slots)
+
     # Manual-sync link status (batch-loaded: two extra queries only when groups exist).
     bot_link_map = await get_linked_accounts_map(db, Bot, bots)
     bot_sync_map = await bots_in_sync_map(db, bots)
@@ -390,6 +399,7 @@ async def list_bots(
             response.link_group_id = bot.link_group_id
             response.linked_account_ids = bot_link_map.get(bot.id, [])
             response.in_sync = bot_sync_map.get(bot.id, True)
+            await _apply_deal_exchange_fields(bot, response)
             sanitize_bot_response(response, bot, reveal_secret=False)
             bot_responses.append(response)
         return bot_responses
@@ -475,6 +485,7 @@ async def list_bots(
         bot_response.quote_currency = bot.get_quote_currency()
         bot_response.rebalancer_gated = is_rebalancer_gated(bot.id)
         bot_response.rebalancer_bot_overweight = is_rebalancer_bot_overweight(bot.id)
+        await _apply_deal_exchange_fields(bot, bot_response)
         sanitize_bot_response(bot_response, bot, reveal_secret=False)
         bot_responses.append(bot_response)
 

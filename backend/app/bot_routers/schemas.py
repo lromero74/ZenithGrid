@@ -93,6 +93,12 @@ class BotResponse(BaseModel):
     bot_rebalancer_target_pct: float = 0.0  # Target allocation % set by rebalancer slider
     rebalancer_bot_overweight: bool = False  # True when deployed > target + tolerance
     soft_ceiling_effective_max: Optional[int] = None  # Last computed SC deal cap (None = SC disabled or not yet run)
+    # Deal exchange (bot list): net borrowed slots (+ borrowed / − lent) and
+    # the resulting counting allowance (configured + net, floored at 0).
+    # None = not a deal-exchange participant (or not computable) — the UI
+    # then shows the configured max alone, exactly as before.
+    deal_exchange_net_slots: Optional[int] = None
+    effective_max_deals: Optional[int] = None
     soft_ceiling_dynamic_max: Optional[int] = None  # UNCLAMPED trailing-peak cap (None = off/learning)
     webhook_token: Optional[str] = None  # TradingView webhook token (only on fresh issuance, else None)
     webhook_configured: bool = False  # True when a token exists (safe to expose; the secret itself is not)

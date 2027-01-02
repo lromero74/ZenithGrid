@@ -484,6 +484,8 @@ fn bot_response(
         "bot_rebalancer_target_pct": reb_target,
         "rebalancer_bot_overweight": false,
         "soft_ceiling_effective_max": row.soft_ceiling_effective_max,
+        "deal_exchange_net_slots": null,
+        "effective_max_deals": null,
         "soft_ceiling_dynamic_max": row.soft_ceiling_dynamic_max,
         "webhook_token": if reveal_secret { row.webhook_token.clone().map(Value::String).unwrap_or(Value::Null) } else { Value::Null },
         "webhook_configured": configured,
@@ -5154,13 +5156,16 @@ async fn save_rebalancer(
         max_total_pct,
         overweight_tol,
         adaptive_enabled,
+        deal_exchange_enabled,
         adaptive_intensity,
         max_floor_pct,
         dynamic_max_enabled,
         dynamic_max_suggest_only,
         slots,
     ) = match &obj {
-        None => (None, None, None, None, None, None, None, None, None, None),
+        None => (
+            None, None, None, None, None, None, None, None, None, None, None,
+        ),
         Some(o) => {
             let whole = o.clone();
             let account_id = jbody::req_int(&mut errors, o, &whole, "account_id", None, None);
@@ -5176,6 +5181,10 @@ async fn save_rebalancer(
                 None,
             );
             let adaptive_enabled = jbody::opt_bool_present(&mut errors, o, "adaptive_enabled");
+            // Deal exchange opt-in (Step 1f): None = leave unchanged,
+            // mirrors BotRebalancerSaveRequest.deal_exchange_enabled.
+            let deal_exchange_enabled =
+                jbody::opt_bool_present(&mut errors, o, "deal_exchange_enabled");
             let adaptive_intensity = jbody::opt_str(&mut errors, o, "adaptive_intensity");
             // Dynamic max allocation (migration 109): all optional, None =
             // leave unchanged — mirrors BotRebalancerSaveRequest.
@@ -5281,6 +5290,7 @@ async fn save_rebalancer(
                 max_total_pct,
                 overweight_tol,
                 adaptive_enabled,
+                deal_exchange_enabled,
                 adaptive_intensity,
                 max_floor_pct,
                 dynamic_max_enabled,
@@ -5296,6 +5306,7 @@ async fn save_rebalancer(
         max_total_pct,
         overweight_tol,
         adaptive_enabled,
+        deal_exchange_enabled,
         adaptive_intensity,
         max_floor_pct,
         dynamic_max_enabled,
@@ -5307,6 +5318,7 @@ async fn save_rebalancer(
         max_total_pct.expect("validated"),
         overweight_tol.expect("validated"),
         adaptive_enabled.expect("validated"),
+        deal_exchange_enabled.expect("validated"),
         adaptive_intensity.expect("validated"),
         max_floor_pct.expect("validated"),
         dynamic_max_enabled.expect("validated"),
@@ -5386,6 +5398,15 @@ async fn save_rebalancer(
             .execute(&mut *tx)
             .await?;
         }
+        if let Some(dx) = deal_exchange_enabled {
+            sqlx::query(
+                "UPDATE trading.bot_rebalancer_groups SET deal_exchange_enabled = $1 WHERE id = $2",
+            )
+            .bind(dx)
+            .bind(gid)
+            .execute(&mut *tx)
+            .await?;
+        }
         if let Some(ai) = adaptive_intensity.as_deref() {
             let intensity = ai.trim().to_lowercase();
             if !ADAPTIVE_INTENSITIES.contains(&intensity.as_str()) {
@@ -5452,15 +5473,16 @@ async fn save_rebalancer(
         }
         sqlx::query(
             "INSERT INTO trading.bot_rebalancer_groups (account_id, base_currency, max_total_pct, \
-             overweight_tolerance_pct, enabled, adaptive_enabled, adaptive_intensity, \
+             overweight_tolerance_pct, enabled, adaptive_enabled, deal_exchange_enabled, adaptive_intensity, \
              max_floor_pct, dynamic_max_enabled, dynamic_max_suggest_only) \
-             VALUES ($1, $2, $3, $4, TRUE, $5, $6, $7, $8, $9)",
+             VALUES ($1, $2, $3, $4, TRUE, $5, $6, $7, $8, $9, $10)",
         )
         .bind(account_id)
         .bind(&base_currency)
         .bind(max_total_pct)
         .bind(overweight_tol)
         .bind(adaptive_enabled.unwrap_or(false))
+        .bind(deal_exchange_enabled.unwrap_or(false))
         .bind(&intensity)
         .bind(max_floor_pct)
         .bind(dynamic_max_enabled.unwrap_or(false))

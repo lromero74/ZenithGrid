@@ -349,6 +349,80 @@ class TestListBots:
 
     @pytest.mark.asyncio
     @patch("app.bot_routers.bot_crud_router.get_coinbase_from_db", new_callable=AsyncMock, return_value=None)
+    async def test_list_bots_deal_exchange_fields_scoped_per_account(self, mock_coinbase, db_session):
+        """Deal-exchange bot-list fields: borrower/lender net slots and the
+        counting allowance come from the group's ledger, scoped to the
+        bot's own account — an identically set up second account of the
+        same user shows no bleed."""
+        from decimal import Decimal
+
+        from app.bot_routers.bot_crud_router import list_bots
+        from app.models import BotRebalancerGroup
+        from app.models.trading_activity import DealExchangeEvent, DealExchangeLeg
+
+        user = _make_user(db_session, email="dxlist@example.com")
+        db_session.add(user)
+        await db_session.flush()
+
+        async def setup_account(name):
+            account = Account(user_id=user.id, name=name, type="paper", is_active=True)
+            db_session.add(account)
+            await db_session.flush()
+            group = BotRebalancerGroup(
+                account_id=account.id, base_currency="USD",
+                deal_exchange_enabled=True, enabled=True,
+            )
+            db_session.add(group)
+            await db_session.flush()
+            bots = {}
+            for bot_name, target in (("Borrower", 40.0), ("Lender", 10.0), ("Neutral", 10.0)):
+                bot = await _make_bot(
+                    db_session, user, name=f"{name}-{bot_name}",
+                    strategy_type="indicator_based", product_id="BTC-USD",
+                    strategy_config={"max_concurrent_deals": 10},
+                )
+                bot.account_id = account.id
+                bot.bot_rebalancer_enabled = True
+                bot.bot_rebalancer_target_pct = target
+                bots[bot_name] = bot
+            await db_session.flush()
+            return account, group, bots
+
+        account, group, bots = await setup_account("DXMain")
+        other_account, _ogroup, other_bots = await setup_account("DXOther")
+
+        event = DealExchangeEvent(
+            account_id=account.id, group_id=group.id, cycle_key="c1",
+            kind="borrow", borrower_bot_id=bots["Borrower"].id,
+            borrower_points=Decimal("4"),
+        )
+        event.legs = [DealExchangeLeg(
+            lender_bot_id=bots["Lender"].id, slots=2,
+            points=Decimal("4"), dust_spent=Decimal("0"), dust_created=Decimal("0"),
+        )]
+        db_session.add(event)
+        await db_session.flush()
+
+        result = await list_bots(account_id=account.id, db=db_session, current_user=user)
+        by_name = {b.name: b for b in result}
+        borrower = by_name[f"{account.name}-Borrower"]
+        assert borrower.deal_exchange_net_slots == 1
+        assert borrower.effective_max_deals == 11
+        lender = by_name[f"{account.name}-Lender"]
+        assert lender.deal_exchange_net_slots == -2
+        assert lender.effective_max_deals == 8
+        neutral = by_name[f"{account.name}-Neutral"]
+        assert neutral.deal_exchange_net_slots == 0
+        assert neutral.effective_max_deals == 10
+
+        # Second account (same user, no ledger activity): no bleed.
+        other = await list_bots(account_id=other_account.id, db=db_session, current_user=user)
+        for bot in other:
+            assert bot.deal_exchange_net_slots == 0
+            assert bot.effective_max_deals == 10
+
+    @pytest.mark.asyncio
+    @patch("app.bot_routers.bot_crud_router.get_coinbase_from_db", new_callable=AsyncMock, return_value=None)
     async def test_list_bots_filters_by_account_id(self, mock_coinbase, db_session):
         """Happy path: account_id returns only bots from the selected accessible account."""
         from app.bot_routers.bot_crud_router import list_bots
