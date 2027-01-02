@@ -1,5 +1,23 @@
 # v5 worktree handoff
 
+## Update 2027-01-01 (deal-exchange display fix, shipping as v5.2.1)
+
+Prod check: Paper Trading (account 3) USDC group has deal_exchange_enabled=true
+in the DB with 52 ledger events — the rebalancer toggle only *looked* off
+because the deployed Rust (rust-0.9.91) predates the deal-exchange GET
+fields and the frontend defaults a missing field to off. On this branch:
+Rust save_rebalancer now parses/writes deal_exchange_enabled (update +
+insert, parity scenario added mirroring the dynamic-max one); the bot list
+gains deal_exchange_net_slots/effective_max_deals (Python, from
+load_bot_derived_state, account-scoped test incl. same-user second
+account); BotListItem shows "+N borrowed · M allowed" / "−N lent · M
+allowed" under the configured Active trades count. Targeted Python (94)
+and frontend (44) tests, cargo check/test, flake8, tsc all green;
+Ships as v5.2.1 (app) plus a new Rust tag built from the same commit:
+prod needs the Rust release (its GET already carries the fields in this
+source; the host's prebuilt rust-0.9.93 also contains them) plus the
+Python/frontend deploy via zgctl.
+
 ## Update 2026-12-23 (v5.2.0: polished War table picker)
 
 War solo has a Classic/Polished table toggle (Classic default, rooms and

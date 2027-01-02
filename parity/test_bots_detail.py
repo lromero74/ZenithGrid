@@ -1208,6 +1208,32 @@ def test_rebalancer_save_dynamic_max(pair):
 
 
 @pytest.mark.covers(REBAL_PUT)
+def test_rebalancer_save_deal_exchange(pair):
+    # Deal-exchange flag (migration 121, Step 1f) must persist identically
+    # on both backends — the Rust PUT used to drop it, so the (Rust-served)
+    # GET always reported the group as off after a successful save.
+    pair.call("PUT", "/api/bots/rebalancer", token=seed.token(seed.USER_ID),
+              json_body={"account_id": seed.USER_ACCOUNT,
+                         "base_currency": "USD", "max_total_pct": 100.0,
+                         "deal_exchange_enabled": True,
+                         "bots": [{"bot_id": seed.USER_BOT, "enabled": True,
+                                   "target_pct": 50.0}]},
+              tables=["trading.bot_rebalancer_groups", "trading.bots"],
+              ignore_columns=["trading.bot_rebalancer_groups.created_at",
+                              *BOT_VOLATILE]).assert_same()
+    # Fresh currency exercises the INSERT branch (flag written on insert).
+    pair.call("PUT", "/api/bots/rebalancer", token=seed.token(seed.USER_ID),
+              json_body={"account_id": seed.USER_ACCOUNT,
+                         "base_currency": "EUR", "max_total_pct": 110.0,
+                         "deal_exchange_enabled": True,
+                         "bots": [{"bot_id": seed.USER_BOT, "enabled": True,
+                                   "target_pct": 40.0}]},
+              tables=["trading.bot_rebalancer_groups", "trading.bots"],
+              ignore_columns=["trading.bot_rebalancer_groups.created_at",
+                              *BOT_VOLATILE]).assert_same()
+
+
+@pytest.mark.covers(REBAL_PUT)
 @pytest.mark.parametrize("body", [
     {"account_id": seed.USER_ACCOUNT, "base_currency": "USD",
      "max_total_pct": 100.0, "max_floor_pct": 0,

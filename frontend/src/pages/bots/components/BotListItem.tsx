@@ -253,6 +253,33 @@ export const BotListItem = memo(function BotListItem({
                 ? scMax
                 : configuredMax
 
+            // Deal exchange: keep the configured denominator above (it is
+            // what the user set) and explain any borrowed/lent slots on a
+            // second line — allowance, and headroom against it.
+            const dxNet =
+              typeof bot.deal_exchange_net_slots === 'number'
+                ? bot.deal_exchange_net_slots
+                : null
+            const dxAllowed =
+              typeof bot.effective_max_deals === 'number'
+                ? bot.effective_max_deals
+                : null
+            const dxOpen = bot.open_positions_count ?? 0
+            const dxTitle =
+              dxNet !== null && dxAllowed !== null && dxNet !== 0
+                ? dxNet > 0
+                  ? `Deal exchange: borrowed ${dxNet} slot${dxNet === 1 ? '' : 's'} — allowance ${dxAllowed} (${configuredMax} configured + ${dxNet}). ${
+                      dxOpen >= dxAllowed
+                        ? 'At or over the allowance: new deals pause until some close.'
+                        : `${dxAllowed - dxOpen} slot${dxAllowed - dxOpen === 1 ? '' : 's'} of headroom left.`
+                    } Configured max is unchanged.`
+                  : `Deal exchange: lent ${Math.abs(dxNet)} slot${Math.abs(dxNet) === 1 ? '' : 's'} — allowance ${dxAllowed} (${configuredMax} configured − ${Math.abs(dxNet)}). ${
+                      dxOpen >= dxAllowed
+                        ? 'At or over the reduced allowance: new deals pause until slots come back.'
+                        : `${dxAllowed - dxOpen} slot${dxAllowed - dxOpen === 1 ? '' : 's'} of headroom left.`
+                    } Slots return as the borrowers' deals close.`
+                : undefined
+
             return (
               <div className="whitespace-nowrap">
                 <div className="text-sm">
@@ -278,6 +305,16 @@ export const BotListItem = memo(function BotListItem({
                     </span>
                   )}
                 </div>
+                {dxNet !== null && dxAllowed !== null && dxNet !== 0 && (
+                  <div
+                    className={`text-[11px] font-medium ${dxNet > 0 ? 'text-emerald-400' : 'text-slate-400'}`}
+                    title={dxTitle}
+                  >
+                    {dxNet > 0
+                      ? `+${dxNet} borrowed · ${dxAllowed} allowed`
+                      : `−${Math.abs(dxNet)} lent · ${dxAllowed} allowed`}
+                  </div>
+                )}
               </div>
             )
           })()
