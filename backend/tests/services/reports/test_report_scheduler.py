@@ -15,7 +15,9 @@ Covers:
 """
 
 from datetime import datetime, timedelta
-from unittest.mock import MagicMock, patch
+import json
+
+from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -919,3 +921,52 @@ class TestFetchScheduleGoals:
             goals = await _fetch_schedule_goals(fresh, reloaded, user.id)
 
         assert goals == []
+
+
+class TestReportDataDatetimeStorage:
+    """Regression: gathered report_data may carry datetime objects (the
+    balance_as_of snapshot vintage, added 2026-12-19). Storing them in
+    the JSON report_data column raised "Object of type datetime is not
+    JSON serializable" at flush, rolled the transaction back, and left
+    next_run_at un-advanced — the scheduler retried the same run every
+    15 minutes forever (paper Weekly Report stuck since 2026-12-24)."""
+
+    @pytest.mark.asyncio
+    async def test_generate_persists_datetime_bearing_report_data(self, db_session):
+        from app.services.reports.report_scheduler import generate_report_for_schedule
+
+        user = User(email="rdt@test.com", hashed_password="x", is_active=True)
+        db_session.add(user)
+        await db_session.flush()
+        schedule = ReportSchedule(
+            user_id=user.id, name="Weekly Report", periodicity="weekly",
+            schedule_type="weekly", schedule_days="[0]", period_window="full_prior",
+            is_enabled=True, generate_ai_summary=False,
+        )
+        db_session.add(schedule)
+        await db_session.commit()
+
+        vintage = datetime(2026, 12, 24, 6, 0, 0)
+        gathered = {
+            "account_value_usd": 100.0,
+            "balance_as_of": vintage,
+            "goals": [{"name": "Expenses", "coverage": {"balance_as_of": vintage}}],
+        }
+        with patch(
+            "app.services.reports.report_data_gathering.gather_report_data",
+            new=AsyncMock(return_value=gathered),
+        ), patch(
+            "app.services.reports.report_generator_service.build_report_html",
+            return_value="<html>x</html>",
+        ), patch(
+            "app.services.reports.report_generator_service.generate_pdf",
+            return_value=b"pdf",
+        ):
+            report = await generate_report_for_schedule(
+                db_session, schedule, user, send_email=False, advance_schedule=False,
+            )
+
+        assert report.id is not None
+        assert report.report_data["balance_as_of"] == "2026-12-24T06:00:00"
+        assert report.report_data["goals"][0]["coverage"]["balance_as_of"] == "2026-12-24T06:00:00"
+        json.dumps(report.report_data)  # the exact operation that used to fail

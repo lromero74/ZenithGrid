@@ -6050,6 +6050,7 @@
       "_deliver_report",
       "_fetch_account_name",
       "_fetch_schedule_goals",
+      "_json_safe_report_data",
       "_mark_report_failed",
       "_normalize_recipient",
       "_reap_orphaned_pending_reports",
