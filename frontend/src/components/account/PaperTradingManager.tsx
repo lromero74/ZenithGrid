@@ -13,6 +13,7 @@ import { FlaskConical, Plus, Minus, RotateCcw, AlertCircle, CheckCircle2, Chevro
 import { useAuth } from '../../contexts/AuthContext'
 import { authFetch } from '../../services/api'
 import { usePermission } from '../../hooks/usePermission'
+import { useQueryClient } from '@tanstack/react-query'
 
 interface PaperBalances {
   BTC: number
@@ -30,6 +31,7 @@ interface PaperAccount {
 }
 
 export function PaperTradingManager() {
+  const queryClient = useQueryClient()
   const { getAccessToken } = useAuth()
   const canWriteAccounts = usePermission('accounts', 'write')
   const [paperAccount, setPaperAccount] = useState<PaperAccount | null>(null)
@@ -81,6 +83,17 @@ export function PaperTradingManager() {
     loadPaperAccount()
   }, [loadPaperAccount])
 
+  // The header balance reads the account-value-summary query; without
+  // this it would wait for its 60s poll (and the backend cache TTL)
+  // before reflecting a deposit/withdrawal/reset.
+  const refreshHeaderBalance = () => {
+    if (paperAccount) {
+      void queryClient.invalidateQueries({
+        queryKey: ['account-value-summary', paperAccount.account_id],
+      })
+    }
+  }
+
   const handleDeposit = async () => {
     const depositAmount = parseFloat(amount)
     if (isNaN(depositAmount) || depositAmount <= 0) {
@@ -109,6 +122,7 @@ export function PaperTradingManager() {
 
       const data = await response.json()
       setPaperAccount(prev => prev ? { ...prev, balances: data.balances } : null)
+      refreshHeaderBalance()
       setSuccess(`Deposited ${depositAmount} ${selectedCurrency} successfully`)
       setShowDepositModal(false)
       setAmount('')
@@ -151,6 +165,7 @@ export function PaperTradingManager() {
 
       const data = await response.json()
       setPaperAccount(prev => prev ? { ...prev, balances: data.balances } : null)
+      refreshHeaderBalance()
       setSuccess(`Withdrew ${withdrawAmount} ${selectedCurrency} successfully`)
       setShowWithdrawModal(false)
       setAmount('')
@@ -180,6 +195,7 @@ export function PaperTradingManager() {
 
       const data = await response.json()
       setPaperAccount(prev => prev ? { ...prev, balances: data.balances } : null)
+      refreshHeaderBalance()
       setSuccess('Paper trading account reset to defaults. All history wiped.')
       setShowResetConfirm(false)
       setTimeout(() => setSuccess(null), 5000)

@@ -4342,7 +4342,8 @@
       "_refresh_paper_summary_cache",
       "_schedule_paper_summary_refresh",
       "_summary_cache_key",
-      "get_account_value_summary"
+      "get_account_value_summary",
+      "invalidate_account_value_summary_cache"
     ]
   },
   "backend/app/services/admin_bootstrap.py": {
@@ -6049,6 +6050,7 @@
       "_deliver_report",
       "_fetch_account_name",
       "_fetch_schedule_goals",
+      "_json_safe_report_data",
       "_mark_report_failed",
       "_normalize_recipient",
       "_reap_orphaned_pending_reports",

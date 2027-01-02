@@ -21,6 +21,9 @@ from app.exchange_clients.paper_balance_locking import (
     lock_account_row,
 )
 from app.models import Account
+from app.services.account.account_value_summary_service import (
+    invalidate_account_value_summary_cache,
+)
 from app.auth.dependencies import get_current_user, require_permission, Perm
 
 logger = logging.getLogger(__name__)
@@ -170,6 +173,7 @@ async def deposit_to_paper_account(
         paper_account.paper_balances = json.dumps(balances)
         await db.commit()
 
+    await invalidate_account_value_summary_cache(paper_account.id)
     logger.info(
         f"Paper trading deposit: user_id={current_user.id}, "
         f"currency={currency}, amount={amount}, "
@@ -259,6 +263,7 @@ async def reset_paper_account(
 
     await db.commit()
 
+    await invalidate_account_value_summary_cache(paper_account.id)
     logger.info(
         f"Paper trading account reset: user_id={current_user.id}, "
         f"account_id={paper_account.id}, "
@@ -341,6 +346,7 @@ async def withdraw_from_paper_account(
         paper_account.paper_balances = json.dumps(balances)
         await db.commit()
 
+    await invalidate_account_value_summary_cache(paper_account.id)
     logger.info(
         f"Paper trading withdrawal: user_id={current_user.id}, "
         f"currency={currency}, amount={amount}, "

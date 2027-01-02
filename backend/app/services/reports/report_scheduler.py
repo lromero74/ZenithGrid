@@ -98,6 +98,25 @@ async def run_report_scheduler_once(session_maker=None):
         )
 
 
+def _json_safe_report_data(value):
+    """Recursively convert datetimes/dates in gathered report data to
+    ISO strings. Gathered data legitimately carries datetime objects
+    (e.g. the balance_as_of snapshot vintage); the JSON report_data
+    column cannot store them, and the resulting serialization failure
+    at flush used to wedge the scheduler on the same run forever."""
+    from datetime import date as _date
+
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, _date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {k: _json_safe_report_data(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe_report_data(v) for v in value]
+    return value
+
+
 def _normalize_recipient(item) -> str:
     """
     Extract email string from a recipient entry.
@@ -358,7 +377,7 @@ async def generate_report_for_schedule(
             period_start=period_start,
             period_end=period_end,
             periodicity=schedule.periodicity,
-            report_data=report_data,
+            report_data=_json_safe_report_data(report_data),
             html_content=html_content,
             pdf_content=pdf_content,
             ai_summary=ai_summary_str,
@@ -370,7 +389,7 @@ async def generate_report_for_schedule(
         report.period_start = period_start
         report.period_end = period_end
         report.periodicity = schedule.periodicity
-        report.report_data = report_data
+        report.report_data = _json_safe_report_data(report_data)
         report.html_content = html_content
         report.pdf_content = pdf_content
         report.ai_summary = ai_summary_str
