@@ -12,7 +12,13 @@ site in report_scheduler; regression test persists a datetime-bearing
 gather through generate_report_for_schedule. Paper trading:
 deposit/withdraw/reset now invalidate the account-value-summary
 cache (backend) and the account-value-summary query (frontend), so
-the header balance reflects the change immediately.
+the header balance reflects the change immediately. Shipped as
+v5.2.4 (zgctl; trader restarted, warmup verified). Within ~25 min of
+deploy the scheduler caught up every wedged schedule: the paper
+Weekly Report (schedule 40) generated and sent 2027-01-02 07:29 UTC,
+next due Mon Jan 4 06:00 UTC; all 14 enabled schedules advanced.
+Note the failed manual run Louis saw just before deploy (report 715)
+was the old build hitting the same bug.
 
 
 ## Update 2027-01-02 (one-spare standby, shipping as v5.2.3)
