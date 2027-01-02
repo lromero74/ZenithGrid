@@ -150,6 +150,24 @@ class TestDepositToPaperAccount:
         assert result["new_balance"] == 1.5  # 1.0 + 0.5
 
     @pytest.mark.asyncio
+    async def test_deposit_refreshes_header_summary_cache(self, db_session, paper_user):
+        """Deposit refreshes the header value summary so the new balance
+        shows immediately, not after the 60s cache TTL."""
+        from unittest.mock import AsyncMock, patch
+
+        from app.routers.paper_trading_router import deposit_to_paper_account
+
+        user, account = paper_user
+        with patch(
+            "app.routers.paper_trading_router.invalidate_account_value_summary_cache",
+            new=AsyncMock(),
+        ) as mock_refresh:
+            await deposit_to_paper_account(
+                currency="USDC", amount=200.0, current_user=user, db=db_session
+            )
+        mock_refresh.assert_called_once_with(account.id)
+
+    @pytest.mark.asyncio
     async def test_deposit_zero_amount_fails(self, db_session, paper_user):
         """Failure: zero deposit returns 400."""
         from fastapi import HTTPException

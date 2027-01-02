@@ -320,3 +320,20 @@ class TestBackgroundRefresh:
             assert 7 not in _refresh_in_flight
         finally:
             _refresh_in_flight.clear()
+
+
+
+class TestInvalidateAccountValueSummaryCache:
+    """Tests for invalidate_account_value_summary_cache()."""
+
+    @pytest.mark.asyncio
+    async def test_deletes_the_accounts_summary_key(self):
+        from app.services.account.account_value_summary_service import invalidate_account_value_summary_cache
+
+        with patch(
+            "app.services.account.account_value_summary_service.api_cache.delete",
+            new=AsyncMock(),
+        ) as mock_delete:
+            await invalidate_account_value_summary_cache(7)
+
+        mock_delete.assert_called_once_with("account_value_summary_7")

@@ -18,8 +18,21 @@ vi.mock('../../services/api', () => ({
   authFetch: vi.fn(),
 }))
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+
 import { authFetch } from '../../services/api'
 import { PaperTradingManager } from './PaperTradingManager'
+
+const queryClient = new QueryClient()
+const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries')
+
+function renderManager() {
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <PaperTradingManager />
+    </QueryClientProvider>,
+  )
+}
 
 const balances = { USD: 100, USDC: 0 }
 
@@ -43,7 +56,7 @@ describe('PaperTradingManager balance adjustments', () => {
 
   it('sends a USDC deposit using the query parameters accepted by the API', async () => {
     const user = userEvent.setup()
-    render(<PaperTradingManager />)
+    renderManager()
 
     await screen.findByRole('button', { name: 'Deposit' })
     await user.click(screen.getByRole('button', { name: 'Deposit' }))
@@ -52,6 +65,7 @@ describe('PaperTradingManager balance adjustments', () => {
     await user.click(screen.getAllByRole('button', { name: 'Deposit' })[1])
 
     await screen.findByText('Deposited 1000 USDC successfully')
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['account-value-summary', 7] })
     expect(authFetch).toHaveBeenCalledWith('/api/paper-trading/deposit?currency=USDC&amount=1000', {
       method: 'POST',
       headers: { Authorization: 'Bearer test-token' },
@@ -60,7 +74,7 @@ describe('PaperTradingManager balance adjustments', () => {
 
   it('sends a withdrawal using the query parameters accepted by the API', async () => {
     const user = userEvent.setup()
-    render(<PaperTradingManager />)
+    renderManager()
 
     await screen.findByRole('button', { name: 'Withdraw' })
     await user.click(screen.getByRole('button', { name: 'Withdraw' }))
@@ -77,7 +91,7 @@ describe('PaperTradingManager balance adjustments', () => {
 
   it('rejects a zero deposit before sending a balance adjustment', async () => {
     const user = userEvent.setup()
-    render(<PaperTradingManager />)
+    renderManager()
 
     await screen.findByRole('button', { name: 'Deposit' })
     await user.click(screen.getByRole('button', { name: 'Deposit' }))
@@ -93,7 +107,7 @@ describe('PaperTradingManager balance adjustments', () => {
       .mockResolvedValueOnce(okResponse() as Response)
       .mockResolvedValueOnce({ ok: false } as Response)
     const user = userEvent.setup()
-    render(<PaperTradingManager />)
+    renderManager()
 
     await screen.findByRole('button', { name: 'Deposit' })
     await user.click(screen.getByRole('button', { name: 'Deposit' }))

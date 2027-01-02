@@ -4342,7 +4342,8 @@
       "_refresh_paper_summary_cache",
       "_schedule_paper_summary_refresh",
       "_summary_cache_key",
-      "get_account_value_summary"
+      "get_account_value_summary",
+      "invalidate_account_value_summary_cache"
     ]
   },
   "backend/app/services/admin_bootstrap.py": {

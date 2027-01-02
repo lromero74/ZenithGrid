@@ -157,6 +157,18 @@ async def _refresh_paper_summary_cache(account_id: int, account_name: str, paper
             _refresh_in_flight.discard(account_id)
 
 
+async def invalidate_account_value_summary_cache(account_id: int) -> None:
+    """Drop a paper account's cached header summary after a balance mutation.
+
+    Called after deposit / withdraw / reset commits so the next header
+    read rebuilds from the new balances instead of serving the old
+    total until the 60s TTL expires. The rebuild itself stays on the
+    read path (snapshot + background refresh), keeping the mutation
+    request free of price fetches.
+    """
+    await api_cache.delete(_summary_cache_key(account_id))
+
+
 async def _build_live_paper_account_value_summary(account: Account) -> Dict[str, Any]:
     """Compute a live total for a paper account with bounded price-fetch concurrency."""
     valuation = await build_paper_holdings_and_totals(account)
