@@ -253,9 +253,9 @@ export const BotListItem = memo(function BotListItem({
                 ? scMax
                 : configuredMax
 
-            // Deal exchange: keep the configured denominator above (it is
-            // what the user set) and explain any borrowed/lent slots on a
-            // second line — allowance, and headroom against it.
+            // Deal exchange: the denominator becomes the effective
+            // allowance (configured + net borrowed slots), and the line
+            // below states the borrowed/lent count against the default.
             const dxNet =
               typeof bot.deal_exchange_net_slots === 'number'
                 ? bot.deal_exchange_net_slots
@@ -265,19 +265,22 @@ export const BotListItem = memo(function BotListItem({
                 ? bot.effective_max_deals
                 : null
             const dxOpen = bot.open_positions_count ?? 0
+            const dxDisplayMax = dxAllowed !== null ? dxAllowed : displayMax
             const dxTitle =
               dxNet !== null && dxAllowed !== null && dxNet !== 0
                 ? dxNet > 0
-                  ? `Deal exchange: borrowed ${dxNet} slot${dxNet === 1 ? '' : 's'} — allowance ${dxAllowed} (${configuredMax} configured + ${dxNet}). ${
+                  ? `Deal exchange: borrowed ${dxNet} slot${dxNet === 1 ? '' : 's'} — allowance ${dxAllowed} (${configuredMax} default + ${dxNet}). ${
                       dxOpen >= dxAllowed
-                        ? 'At or over the allowance: new deals pause until some close.'
-                        : `${dxAllowed - dxOpen} slot${dxAllowed - dxOpen === 1 ? '' : 's'} of headroom left.`
-                    } Configured max is unchanged.`
-                  : `Deal exchange: lent ${Math.abs(dxNet)} slot${Math.abs(dxNet) === 1 ? '' : 's'} — allowance ${dxAllowed} (${configuredMax} configured − ${Math.abs(dxNet)}). ${
+                        ? 'No spare standing by: new deals pause until a slot frees up or another borrow lands.'
+                        : dxAllowed - dxOpen === 1
+                          ? 'One spare standing by.'
+                          : `${dxAllowed - dxOpen} spare slots standing by.`
+                    } Default max is unchanged.`
+                  : `Deal exchange: lent ${Math.abs(dxNet)} slot${Math.abs(dxNet) === 1 ? '' : 's'} — allowance ${dxAllowed} (${configuredMax} default − ${Math.abs(dxNet)}). ${
                       dxOpen >= dxAllowed
                         ? 'At or over the reduced allowance: new deals pause until slots come back.'
                         : `${dxAllowed - dxOpen} slot${dxAllowed - dxOpen === 1 ? '' : 's'} of headroom left.`
-                    } Slots return as the borrowers' deals close.`
+                    } Slots return as the borrowers hand idle slots back.`
                 : undefined
 
             return (
@@ -287,7 +290,7 @@ export const BotListItem = memo(function BotListItem({
                     {bot.open_positions_count ?? 0}
                   </span>
                   <span className="text-slate-500"> / </span>
-                  <span className="text-slate-400">{displayMax}</span>
+                  <span className="text-slate-400">{dxDisplayMax}</span>
                   {scEnabled && scMax != null && scMax < configuredMax && (
                     <span
                       className="text-purple-400"
@@ -311,8 +314,8 @@ export const BotListItem = memo(function BotListItem({
                     title={dxTitle}
                   >
                     {dxNet > 0
-                      ? `+${dxNet} borrowed · ${dxAllowed} allowed`
-                      : `−${Math.abs(dxNet)} lent · ${dxAllowed} allowed`}
+                      ? `+${dxNet} borrowed · ${configuredMax} default`
+                      : `−${Math.abs(dxNet)} lent · ${configuredMax} default`}
                   </div>
                 )}
               </div>

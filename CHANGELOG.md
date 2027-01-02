@@ -5,6 +5,11 @@ All notable changes to BTC-Bot will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v5.2.3] - 2027-01-02
+
+### Fixed
+- Deal-exchange borrowers now keep one spare slot standing by: a bot borrows when its spare runs out and hands a slot back only when it holds two or more spare, so the allowance hovers one above its open deals instead of flapping between hand-backs and re-borrows. The Bots list shows this directly — the Active trades count reads open deals against the effective allowance (for example 35/36) with a "+6 borrowed · 30 default" line under it, and "−N lent · 30 default" for lenders.
+
 ## [v5.2.2] - 2027-01-02
 
 ### Fixed

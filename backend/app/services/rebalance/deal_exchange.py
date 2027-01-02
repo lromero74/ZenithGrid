@@ -345,14 +345,15 @@ def plan_giveback(
     """Plan the reversal of ONE borrowed slot, or None.
 
     Trigger: the borrower holds borrowed slots (has open borrow events)
-    AND borrower_open < borrower_configured_max +
-    borrower_net_borrowed_slots — i.e. a borrowed slot is sitting idle
-    (open deals below the effective allowance), whether or not open
-    deals are still above the configured max. The idle slot hands back
-    to its lender; the pass paces this to one per borrower per cycle,
-    so a holder with several idle slots settles down to exactly its
-    used slots over successive cycles. The NEWEST open borrow event
-    reverses first (LIFO); within it, legs restore largest-points first.
+    AND at least TWO borrowed slots are sitting idle (open deals at
+    most the effective allowance − 2). One spare slot always stands
+    by: a borrower at exactly one spare (open == allowance − 1) keeps
+    it, so the allowance hovers at open + 1 instead of flapping
+    between hand-back and re-borrow. Beyond the standby, idle slots
+    hand back to their lender one per borrower per cycle, settling
+    toward used + standby over successive cycles. The NEWEST open
+    borrow event reverses first (LIFO); within it, legs restore
+    largest-points first.
 
     Dust unwinds by BALANCE arithmetic from the CURRENT balance
     (synthesis §4 — per-entry dust reversal double-counts):
@@ -364,7 +365,14 @@ def plan_giveback(
     events = [e for e in open_borrow_events if e.kind == KIND_BORROW]
     if not events:
         return None
-    if borrower_open >= borrower_configured_max + max(0, borrower_net_borrowed_slots):
+    # Standby reserve: with borrowed slots held, one spare stands by,
+    # so the hand-back threshold sits one below the effective
+    # allowance. Without net-borrowed context (older callers), the
+    # threshold stays at the configured max as before.
+    threshold = borrower_configured_max + max(0, borrower_net_borrowed_slots)
+    if borrower_net_borrowed_slots > 0:
+        threshold -= 1
+    if borrower_open >= threshold:
         return None
     return _reversal_plan(events, dust_balances)
 

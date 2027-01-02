@@ -64,14 +64,14 @@ function makeBot(overrides: Partial<Bot>): Bot {
 }
 
 describe('BotListItem deal-exchange Active trades line', () => {
-  it('borrower keeps the configured denominator and explains the borrowed slots', () => {
+  it('borrower shows the allowance denominator and explains the borrowed slots', () => {
     renderItem(makeBot({ deal_exchange_net_slots: 12, effective_max_deals: 42 }))
-    expect(screen.getByText('+12 borrowed · 42 allowed')).toBeInTheDocument()
-    expect(screen.getByText('+12 borrowed · 42 allowed').getAttribute('title')).toContain(
-      'borrowed 12 slots — allowance 42 (30 configured + 12)',
+    expect(screen.getByText('+12 borrowed · 30 default')).toBeInTheDocument()
+    expect(screen.getByText('+12 borrowed · 30 default').getAttribute('title')).toContain(
+      'borrowed 12 slots — allowance 42 (30 default + 12)',
     )
-    expect(screen.getByText('+12 borrowed · 42 allowed').getAttribute('title')).toContain(
-      '5 slots of headroom left',
+    expect(screen.getByText('+12 borrowed · 30 default').getAttribute('title')).toContain(
+      '5 spare slots standing by',
     )
   })
 
@@ -85,9 +85,9 @@ describe('BotListItem deal-exchange Active trades line', () => {
         effective_max_deals: 12,
       }),
     )
-    expect(screen.getByText('−18 lent · 12 allowed')).toBeInTheDocument()
-    expect(screen.getByText('−18 lent · 12 allowed').getAttribute('title')).toContain(
-      '30 configured − 18',
+    expect(screen.getByText('−18 lent · 30 default')).toBeInTheDocument()
+    expect(screen.getByText('−18 lent · 30 default').getAttribute('title')).toContain(
+      '30 default − 18',
     )
   })
 
