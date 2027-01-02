@@ -13,6 +13,12 @@ borrowed allowance sat unused on one bot while another sat at its cap
 with no lender spare. Pass + engine tests cover the needy/lender-
 tapped-out case, handback with no needy bot, and same-cycle onward
 lending. Python-only (trader pass); no Rust or frontend change.
+Shipped as v5.2.2 (merge 914c92ca4, zgctl deploy; trader restarted).
+Live proof minutes after deploy: giveback_reversal events for bots
+146 (RSI RUNNING, 39 open vs 42 allowed) and 149 (MACD) — idle slots
+settling toward used counts one per cycle. Note: select_tests also
+shows test_wtd_mtd_qtd_ytd_are_cumulative failing on untouched main
+(pre-existing year-boundary failure, unrelated, still open).
 
 
 ## Update 2027-01-01 (deal-exchange display fix, shipping as v5.2.1)
